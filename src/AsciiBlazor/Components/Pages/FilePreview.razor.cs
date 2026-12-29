@@ -11,6 +11,8 @@ public partial class FilePreview : IAsyncDisposable
     private bool visualDirty;
     private ElementReference visualFrame;
     private int visualSession;
+    private int? mountingSession;
+    private bool mountFailed;
     private IJSObjectReference? controller;
     private DotNetObjectReference<FilePreview>? receiver;
 
@@ -26,6 +28,7 @@ public partial class FilePreview : IAsyncDisposable
             visualSource = buffer.Current;
             CloseGuard.CheckVisualClose = CheckVisualCloseAsync;
             visualSession++;
+            mountFailed = false;
             visualDirty = editing = false;
             ResetPanel();
             notice = visual.Slots.Length == 0 ? "この文書はソース表示で編集できます。" :
@@ -37,14 +40,35 @@ public partial class FilePreview : IAsyncDisposable
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (visual is not { } current || controller is not null) return;
+        if (visual is not { } current || controller is not null || mountingSession == visualSession || mountFailed) return;
         var session = visualSession;
-        await using var module = await JS.InvokeAsync<IJSObjectReference>("import", "./js/visual-document.js");
-        if (visual != current || session != visualSession || controller is not null) return;
-        receiver ??= DotNetObjectReference.Create(this);
-        var mounted = await module.InvokeAsync<IJSObjectReference>("mountVisual", visualFrame, current.Html, receiver, session);
-        if (visual == current && visualSession == session) controller = mounted;
-        else { await mounted.InvokeVoidAsync("close"); await mounted.DisposeAsync(); }
+        mountingSession = session;
+        try
+        {
+            await using var module = await JS.InvokeAsync<IJSObjectReference>("import", "./js/visual-document.js");
+            if (session != visualSession) return;
+            receiver ??= DotNetObjectReference.Create(this);
+            var mounted = await module.InvokeAsync<IJSObjectReference>("mountVisual", visualFrame, current.Html, receiver, session);
+            if (session == visualSession) controller = mounted;
+            else { await mounted.InvokeVoidAsync("close"); await mounted.DisposeAsync(); }
+        }
+        catch (Exception ex) when (ex is JSException or InvalidOperationException or OperationCanceledException)
+        {
+            if (session == visualSession)
+            {
+                mountFailed = true;
+                notice = "直接編集の接続を準備できませんでした。再接続して編集を続けられます。";
+                StateHasChanged();
+            }
+        }
+        finally { if (mountingSession == session) mountingSession = null; }
+    }
+
+    private void RetryVisual()
+    {
+        if (!mountFailed || busy || visual is null) return;
+        mountFailed = false;
+        notice = null;
     }
 
     [JSInvokable]
@@ -117,6 +141,7 @@ public partial class FilePreview : IAsyncDisposable
     {
         CloseGuard.CheckVisualClose = null;
         visual = null;
+        mountFailed = false;
         visualSession++;
         visualDirty = false;
         if (controller is not null)

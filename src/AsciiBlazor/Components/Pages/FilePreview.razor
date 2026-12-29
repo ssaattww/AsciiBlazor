@@ -101,6 +101,10 @@
             <button type="button" @onclick="CancelOpenAsync" disabled="@busy">開くのを取り消す</button>
         </section>
     }
+    @if (mountFailed && visual is not null)
+    {
+        <button type="button" disabled="@busy" @onclick="RetryVisual">直接編集に再接続</button>
+    }
     @if (notice is not null)
     {
         <p role="status">@notice</p>

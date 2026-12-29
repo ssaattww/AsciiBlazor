@@ -27,7 +27,10 @@ try {
     frame.sandbox.add('allow-scripts');
     document.body.append(frame);
     const session = mountVisual(frame, edit.html, {invokeMethodAsync: async () => {}}, 1);
-    if ((await session.read()).length !== 0) throw Error('unchanged frame is dirty');
+    const second = mountVisual(frame, edit.html, {invokeMethodAsync: async () => {}}, 1);
+    if (second !== session || (await second.read()).length !== 0 || (await session.read()).length !== 0)
+        throw Error('repeat mount discarded or duplicated the active editor');
+    session.resume();
     if (frame.contentDocument !== null) throw Error('editing frame lost opaque origin');
     if (location.hash === '#keyboard') { session.resume(); window.testSession = session; } else session.close();
     document.querySelector('output').textContent = 'PASS';

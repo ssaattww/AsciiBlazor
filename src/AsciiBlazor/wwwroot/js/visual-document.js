@@ -105,7 +105,11 @@ export function editableDocument(clean, baseCss, policy, mapping) {
     return { html, slots };
 }
 
+const mounts = new WeakMap();
 export function mountVisual(frame, html, dotnet, generation) {
+    const existing = mounts.get(frame);
+    if (existing?.generation === generation) return existing.controller;
+    existing?.controller.close();
     const { port1, port2 } = new MessageChannel();
     const ready = new Promise((resolve) => {
         port1.onmessage = e => {
@@ -121,7 +125,7 @@ export function mountVisual(frame, html, dotnet, generation) {
     }
     window.addEventListener('message', connect);
     frame.srcdoc = html;
-    return {
+    const controller = {
         read() {
             return new Promise((resolve, reject) => {
                 const query = new MessageChannel();
@@ -132,6 +136,12 @@ export function mountVisual(frame, html, dotnet, generation) {
             });
         },
         resume() { port1.postMessage('resume'); },
-        close() { window.removeEventListener('message', connect); port1.close(); }
+        close() {
+            window.removeEventListener('message', connect);
+            port1.close();
+            if (mounts.get(frame)?.controller === controller) mounts.delete(frame);
+        }
     };
+    mounts.set(frame, { generation, controller });
+    return controller;
 }
