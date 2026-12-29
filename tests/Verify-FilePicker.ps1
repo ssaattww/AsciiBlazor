@@ -2,14 +2,25 @@
 param([IntPtr]$AppHandle)
 
 function Get-OwnedOpenDialog {
-    $foreground = [AppSmokeInput]::GetForegroundWindow()
-    if ($foreground -eq [IntPtr]::Zero -or $foreground -eq $AppHandle) { return }
-    $owner = [AppSmokeInput]::GetWindow($foreground, 4) # GW_OWNER
-    while ($owner -ne [IntPtr]::Zero -and $owner -ne $AppHandle) {
-        $owner = [AppSmokeInput]::GetWindow($owner, 4)
+    # A native picker was visible beneath the app root in CI even when it wasn't foreground.
+    $root = [System.Windows.Automation.AutomationElement]::FromHandle($AppHandle)
+    $class = [System.Windows.Automation.PropertyCondition]::new(
+        [System.Windows.Automation.AutomationElement]::ClassNameProperty, '#32770')
+    foreach ($dialog in $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $class)) {
+        $handle = [IntPtr]$dialog.Current.NativeWindowHandle
+        [uint32]$pidOfDialog = 0
+        $null = [AppSmokeInput]::GetWindowThreadProcessId($handle, [ref]$pidOfDialog)
+        if ($handle -eq [IntPtr]::Zero -or $pidOfDialog -ne $process.Id -or
+            $dialog.Current.IsOffscreen -or -not [AppSmokeInput]::IsWindowVisible($handle)) { continue }
+        $owner = [AppSmokeInput]::GetWindow($handle, 4)
+        $rootOwner = [AppSmokeInput]::GetAncestor($handle, 3)
+        if ($owner -ne $AppHandle -and $rootOwner -ne $AppHandle -and
+            -not [AppSmokeInput]::IsChild($AppHandle, $handle)) { continue }
+        if ([AppSmokeInput]::GetDlgItem($handle, 1) -eq [IntPtr]::Zero -or
+            [AppSmokeInput]::GetDlgItem($handle, 2) -eq [IntPtr]::Zero) { continue }
+        Write-Host "Owned picker found: HWND=$handle PID=$pidOfDialog owner=$owner rootOwner=$rootOwner foreground=$([AppSmokeInput]::GetForegroundWindow())"
+        return $dialog
     }
-    if ($owner -ne $AppHandle) { return }
-    [System.Windows.Automation.AutomationElement]::FromHandle($foreground)
 }
 
 function Find-DialogControl($Root, $Property, $Value) {
@@ -17,31 +28,59 @@ function Find-DialogControl($Root, $Property, $Value) {
     $Root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
 }
 
+function Assert-OwnedNativeControl([IntPtr]$Dialog, [IntPtr]$Control, [string]$ExpectedClass) {
+    [uint32]$controlPid = 0
+    $null = [AppSmokeInput]::GetWindowThreadProcessId($Control, [ref]$controlPid)
+    if ($Control -eq [IntPtr]::Zero -or $controlPid -ne $process.Id -or
+        -not [AppSmokeInput]::IsChild($Dialog, $Control) -or
+        -not [AppSmokeInput]::IsWindowVisible($Control)) { throw 'Native control is not a visible child of the owned picker.' }
+    $element = [System.Windows.Automation.AutomationElement]::FromHandle($Control)
+    if ($element.Current.ClassName -ne $ExpectedClass) { throw "Unexpected native control class: $($element.Current.ClassName)" }
+    return $element
+}
+
 function Use-FilePicker([string]$Fixture) {
-    $button = Wait-Until -Description 'Open document button' -Condition { Find-VisibleName '文書を開く' }
+    $button = Wait-Until -Description 'Enabled Open document button' -Condition {
+        $candidate = Find-VisibleName '文書を開く'
+        if ($candidate -and $candidate.Current.IsEnabled) { $candidate }
+    }
     Click-VisibleButton $button
     $dialog = Wait-Until -Description 'Native picker owned by test app' -Condition { Get-OwnedOpenDialog }
-    $id = [System.Windows.Automation.AutomationElement]::AutomationIdProperty
-    $type = [System.Windows.Automation.AutomationElement]::ControlTypeProperty
+    $handle = [IntPtr]$dialog.Current.NativeWindowHandle
+    $class = [System.Windows.Automation.AutomationElement]::ClassNameProperty
     if ($Fixture) {
-        # Only the edit control of the filename combo, never the Search edit.
+        # Only the filename ComboBoxEx32 edit observed in CI, never the Search edit.
         $field = Wait-Until -Description 'Native picker filename entry' -Condition {
-            foreach ($identifier in @('FileNameControlHost', '1148')) {
-                $container = Find-DialogControl $dialog $id $identifier
-                if (!$container) { continue }
-                if ($container.Current.ControlType -eq [System.Windows.Automation.ControlType]::Edit) { return $container }
-                $edit = Find-DialogControl $container $type ([System.Windows.Automation.ControlType]::Edit)
-                if ($edit) { return $edit }
-            }
+            $container = Find-DialogControl $dialog $class 'ComboBoxEx32'
+            if ($container) { Find-DialogControl $container $class 'Edit' }
         }
-        $field.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($Fixture)
-        $actionId = '1' # IDOK
-    } else { $actionId = '2' } # IDCANCEL
-    $action = Find-DialogControl $dialog $id $actionId
-    if (!$action -or $action.Current.ControlType -ne [System.Windows.Automation.ControlType]::Button) {
-        throw "Owned file dialog button missing: $actionId"
+        $fieldHandle = [IntPtr]$field.Current.NativeWindowHandle
+        $field = Assert-OwnedNativeControl $handle $fieldHandle 'Edit'
+        $pattern = $null
+        if ($field.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$pattern)) {
+            $pattern.SetValue($Fixture)
+        } else {
+            # The built-in native edit can be exposed as Pane with no ValuePattern.
+            [UIntPtr]$result = [UIntPtr]::Zero
+            if ([AppSmokeInput]::SendMessageTimeout($fieldHandle, 0x000C, [UIntPtr]::Zero, $Fixture, 2, 3000, [ref]$result) -eq [IntPtr]::Zero -or
+                $result -eq [UIntPtr]::Zero) { throw 'Native filename edit failed.' }
+        }
+        Write-Host "Entered dedicated fixture: $([IO.Path]::GetFileName($Fixture))"
+        $actionId = 1 # IDOK
+    } else { $actionId = 2 } # IDCANCEL
+    $actionHandle = [AppSmokeInput]::GetDlgItem($handle, $actionId)
+    $action = Assert-OwnedNativeControl $handle $actionHandle 'Button'
+    $pattern = $null
+    if ($action.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) {
+        $pattern.Invoke()
+    } else {
+        [UIntPtr]$result = [UIntPtr]::Zero
+        # Native Button activation; only the actual, validated IDOK/IDCANCEL child.
+        if ([AppSmokeInput]::SendMessageTimeout($actionHandle, 0x00F5, [UIntPtr]::Zero, $null, 2, 3000, [ref]$result) -eq [IntPtr]::Zero) {
+            throw "Native picker button activation failed: $actionId"
+        }
     }
-    $action.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+    Write-Host "Activated owned native picker button: $actionId"
 }
 
 $fixtures = [IO.Directory]::CreateDirectory((Join-Path ([IO.Path]::GetTempPath()) ([Guid]::NewGuid().ToString())))

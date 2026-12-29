@@ -14,6 +14,14 @@ try {
 
 * 項目
 
+[loweralpha,start=7]
+. 七番目
+. 八番目
+
+[upperroman,start=9]
+. 九番目
+. 十番目
+
 [options="header"]
 |===
 |項目 |値
@@ -38,6 +46,7 @@ include::unloaded.adoc[]
 <div data-marker="removed" style="display:none"><b>保持する文章</b></div>
 <script type="application/json">{"marker":"discarded"}<\/script>
 <form><input type="hidden" value="discarded"></form>
+<ol start="4" reversed type="A"><li>逆順</li></ol>
 ++++`;
     const preview = await convertDocument(input);
     // template is inert. Inspect only the reconstructed markup; never activate fixture input.
@@ -49,6 +58,7 @@ include::unloaded.adoc[]
         section: doc.querySelector('h2')?.textContent === '見出し',
         emphasis: doc.querySelector('p > strong')?.textContent === '日本語',
         list: doc.querySelector('ul > li')?.textContent.trim() === '項目',
+        orderedLists: JSON.stringify([...doc.querySelectorAll("ol")].map(list => [list.start, list.type, list.reversed, [...list.querySelectorAll("li")].map(item => item.textContent.trim())])) === JSON.stringify([[7, "a", false, ["七番目", "八番目"]], [9, "I", false, ["九番目", "十番目"]], [4, "A", true, ["逆順"]]]),
         table: doc.querySelector('th')?.textContent === '項目' && doc.querySelector('td')?.textContent.trim() === '色',
         code: doc.querySelector('pre code')?.textContent === 'var text = "<tag>";',
         quote: doc.querySelector('blockquote')?.textContent.includes('引用テキスト'),

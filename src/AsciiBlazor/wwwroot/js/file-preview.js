@@ -30,6 +30,11 @@ function copyStructure(input, output) {
             if (tag === 'td' || tag === 'th') {
                 element.colSpan = node.colSpan;
                 element.rowSpan = node.rowSpan;
+            } else if (tag === "ol") {
+                // 開始番号、番号の書式と逆順指定だけを保持する。
+                if (node.hasAttribute("start")) element.start = node.start;
+                if (["1", "a", "A", "i", "I"].includes(node.type)) element.type = node.type;
+                if (node.reversed) element.reversed = true;
             }
             copyStructure(node, element);
             output.append(element);
