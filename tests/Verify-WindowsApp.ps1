@@ -111,7 +111,7 @@ $start.FileName = $path
 $start.WorkingDirectory = Split-Path -Parent $path
 $start.UseShellExecute = $false
 $start.EnvironmentVariables['WEBVIEW2_USER_DATA_FOLDER'] = $userData
-$start.EnvironmentVariables['WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS'] = '--force-renderer-accessibility'
+$start.EnvironmentVariables['WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS'] = '--force-renderer-accessibility --remote-debugging-port=0'
 $process = [Diagnostics.Process]::Start($start)
 try {
     $window = Wait-Until -Description 'AsciiBlazor native window' -Condition {
