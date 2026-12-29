@@ -1,4 +1,4 @@
-﻿param([Parameter(Mandatory)][string]$ExePath, [switch]$CheckGitHubCredential)
+﻿param([Parameter(Mandatory)][string]$ExePath, [switch]$CheckGitHubCredential, [string]$ExportEvidencePath)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
@@ -11,6 +11,13 @@ public static class AppSmokeInput
     public struct POINT { public int X; public int Y; }
     [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr window);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
+    [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr window, int command);
+    [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr window);
+    [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr window, int x, int y, int width, int height, bool repaint);
+    [StructLayout(LayoutKind.Sequential)]
+    public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
+    [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr window, out RECT rect);
+    [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr window, ref POINT point);
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr window, uint command);
     [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr window, uint flags);
@@ -22,6 +29,7 @@ public static class AppSmokeInput
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
     [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extraInfo);
+    public static void ScrollMouseWheelDown() { mouse_event(0x0800, 0, 0, unchecked((uint)-120), UIntPtr.Zero); }
 }
 '@
 
@@ -146,15 +154,8 @@ try {
     $null = Wait-Until -Description 'About information hidden' -Condition { -not (Find-VisibleName 'アプリケーション情報') }
     Write-Host 'PASS: Clicking About again hid application information.'
 
-    $sampleButton = Wait-Until -Description 'Sample button rendered' -Condition { Find-VisibleName 'サンプルを表示' }
-    if ($sampleButton.Current.ControlType -ne [System.Windows.Automation.ControlType]::Button) { throw 'Sample control is not a button.' }
-    if (Find-VisibleName 'AsciiBlazor 表示確認') { throw 'Sample was initially visible.' }
-    Click-VisibleButton $sampleButton
-    foreach ($expected in @('AsciiBlazor 表示確認', '閲覧テスト')) {
-        $null = Wait-Until -Description "Converted heading: $expected" -Condition { Find-VisibleName $expected }
-    }
-    Write-Host 'PASS: Opening sample in the Windows app displayed its converted Japanese document title and section.'
-    & (Join-Path $PSScriptRoot "Verify-FilePicker.ps1") -AppHandle ([IntPtr]$window.Current.NativeWindowHandle)
+    if (Find-VisibleName "サンプルを表示") { throw "Development-only sample button is still visible." }
+    & (Join-Path $PSScriptRoot "Verify-FilePicker.ps1") -AppHandle ([IntPtr]$window.Current.NativeWindowHandle) -ExportEvidencePath $ExportEvidencePath
 }
 catch {
     if ($checkingCredentials) { throw 'GitHub credential UI check failed. UI dump suppressed.' }

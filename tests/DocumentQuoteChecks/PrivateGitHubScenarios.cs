@@ -10,6 +10,16 @@ internal static class PrivateGitHubScenarios
     private const string Active = "fixture_access_only";
     private const string Revoked = "fixture_expired_only";
 
+    internal static async Task<(string Excerpt, bool Warning)> ReadFixtureAsync()
+    {
+        using var client = new HttpClient(new PrivateContent());
+        var api = new GitHubQuotes(client, () => Task.FromResult<string?>(Active));
+        var doc = new DocumentQuotes("unused", api);
+        var excerpt = await doc.ReadAsync(await api.PinAsync(Link, ""));
+        Require(excerpt == "<sample>" && !excerpt.Contains(Active));
+        return (excerpt, doc.RequiresExportWarning);
+    }
+
     internal static async Task RunAsync()
     {
         var stub = new PrivateContent();
@@ -20,9 +30,12 @@ internal static class PrivateGitHubScenarios
         var quote = await api.PinAsync(Link, "");
         Require(quote.Target == $"https://raw.githubusercontent.com/example/limited/{A}/folder/source.cs");
         Require(await view.ReadAsync(quote) == "<sample>");
+        Require(view.RequiresExportWarning);
         Require(await view.ReadAsync(await api.PinAsync(Link, "tag=private")) == "<sample>");
         Require(!DocumentAppend.Block(quote, "").Contains(Active));
 
+        foreach (var unsafeTarget in new[] { quote.Target + "?token=" + Active, quote.Target.Replace("https://", "https://" + Active + "@") })
+            CheckSafe(await view.ReadAsync(quote with { Target = unsafeTarget }), "外部引用");
         saved = Revoked;
         CheckSafe(await view.ReadAsync(quote), "認証に失敗");
         try { await api.PinAsync(Link, ""); throw new Exception("A revoked token resolved a private ref."); }

@@ -1,12 +1,37 @@
+param([string]$ExportedHtml)
 $ErrorActionPreference = 'Stop'
 $edge = Join-Path ${env:ProgramFiles(x86)} 'Microsoft/Edge/Application/msedge.exe'
 
 # The browser is launched in a unique profile and only its own DevTools port is used.
 # Poll the actual output element rather than racing --dump-dom against module evaluation.
-foreach ($fixture in @('Verify-SamplePreview.html', 'Verify-FilePreview.html', 'Verify-LocalImages.html', 'Verify-Quotes.html')) {
+$fixtures = @('Verify-FilePreview.html', 'Verify-LocalImages.html', 'Verify-Quotes.html')
+if ($ExportedHtml) { $fixtures += $ExportedHtml }
+foreach ($fixture in $fixtures) {
     $profile = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString('N'))
     $null = [IO.Directory]::CreateDirectory($profile)
-    $uri = [uri](Join-Path $PSScriptRoot $fixture)
+    $uri = if ($fixture -ceq $ExportedHtml -and $ExportedHtml) { [uri](Resolve-Path -LiteralPath $fixture).Path } else { [uri](Join-Path $PSScriptRoot $fixture) }
+    $isExport = $fixture -ceq $ExportedHtml -and $ExportedHtml
+    $expression = "document.querySelector('output')?.textContent"
+    if ($isExport) {
+        $expression = @'
+(async () => {
+  if (document.readyState !== 'complete') return 'RUNNING';
+  const expected = [['赤い印',30,10],['縦長の図',14,28],['共通のタイル',24,12],['写真',21,14]];
+  const imgs = [...document.images], code = [...document.querySelectorAll('pre code')].map(c => c.textContent);
+  if (document.querySelector('h1')?.textContent !== '書き出しの確認' || !document.body.textContent.includes('保存した本文。')) return 'FAIL: title or paragraph';
+  if (code.length !== 3 || code[0] !== '// SINGLE-TAG-VISIBLE' || code[1] !== '起動基盤の段階では、ホーム画面と「AsciiBlazor について」を表示できます。') return 'FAIL: source ranges';
+  if (!code[2].includes('外部引用') || document.documentElement.outerHTML.includes('fixture_redaction_canary')) return 'FAIL: external diagnostic';
+  if (imgs.length !== expected.length) return 'FAIL: image count';
+  for (const [i,img] of imgs.entries()) {
+    await img.decode();
+    if (!img.src.startsWith('data:image/') || img.alt !== expected[i][0] || img.naturalWidth !== expected[i][1] || img.naturalHeight !== expected[i][2]) return 'FAIL: image ' + i;
+  }
+  if (getComputedStyle(document.body).color !== 'rgb(35, 51, 71)' || getComputedStyle(document.querySelector('pre')).backgroundColor !== 'rgb(241, 244, 248)') return 'FAIL: styles';
+  if (!document.querySelector('meta[http-equiv]')?.content.includes("default-src 'none'") || document.querySelector('script,button,input,iframe,link,form')) return 'FAIL: document boundary';
+  return 'PASS';
+})()
+'@
+    }
     $browser = Start-Process -FilePath $edge -ArgumentList @(
         '--headless', '--disable-extensions', '--disable-background-networking', '--allow-file-access-from-files',
         "--user-data-dir=`"$profile`"", '--remote-debugging-port=0', "`"$($uri.AbsoluteUri)`"") -PassThru
@@ -40,7 +65,7 @@ foreach ($fixture in @('Verify-SamplePreview.html', 'Verify-FilePreview.html', '
             $timeout.Token.ThrowIfCancellationRequested()
             $requestId++
             $json = @{ id = $requestId; method = 'Runtime.evaluate'; params = @{
-                expression = "document.querySelector('output')?.textContent"; returnByValue = $true
+                expression = $expression; returnByValue = $true; awaitPromise = $true
             }} | ConvertTo-Json -Depth 5 -Compress
             $bytes = [Text.Encoding]::UTF8.GetBytes($json)
             $socket.SendAsync([ArraySegment[byte]]::new($bytes), [System.Net.WebSockets.WebSocketMessageType]::Text,

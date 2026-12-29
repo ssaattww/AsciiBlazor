@@ -20,6 +20,7 @@ internal static class GitHubScenarios
         Equal(new QuoteRequest(Raw + ShaA + "/" + FilePath, "lines", "7"), quote);
         var doc = new DocumentQuotes("not-used-for-remote", git);
         Equal("    public MainPage()", await doc.ReadAsync(quote));
+        Equal(false, doc.RequiresExportWarning);
         var range = await git.PinAsync(Link.Replace("blob/main/", "blob/feature/quotes/") + "?plain=1#L7-L12", "");
         Equal(quote with { Value = "7..12" }, range);
         Equal("    public MainPage()\n8\n9\n10\n11\n12", await doc.ReadAsync(range));

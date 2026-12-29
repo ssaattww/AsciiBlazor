@@ -1,0 +1,60 @@
+@namespace AsciiBlazor.Components.Pages
+@using Microsoft.AspNetCore.Components
+@using Microsoft.AspNetCore.Components.Web
+@using AsciiBlazor.Preview
+
+@if (!choosing)
+{
+    <button type="button" @onclick="Begin" disabled="@Disabled">HTML として保存</button>
+}
+else
+{
+    <fieldset disabled="@(Disabled || saving)">
+        <legend>プレビューを HTML として保存</legend>
+        @if (RequiresWarning)
+        {
+            <p role="alert">非公開リポジトリのコードが含まれる可能性があります。保存した HTML では、ファイルを受け取った人も引用を読めます。</p>
+        }
+        <label>HTML の保存先 <input @bind="destination" @bind:event="oninput" /></label>
+        <label><input type="checkbox" @bind="overwrite" /> 同名の HTML を上書きする</label>
+        <button type="button" @onclick="SaveAsync">この場所に HTML を保存</button>
+        <button type="button" @onclick="Cancel">保存を取り消す</button>
+    </fieldset>
+}
+@if (status is not null)
+{
+    <p role="status">@status</p>
+}
+
+@code {
+    [Parameter, EditorRequired] public string DocumentPath { get; set; } = "";
+    [Parameter, EditorRequired] public string Html { get; set; } = "";
+    [Parameter] public bool RequiresWarning { get; set; }
+    [Parameter] public bool Disabled { get; set; }
+    private string destination = "";
+    private string? status;
+    private bool choosing, overwrite, saving;
+
+    private void Begin()
+    {
+        destination = Path.ChangeExtension(DocumentPath, ".html");
+        (choosing, overwrite, status) = (true, false, null);
+    }
+
+    private void Cancel() => (choosing, status) = (false, "HTML の保存を取り消しました。");
+
+    private async Task SaveAsync()
+    {
+        if (saving || Disabled || !choosing) return;
+        saving = true;
+        try
+        {
+            await DocumentExport.SaveAsync(DocumentPath, destination, Html, overwrite);
+            (choosing, status) = (false, "プレビューを HTML に保存しました。");
+        }
+        catch (InvalidDataException ex) { status = ex.Message; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        { status = "HTML を保存できませんでした。保存先と書き込み権限を確認してください。"; }
+        finally { saving = false; }
+    }
+}

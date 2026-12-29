@@ -9,15 +9,17 @@ internal sealed partial class DocumentQuotes(string documentPath, params IQuoteS
 {
     private const int MiB = 1024 * 1024;
     private int remaining = 4 * MiB;
+    internal bool RequiresExportWarning { get; private set; }
 
     internal async Task<string> ReadAsync(QuoteRequest request)
     {
-        string Error(string reason) => $"［{request.Target}: {reason}］";
+        var external = request.Target.Contains("://", StringComparison.Ordinal);
+        string Error(string reason) => $"［{(external ? "外部引用" : request.Target)}: {reason}］";
         try
         {
             if (request.Selector is not ("lines" or "tag" or "tags"))
                 return Error("lines、tag、tags のいずれか一つで引用範囲を指定してください。");
-            if (request.Target.Contains("://", StringComparison.Ordinal)) return await ReadExternalAsync(request);
+            if (external) return await ReadExternalAsync(request);
             var directory = Path.GetDirectoryName(documentPath);
             var relative = request.Target.Replace('\\', '/');
             var parts = relative.Split('/');
@@ -56,19 +58,23 @@ internal sealed partial class DocumentQuotes(string documentPath, params IQuoteS
             uri.UserInfo.Length != 0 || request.Selector is not ("lines" or "tag" or "tags"))
             throw new InvalidDataException("引用元の HTTPS URL と範囲を確認してください。");
         var limit = Math.Min(MiB, remaining);
-        byte[] bytes;
+        QuoteContent content;
         try
         {
             var source = sources.FirstOrDefault(s => s.Handles(uri))
-                ?? throw new InvalidDataException("この引用元に対応するプラグインを登録してください。");
-            bytes = await source.ReadPinnedAsync(request.Target, limit);
+                ?? throw QuoteReadDiagnostic.Create("この引用元に対応するプラグインを登録してください。");
+            content = await source.ReadForPreviewAsync(request.Target, limit);
         }
-        catch (Exception ex) when (ex is not (InvalidDataException or OperationCanceledException or HttpRequestException))
+        catch (InvalidDataException ex) when (ex.InnerException is QuoteReadDiagnostic diagnostic)
+        { throw new InvalidDataException(diagnostic.Message); }
+        catch (Exception ex) when (ex is not (OperationCanceledException or HttpRequestException))
         { throw new InvalidDataException("引用プラグインからファイルを取得できません。"); }
-        if (bytes is null || bytes.Length > limit)
+        if (content?.Bytes is not { } bytes || bytes.Length > limit)
             throw new InvalidDataException("引用元は1ファイル1 MiB、1文書の合計4 MiBまでです。");
         remaining -= bytes.Length;
-        return Decode(bytes, request);
+        var excerpt = Decode(bytes, request);
+        RequiresExportWarning |= content.RequiresExportWarning;
+        return excerpt;
     }
 
     private static string Decode(byte[] bytes, QuoteRequest request)

@@ -1,5 +1,5 @@
 ﻿# Called from Verify-WindowsApp.ps1 after the app has opened in its isolated profile.
-param([IntPtr]$AppHandle)
+param([IntPtr]$AppHandle, [string]$ExportEvidencePath)
 
 function Get-OwnedOpenDialog {
     $root = [System.Windows.Automation.AutomationElement]::FromHandle($AppHandle)
@@ -58,9 +58,63 @@ function Assert-OwnedNativeControl([IntPtr]$Dialog, [IntPtr]$Control, [string]$E
     return $element
 }
 
+# Keep the visibility assertion: reveal the exact node in this app, then re-query it.
+function Get-PreviewRoots {
+    $condition = [System.Windows.Automation.AndCondition]::new(
+        [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, '文書のプレビュー'),
+        [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Document))
+    foreach ($root in @(Get-AppRoots)) {
+        foreach ($preview in $root.FindAll([System.Windows.Automation.TreeScope]::Subtree, $condition)) {
+            $preview
+        }
+    }
+}
+
+function Find-RevealedName([string]$Name, [System.Windows.Automation.ControlType]$Type = [System.Windows.Automation.ControlType]::Text, [bool]$PreviewOnly = $false) {
+    $condition = [System.Windows.Automation.AndCondition]::new(
+        [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, $Name),
+        [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, $Type))
+    $roots = if ($PreviewOnly) { @(Get-PreviewRoots) } else { @(Get-AppRoots) }
+    foreach ($root in $roots) {
+        foreach ($item in $root.FindAll([System.Windows.Automation.TreeScope]::Subtree, $condition)) {
+            if (!$item.Current.IsEnabled) { continue }
+            if (!$item.Current.IsOffscreen) { return $item }
+            $scroll = $null
+            if ($item.TryGetCurrentPattern([System.Windows.Automation.ScrollItemPattern]::Pattern, [ref]$scroll)) {
+                $scroll.ScrollIntoView()
+            } elseif ($item.Current.IsKeyboardFocusable) {
+                $item.SetFocus()
+            } else {
+                # Chromium text nodes can expose only their owning document's text range.
+                $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
+                for ($p = $walker.GetParent($item); $p; $p = $walker.GetParent($p)) {
+                    if ($p.Current.ProcessId -ne $item.Current.ProcessId) { break }
+                    $pattern = $null
+                    if ($p.TryGetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern, [ref]$pattern)) {
+                        $range = $pattern.DocumentRange.FindText($Name, $false, $false)
+                        if ($range) { $range.ScrollIntoView($true); break }
+                    }
+                }
+            }
+            # Reacquire after the UI change before acting on the element.
+            foreach ($current in $root.FindAll([System.Windows.Automation.TreeScope]::Subtree, $condition)) {
+                if ($current.Current.IsEnabled -and !$current.Current.IsOffscreen) { return $current }
+            }
+        }
+    }
+}
+
+function Get-PickerItem([string]$Name, [bool]$Edit = $false) {
+    Find-RevealedName $Name $(if ($Edit) { [System.Windows.Automation.ControlType]::Edit } else { [System.Windows.Automation.ControlType]::Button })
+}
+
+function Wait-PickerButton([string]$Name) {
+    Wait-Until -Description $Name -Condition { Get-PickerItem $Name }
+}
+
 function Use-FilePicker([string]$Fixture) {
     $button = Wait-Until -Description 'Enabled Open document button' -Condition {
-        $candidate = Find-VisibleName '文書を開く'
+        $candidate = Get-PickerItem '文書を開く'
         if ($candidate -and $candidate.Current.IsEnabled) { $candidate }
     }
     if (Get-OwnedOpenDialog) { throw "A picker was already open before initiating selection." }
@@ -116,32 +170,69 @@ try {
 
     Use-FilePicker $first
     foreach ($expected in @('first.adoc', '最初の文書', '一件目の見出し')) {
-        $null = Wait-Until -Description "First selected document: $expected" -Condition { Find-VisibleName $expected }
+        $null = Wait-Until -Description "First selected document: $expected" -Condition { Find-RevealedName $expected }
     }
     if (Find-VisibleName "除外対象") { throw "Untrusted control appeared in the app." }
     Use-FilePicker $second
     foreach ($expected in @('second.adoc', '次の文書')) {
-        $null = Wait-Until -Description "Replacement: $expected" -Condition { Find-VisibleName $expected }
+        $null = Wait-Until -Description "Replacement: $expected" -Condition { Find-RevealedName $expected }
     }
     if (Find-VisibleName '最初の文書') { throw 'First document still visible after switching.' }
     Use-FilePicker ''
-    $null = Wait-Until -Description 'Cancellation reported' -Condition { Find-VisibleName '文書の選択を取り消しました。' }
-    if (!(Find-VisibleName '次の文書')) { throw 'Cancel lost previous preview.' }
+    $null = Wait-Until -Description 'Cancellation reported' -Condition { Find-RevealedName '文書の選択を取り消しました。' }
+    $null = Wait-Until -Description 'Previous document preserved after cancel' -Condition { Find-RevealedName '次の文書' }
     Use-FilePicker $invalid
-    $null = Wait-Until -Description 'Invalid UTF-8 reported' -Condition { Find-VisibleName '文書を UTF-8 で読み取れませんでした。' }
-    if (!(Find-VisibleName '次の文書') -or !(Find-VisibleName 'second.adoc')) { throw 'Read error lost previous preview.' }
+    $null = Wait-Until -Description 'Invalid UTF-8 reported' -Condition { Find-RevealedName '文書を UTF-8 で読み取れませんでした。' }
+    foreach ($name in @('次の文書', 'second.adoc')) {
+        $null = Wait-Until -Description "Read error preserved $name" -Condition { Find-RevealedName $name }
+    }
     Write-Host 'PASS: native picker opened two actual files, switched documents, and preserved preview on cancel and invalid input.'
 
     # CI 52481932149 reported natural dimensions +1 in each UIA coordinate
     # (30x10 -> 31x11, 14x28 -> 15x29, 24x12 -> 25x13, 21x14 -> 22x15).
     # Check both dimensions with a two-pixel rounding allowance, not aspect ratio
     # or an accessible label alone. Edge checks decoded pixels separately.
+    function Scroll-OwnedPreview {
+        # Fallback for iframe images: Chromium's text range does not expose them.
+        # Send a wheel notch only within the visible part of the application's preview.
+        $frame = Find-VisibleName '文書のプレビュー'
+        if (!$frame -or $frame.Current.ControlType -ne [System.Windows.Automation.ControlType]::Document) { return }
+        $process.Refresh()
+        if ($process.MainWindowHandle -ne $AppHandle) { throw 'Unexpected app window before scrolling.' }
+        $root = [System.Windows.Automation.AutomationElement]::FromHandle($AppHandle)
+        $bounds = [System.Windows.Rect]::Intersect($frame.Current.BoundingRectangle, $root.Current.BoundingRectangle)
+        if ($bounds.IsEmpty -or $bounds.Width -lt 16 -or $bounds.Height -lt 16) { return }
+        $point = [AppSmokeInput+POINT]::new()
+        $point.X = [int]($bounds.Left + $bounds.Width / 2)
+        $point.Y = [int]($bounds.Top + $bounds.Height / 2)
+        $null = [AppSmokeInput]::SetForegroundWindow($AppHandle)
+        if ([AppSmokeInput]::GetForegroundWindow() -ne $AppHandle) { throw 'Cannot foreground the owned preview.' }
+        [uint32]$owner = 0
+        $null = [AppSmokeInput]::GetWindowThreadProcessId([AppSmokeInput]::WindowFromPoint($point), [ref]$owner)
+        $ownedPids = @($process.Id) + @(Get-CimInstance Win32_Process -Filter "Name = 'msedgewebview2.exe'" |
+            Where-Object { $_.CommandLine -like "*$userData*" } | ForEach-Object { $_.ProcessId })
+        if ($owner -notin $ownedPids) { throw 'Preview wheel point is outside the owned app.' }
+        if (![AppSmokeInput]::SetCursorPos($point.X, $point.Y)) { throw 'Cannot position the cursor over the preview.' }
+        [AppSmokeInput]::ScrollMouseWheelDown()
+        Write-Host "Scrolled the owned preview at $($point.X),$($point.Y), PID=$owner."
+    }
     function Assert-PaintedImage([string]$Name, [int]$Width, [int]$Height) {
         $dpi = [AppSmokeInput]::GetDpiForWindow($AppHandle)
         if ($dpi -eq 0) { throw 'Cannot determine the app window DPI.' }
         $scale = $dpi / 96.0
         $image = Wait-Until -Description "Decoded image: $Name ($Width x $Height at DPI $dpi)" -Condition {
-            $item = Find-VisibleName $Name
+            $item = Find-RevealedName $Name ([System.Windows.Automation.ControlType]::Image)
+            if (!$item) {
+                $condition = [System.Windows.Automation.AndCondition]::new(
+                    [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, $Name),
+                    [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Image))
+                foreach ($root in @(Get-AppRoots)) {
+                    if ($root.FindFirst([System.Windows.Automation.TreeScope]::Subtree, $condition)) {
+                        Scroll-OwnedPreview
+                        break
+                    }
+                }
+            }
             if ($item -and $item.Current.ControlType -eq [System.Windows.Automation.ControlType]::Image) {
                 $bounds = $item.Current.BoundingRectangle
                 Write-Host "Image: $Name UIA bounds x=$($bounds.X) y=$($bounds.Y) width=$($bounds.Width) height=$($bounds.Height). DPI=$dpi"
@@ -159,10 +250,10 @@ try {
     Assert-PaintedImage '共通のタイル' 24 12
     Assert-PaintedImage '写真' 21 14
     $null = Wait-Until -Description 'Missing image reported at its reference' -Condition {
-        Find-VisibleName '［欠けた図（figures/missing.png）: 画像ファイルが見つかりません。］'
+        Find-RevealedName '［欠けた図（figures/missing.png）: 画像ファイルが見つかりません。］'
     }
     Use-FilePicker (Join-Path $images 'second/images.adoc')
-    $null = Wait-Until -Description 'Second image document title' -Condition { Find-VisibleName '別のフォルダの文書' }
+    $null = Wait-Until -Description 'Second image document title' -Condition { Find-RevealedName '別のフォルダの文書' }
     Assert-PaintedImage '共通のタイル' 10 25
     if (Find-VisibleName '赤い印') { throw 'Previous document image still visible after switching.' }
     # Read the text the app actually exposes in the selected preview, including
@@ -188,6 +279,30 @@ try {
             if ($actual.Contains($part)) { throw "Unexpected quoted content in the app: $part" }
         }
     }
+    # Use the same file picker and safe renderer as an ordinary user document.
+    Use-FilePicker (Join-Path $PSScriptRoot "fixtures/standard/sample.adoc")
+    # Chromium exposes table cells as DataItem and list entries as ListItem,
+    # not Text. Each exact accessible value must appear within the selected document.
+    $expectedNodes = @(
+        @{ Name = 'AsciiBlazor 表示確認'; Type = [System.Windows.Automation.ControlType]::Text },
+        @{ Name = '閲覧テスト'; Type = [System.Windows.Automation.ControlType]::Text },
+        @{ Name = '確認済み'; Type = [System.Windows.Automation.ControlType]::Text },
+        @{ Name = '一件目'; Type = [System.Windows.Automation.ControlType]::ListItem },
+        @{ Name = '二件目'; Type = [System.Windows.Automation.ControlType]::ListItem },
+        @{ Name = '項目'; Type = [System.Windows.Automation.ControlType]::DataItem },
+        @{ Name = '値'; Type = [System.Windows.Automation.ControlType]::DataItem },
+        @{ Name = '件数'; Type = [System.Windows.Automation.ControlType]::DataItem },
+        @{ Name = '2'; Type = [System.Windows.Automation.ControlType]::DataItem },
+        @{ Name = 'var message = "<tag>";'; Type = [System.Windows.Automation.ControlType]::Text }
+    )
+    foreach ($node in $expectedNodes) {
+        $null = Wait-Until -Description "Visible document element: $($node.Type.ProgrammaticName) $($node.Name)" -Condition {
+            Find-RevealedName $node.Name $node.Type $true
+        }
+        Write-Host "PASS: document element $($node.Type.ProgrammaticName) $($node.Name)."
+    }
+    Write-Host "PASS: standard AsciiDoc fixture opened through the production native file picker."
+
     $quotes = Join-Path $PSScriptRoot 'fixtures/quotes'
     Use-FilePicker (Join-Path $quotes 'a/docs/sample.adoc')
     Assert-PreviewText @('LINE-TWELVE','LINE-TWENTY-FIVE','SINGLE-TAG-VISIBLE','FIRST-TAG-VISIBLE','SECOND-TAG-VISIBLE') @('OMIT-', 'tag::', 'end::')
@@ -204,16 +319,8 @@ try {
     [IO.File]::WriteAllText($githubDoc, $initial)
     Use-FilePicker $githubDoc
     Assert-PreviewText @($oldLine) @('同梱の AsciiDoc をその場で変換')
-    Click-VisibleButton (Wait-Until -Description 'Open GitHub source panel' -Condition { Find-VisibleName 'GitHub からコードを引用' })
-    $edit = Wait-Until -Description 'GitHub URL field' -Condition {
-        $condition = [System.Windows.Automation.AndCondition]::new(
-            [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::Edit),
-            [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty,'GitHub ファイル URL'))
-        foreach ($root in @(Get-AppRoots)) {
-            $item = $root.FindFirst([System.Windows.Automation.TreeScope]::Subtree, $condition)
-            if ($item -and !$item.Current.IsOffscreen) { return $item }
-        }
-    }
+    Click-VisibleButton (Wait-Until -Description 'Open GitHub source panel' -Condition { Get-PickerItem 'GitHub からコードを引用' })
+    $edit = Wait-Until -Description 'GitHub URL field' -Condition { Get-PickerItem 'GitHub ファイル URL' $true }
     $link = 'https://github.com/ssaattww/AsciiBlazor/blob/main/src/AsciiBlazor/MainPage.xaml.cs#L7'
     Add-Type -AssemblyName System.Windows.Forms
     # The WebView2 edit has HWND=0 and appears in two UIA trees on Windows CI.
@@ -256,12 +363,12 @@ try {
         $p = $edit.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
         $p.Current.Value -eq $link
     }
-    Click-VisibleButton (Find-VisibleName '引用をプレビュー')
-    $save = Wait-Until -Description 'Pinned GitHub source ready for saving' -Condition { Find-VisibleName '文書末尾に引用を保存' }
+    Click-VisibleButton (Wait-PickerButton '引用をプレビュー')
+    $save = Wait-Until -Description 'Pinned GitHub source ready for saving' -Condition { Get-PickerItem '文書末尾に引用を保存' }
     Assert-PreviewText @('public MainPage()') @()
     if ([IO.File]::ReadAllText($githubDoc) -cne $initial) { throw 'Preview changed the document before explicit save.' }
     Click-VisibleButton $save
-    $null = Wait-Until -Description 'Quote appended' -Condition { Find-VisibleName '固定した引用を文書末尾に保存しました。' }
+    $null = Wait-Until -Description 'Quote appended' -Condition { Find-RevealedName '固定した引用を文書末尾に保存しました。' }
     $saved = [IO.File]::ReadAllText($githubDoc)
     $regex = 'include::https://raw\.githubusercontent\.com/ssaattww/AsciiBlazor/(?<sha>[0-9a-f]{40})/src/AsciiBlazor/MainPage\.xaml\.cs\[lines=7\]'
     if (!$saved.StartsWith($initial) -or $saved -cnotmatch $regex) { throw 'Missing fixed SHA or incorrect saved range.' }
@@ -273,27 +380,8 @@ try {
     Write-Host 'PASS: actual app entered the main#L7 link, previewed, saved a pinned SHA and reopened both fixed references.'
 
     # Address inputs and buttons only in this isolated app and its WebView roots.
-    function Get-PickerItem([string]$Name, [bool]$Edit = $false) {
-        $condition = [System.Windows.Automation.AndCondition]::new(
-            [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, $Name),
-            [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty,
-                $(if ($Edit) { [System.Windows.Automation.ControlType]::Edit } else { [System.Windows.Automation.ControlType]::Button })))
-        foreach ($root in @(Get-AppRoots)) {
-            $item = $root.FindFirst([System.Windows.Automation.TreeScope]::Subtree, $condition)
-            if (!$item -or !$item.Current.IsEnabled) { continue }
-            if ($item.Current.IsOffscreen) {
-                $scroll = $null
-                if ($item.TryGetCurrentPattern([System.Windows.Automation.ScrollItemPattern]::Pattern, [ref]$scroll)) {
-                    $scroll.ScrollIntoView()
-                } elseif ($item.Current.IsKeyboardFocusable) {
-                    $item.SetFocus()
-                }
-            }
-            if (!$item.Current.IsOffscreen) { return $item }
-        }
-    }
     function Use-PickerItem([string]$Name) {
-        $item = Wait-Until -Description $Name -Condition { Get-PickerItem $Name }
+        $item = Wait-PickerButton $Name
         Click-VisibleButton $item
     }
     function Set-PickerInput([string]$Name, [string]$Value) {
@@ -345,12 +433,110 @@ try {
     if ([IO.File]::ReadAllText($pickedDoc) -cne $baseText) { throw 'Selection preview changed the original document.' }
     Use-PickerItem '文書末尾に引用を保存'
     $fixed = "include::https://raw.githubusercontent.com/ssaattww/AsciiBlazor/$known/src/AsciiBlazor/MainPage.xaml.cs[lines=7]"
-    $null = Wait-Until -Description 'Picker saved the selected fixed reference' -Condition { ([IO.File]::ReadAllText($pickedDoc)).Contains($fixed) }
+    $null = Wait-Until -Description 'Picker saved the selected fixed reference' -Condition {
+        try { ([IO.File]::ReadAllText($pickedDoc)).Contains($fixed) }
+        catch {
+            # The app may still own its exclusive append stream after UIA clicks Save.
+            $cause = $_.Exception.GetBaseException()
+            if ($cause -isnot [IO.IOException] -or ($cause.HResult -band 0xffff) -notin 32, 33) { throw }
+            return $false
+        }
+    }
     Use-FilePicker $second
     Assert-PreviewText @('二件目の段落。') @('public MainPage()')
     Use-FilePicker $pickedDoc
     Assert-PreviewText @('public MainPage()') @()
     Write-Host 'PASS: selected repository, commit, nested file and range in registered GitHub UI, previewed, saved and reopened.'
+    # Public, synthetic document: normal UI controls create the file that Edge opens.
+    $exportDoc = Join-Path $fixtures.FullName 'export.adoc'
+    Copy-Item (Join-Path $images 'first/figures') $fixtures.FullName -Recurse
+    Copy-Item (Join-Path $quotes 'a/src/Example.cs') $fixtures.FullName
+    $manifest = "= 書き出しの確認`n:imagesdir: figures`n`n保存した本文。`n`n"
+    $manifest += "image:mark.svg[赤い印] image:plan.dio.svg[縦長の図] image:tile.png[共通のタイル] image:photo.jpg[写真]`n`n"
+    $manifest += "[source]`n----`ninclude::Example.cs[tag=example]`n----`n`n[source]`n----`ninclude::${historical}[lines=20]`n----`n"
+    $manifest += "`n[source]`n----`ninclude::${historical}?token=fixture_redaction_canary[lines=20]`n----`n"
+    [IO.File]::WriteAllText($exportDoc, $manifest)
+    $sourceHash = (Get-FileHash -LiteralPath $exportDoc).Hash
+    $savedHtml = [IO.Path]::ChangeExtension($exportDoc, '.html')
+    function Assert-PreviewFillsWindow([string]$Layout) {
+        $measured = Wait-Until -Description "Preview fills the client area: $Layout" -Condition {
+            $process.Refresh()
+            if ($process.MainWindowHandle -ne $AppHandle) { throw 'Unexpected app window before measuring.' }
+            $frame = Find-VisibleName '文書のプレビュー'
+            if (!$frame -or $frame.Current.ControlType -ne [System.Windows.Automation.ControlType]::Document) { return }
+            $client = [AppSmokeInput+RECT]::new()
+            $point = [AppSmokeInput+POINT]::new()
+            if (![AppSmokeInput]::GetClientRect($AppHandle, [ref]$client) -or
+                ![AppSmokeInput]::ClientToScreen($AppHandle, [ref]$point)) { throw 'Cannot measure owned client area.' }
+            $width = $client.Right - $client.Left
+            $height = $client.Bottom - $client.Top
+            $bounds = $frame.Current.BoundingRectangle
+            $scale = [AppSmokeInput]::GetDpiForWindow($AppHandle) / 96.0
+            $left = $bounds.Left - $point.X; $right = $point.X + $width - $bounds.Right
+            $top = $bounds.Top - $point.Y; $bottom = $point.Y + $height - $bounds.Bottom
+            Write-Host "$Layout client=$width x $height, preview=$($bounds.Width) x $($bounds.Height), margins L=$left R=$right T=$top B=$bottom."
+            if ($bounds.Width -ge 0.97 * $width -and $bounds.Height -ge 0.75 * $height -and
+                [Math]::Abs($left) -le 24 * $scale -and [Math]::Abs($right) -le 24 * $scale -and
+                $top -ge -4 * $scale -and $top -le 140 * $scale -and [Math]::Abs($bottom) -le 24 * $scale) {
+                [pscustomobject]@{ Width = $width; Height = $height; Left = $point.X; Top = $point.Y }
+            }
+        }
+        if ($ExportEvidencePath) {
+            # This fixture contains only public and synthetic content. Capture only the
+            # owned app's client area once the expected dimensions have been observed.
+            $null = [AppSmokeInput]::SetForegroundWindow($AppHandle)
+            if ([AppSmokeInput]::GetForegroundWindow() -ne $AppHandle) { throw 'Cannot foreground the app for the evidence image.' }
+            Add-Type -AssemblyName System.Drawing
+            $dir = [IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($ExportEvidencePath))
+            $null = [IO.Directory]::CreateDirectory($dir)
+            $bitmap = [Drawing.Bitmap]::new([int]$measured.Width, [int]$measured.Height)
+            $graphics = [Drawing.Graphics]::FromImage($bitmap)
+            try {
+                $graphics.CopyFromScreen([int]$measured.Left, [int]$measured.Top, 0, 0, $bitmap.Size)
+                $bitmap.Save((Join-Path $dir "$Layout.png"), [Drawing.Imaging.ImageFormat]::Png)
+            } finally {
+                $graphics.Dispose()
+                $bitmap.Dispose()
+            }
+        }
+        return $measured
+    }
+    $process.Refresh()
+    if ($process.MainWindowHandle -ne $AppHandle) { throw 'Unexpected app window before resizing.' }
+    $null = [AppSmokeInput]::ShowWindow($AppHandle, 9)
+    $work = [System.Windows.Forms.Screen]::FromHandle($AppHandle).WorkingArea
+    $narrowWidth = [int][Math]::Min(900, $work.Width * 0.75)
+    $shortHeight = [int][Math]::Min(650, $work.Height * 0.75)
+    if (![AppSmokeInput]::MoveWindow($AppHandle, $work.Left, $work.Top, $narrowWidth, $shortHeight, $true)) { throw 'Cannot resize owned app.' }
+    Use-FilePicker $exportDoc
+    Assert-PreviewText @('保存した本文。', 'SINGLE-TAG-VISIBLE', $oldLine) @('OMIT-', 'FIRST-TAG-VISIBLE')
+    $normal = Assert-PreviewFillsWindow 'windowed'
+    $null = [AppSmokeInput]::ShowWindow($AppHandle, 3)
+    $null = Wait-Until -Description 'Owned app maximized' -Condition { [AppSmokeInput]::IsZoomed($AppHandle) }
+    $maximized = Assert-PreviewFillsWindow 'maximized'
+    if ($maximized.Width -lt $normal.Width + 100 -or $maximized.Height -lt $normal.Height + 60) { throw 'Layout checks did not exercise distinct window sizes.' }
+    Assert-PaintedImage '赤い印' 30 10
+    Use-PickerItem 'HTML として保存'
+    if ((Get-PreviewText).Contains("非公開リポジトリのコードが含まれる可能性")) { throw "Anonymous public quote incorrectly flagged." }
+    Use-PickerItem '保存を取り消す'
+    $null = Wait-Until -Description 'HTML cancel visible' -Condition { Find-RevealedName 'HTML の保存を取り消しました。' }
+    if (Test-Path -LiteralPath $savedHtml) { throw 'Cancel created an HTML file.' }
+    Use-PickerItem 'HTML として保存'
+    if ((Get-PreviewText).Contains("非公開リポジトリのコードが含まれる可能性")) { throw "Anonymous public quote incorrectly flagged." }
+    Set-PickerInput 'HTML の保存先' $exportDoc
+    Use-PickerItem 'この場所に HTML を保存'
+    $null = Wait-Until -Description 'Rejected source path visible' -Condition { Find-RevealedName '保存先はローカルの絶対パスで、拡張子 .html を指定してください。' }
+    if ((Get-FileHash -LiteralPath $exportDoc).Hash -ne $sourceHash) { throw 'Refusal modified the source.' }
+    Set-PickerInput 'HTML の保存先' $savedHtml
+    Use-PickerItem 'この場所に HTML を保存'
+    $null = Wait-Until -Description 'HTML saved status visible' -Condition { Find-RevealedName 'プレビューを HTML に保存しました。' }
+    if ((Get-FileHash -LiteralPath $exportDoc).Hash -ne $sourceHash) { throw 'Export changed the source.' }
+    if ($ExportEvidencePath) {
+        $evidence = [IO.Path]::GetFullPath($ExportEvidencePath)
+        $null = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($evidence))
+        [IO.File]::Copy($savedHtml, $evidence, $true)
+    }
+    Write-Host 'PASS: exported the displayed public document; cancel and refused source path preserved the original.'
 
 }
 finally {
