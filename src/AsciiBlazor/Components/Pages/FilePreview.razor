@@ -5,6 +5,21 @@
 @inject IJSRuntime JS
 
 <button type="button" @onclick="OpenAsync" disabled="@busy">文書を開く</button>
+@if (preview is not null)
+{
+    <details>
+        <summary>GitHub からコードを引用</summary>
+        <label>GitHub ファイル URL <input type="url" @bind="url" @bind:event="oninput" @bind:after="ClearDraft" disabled="@busy" /></label>
+        <label>引用範囲（URLに行指定があれば省略可） <input @bind="selector" @bind:event="oninput" @bind:after="ClearDraft" disabled="@busy" placeholder="lines=7 または tag=example" /></label>
+        <button type="button" @onclick="PinAsync" disabled="@busy">引用をプレビュー</button>
+        @if (draft is not null)
+        {
+            <p>固定した引用元：<code>@draft.Quote.Target</code>（@draft.Quote.Selector=@draft.Quote.Value）</p>
+            <pre aria-label="保存するコード">@draft.Excerpt</pre>
+            <button type="button" @onclick="SaveAsync" disabled="@busy">文書末尾に引用を保存</button>
+        }
+    </details>
+}
 @if (notice is not null)
 {
     <p role="status">@notice</p>
@@ -12,16 +27,19 @@
 @if (preview is not null)
 {
     <article aria-label="選択した文書">
-        <h2>@filename</h2>
+        <h2>@Path.GetFileName(path)</h2>
         <iframe class="document-frame" title="文書のプレビュー" sandbox="" referrerpolicy="no-referrer" srcdoc="@preview"></iframe>
     </article>
 }
 
 @code {
     private bool busy;
-    private string? filename;
-    private string? notice;
-    private string? preview;
+    private string path = "", source = "", url = "", selector = "";
+    private string? notice, preview;
+    private sealed record Draft(QuoteRequest Quote, string Suffix, string Html, string Excerpt);
+    private Draft? draft;
+
+    private void ClearDraft() => draft = null;
 
     /// <summary>Windows のファイル選択画面から文書を読み、変換に成功した時点で表示を切り替えます。</summary>
     /// <returns>選択とプレビューの更新が完了するまでのタスク。</returns>
@@ -40,38 +58,78 @@
                     [DevicePlatform.WinUI] = new[] { ".adoc" }
                 })
             });
-            if (picked is null)
-            {
-                notice = "文書の選択を取り消しました。";
-                return;
-            }
+            if (picked is null) { notice = "文書の選択を取り消しました。"; return; }
             if (!string.Equals(Path.GetExtension(picked.FileName), ".adoc", StringComparison.OrdinalIgnoreCase))
-            {
-                notice = "拡張子 .adoc の文書を選択してください。";
-                return;
-            }
+            { notice = "拡張子 .adoc の文書を選択してください。"; return; }
 
             using var stream = await picked.OpenReadAsync();
             using var reader = new StreamReader(stream, new UTF8Encoding(false, true), detectEncodingFromByteOrderMarks: false);
-            var source = await reader.ReadToEndAsync();
-            await using var module = await JS.InvokeAsync<IJSObjectReference>("import", "./js/file-preview.js");
-            await using var document = await module.InvokeAsync<IJSObjectReference>("prepareDocument", source.TrimStart('\uFEFF'));
-            var targets = await document.InvokeAsync<string[]>("imageTargets");
-            var images = new DocumentImages(picked.FullPath);
-            var results = new List<string>();
-            foreach (var target in targets)
-                results.Add(await images.ReadAsync(target));
-            var quotes = new DocumentQuotes(picked.FullPath);
-            var quoteResults = new List<string>();
-            foreach (var request in await document.InvokeAsync<QuoteRequest[]>("quoteTargets"))
-                quoteResults.Add(await quotes.ReadAsync(request));
-            var next = await document.InvokeAsync<string>("render", results, quoteResults);
-            (filename, preview) = (picked.FileName, next);
+            var next = await reader.ReadToEndAsync();
+            var rendered = await RenderAsync(picked.FullPath, next);
+            (path, source, preview) = (picked.FullPath, next, rendered.Html);
+            (url, selector, draft) = ("", "", null);
         }
         catch (OperationCanceledException) { notice = "文書の選択を取り消しました。"; }
         catch (DecoderFallbackException) { notice = "文書を UTF-8 で読み取れませんでした。"; }
         catch (JSException) { notice = "AsciiDoc の変換に失敗しました。"; }
         catch (Exception) { notice = "文書を開けませんでした。ファイルの場所と読み取り権限を確認してください。"; }
         finally { busy = false; }
+    }
+
+    private async Task PinAsync()
+    {
+        if (busy || preview is null) return;
+        busy = true;
+        (draft, notice) = (null, null);
+        try
+        {
+            var quote = await GitHubQuotes.Public.PinAsync(url, selector.Trim());
+            var suffix = DocumentAppend.Block(quote, source);
+            var rendered = await RenderAsync(path, source + suffix, quote);
+            draft = new(quote, suffix, rendered.Html, rendered.Excerpt!);
+        }
+        catch (InvalidDataException ex) { notice = ex.Message; }
+        catch (DecoderFallbackException) { notice = "引用元は UTF-8 のテキストを指定してください。"; }
+        catch (HttpRequestException) { notice = "GitHub に接続できません。"; }
+        catch (OperationCanceledException) { notice = "GitHub の取得がタイムアウトしました。"; }
+        catch (JSException) { notice = "引用を含む文書を変換できませんでした。"; }
+        finally { busy = false; }
+    }
+
+    private async Task SaveAsync()
+    {
+        if (busy || draft is null) return;
+        busy = true;
+        try
+        {
+            await DocumentAppend.SaveAsync(path, source, draft.Suffix);
+            source += draft.Suffix;
+            preview = draft.Html;
+            (draft, url, selector, notice) = (null, "", "", "固定した引用を文書末尾に保存しました。");
+        }
+        catch (InvalidDataException ex) { notice = ex.Message; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DecoderFallbackException)
+        { notice = "文書に追記できません。ファイルの場所と書き込み権限を確認してください。"; }
+        finally { busy = false; }
+    }
+
+    private async Task<(string Html, string? Excerpt)> RenderAsync(string filePath, string text, QuoteRequest? addition = null)
+    {
+        await using var module = await JS.InvokeAsync<IJSObjectReference>("import", "./js/file-preview.js");
+        await using var document = await module.InvokeAsync<IJSObjectReference>("prepareDocument", text.TrimStart('\uFEFF'));
+        var targets = await document.InvokeAsync<string[]>("imageTargets");
+        var images = new DocumentImages(filePath);
+        var results = new List<string>();
+        foreach (var target in targets) results.Add(await images.ReadAsync(target));
+        var quotes = new DocumentQuotes(filePath);
+        var requests = await document.InvokeAsync<QuoteRequest[]>("quoteTargets");
+        if (addition is not null && (requests.Length == 0 || requests[^1] != addition))
+            throw new InvalidDataException("文書末尾で引用を表示できません。引用の件数と文書の構文を確認してください。");
+        var quoteResults = new List<string>();
+        for (var i = 0; i < requests.Length; i++)
+            quoteResults.Add(addition is not null && i == requests.Length - 1
+                ? await quotes.ReadGitHubAsync(requests[i]) : await quotes.ReadAsync(requests[i]));
+        return (await document.InvokeAsync<string>("render", results, quoteResults),
+            addition is null ? null : quoteResults[^1]);
     }
 }
