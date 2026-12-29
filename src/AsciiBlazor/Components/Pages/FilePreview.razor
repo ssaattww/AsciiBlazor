@@ -34,6 +34,7 @@
 
 @code {
     private bool busy;
+    private int quoteCount;
     private string path = "", source = "", url = "", selector = "";
     private string? notice, preview;
     private sealed record Draft(QuoteRequest Quote, string Suffix, string Html, string Excerpt);
@@ -66,7 +67,7 @@
             using var reader = new StreamReader(stream, new UTF8Encoding(false, true), detectEncodingFromByteOrderMarks: false);
             var next = await reader.ReadToEndAsync();
             var rendered = await RenderAsync(picked.FullPath, next);
-            (path, source, preview) = (picked.FullPath, next, rendered.Html);
+            (path, source, preview, quoteCount) = (picked.FullPath, next, rendered.Html, rendered.Count);
             (url, selector, draft) = ("", "", null);
         }
         catch (OperationCanceledException) { notice = "文書の選択を取り消しました。"; }
@@ -105,6 +106,7 @@
             await DocumentAppend.SaveAsync(path, source, draft.Suffix);
             source += draft.Suffix;
             preview = draft.Html;
+            quoteCount++;
             (draft, url, selector, notice) = (null, "", "", "固定した引用を文書末尾に保存しました。");
         }
         catch (InvalidDataException ex) { notice = ex.Message; }
@@ -113,7 +115,7 @@
         finally { busy = false; }
     }
 
-    private async Task<(string Html, string? Excerpt)> RenderAsync(string filePath, string text, QuoteRequest? addition = null)
+    private async Task<(string Html, string? Excerpt, int Count)> RenderAsync(string filePath, string text, QuoteRequest? addition = null)
     {
         await using var module = await JS.InvokeAsync<IJSObjectReference>("import", "./js/file-preview.js");
         await using var document = await module.InvokeAsync<IJSObjectReference>("prepareDocument", text.TrimStart('\uFEFF'));
@@ -123,13 +125,13 @@
         foreach (var target in targets) results.Add(await images.ReadAsync(target));
         var quotes = new DocumentQuotes(filePath);
         var requests = await document.InvokeAsync<QuoteRequest[]>("quoteTargets");
-        if (addition is not null && (requests.Length == 0 || requests[^1] != addition))
+        if (addition is not null && (requests.Length != quoteCount + 1 || requests[^1] != addition))
             throw new InvalidDataException("文書末尾で引用を表示できません。引用の件数と文書の構文を確認してください。");
         var quoteResults = new List<string>();
         for (var i = 0; i < requests.Length; i++)
             quoteResults.Add(addition is not null && i == requests.Length - 1
                 ? await quotes.ReadGitHubAsync(requests[i]) : await quotes.ReadAsync(requests[i]));
         return (await document.InvokeAsync<string>("render", results, quoteResults),
-            addition is null ? null : quoteResults[^1]);
+            addition is null ? null : quoteResults[^1], requests.Length);
     }
 }

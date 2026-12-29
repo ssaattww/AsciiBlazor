@@ -37,3 +37,5 @@ if (!DocumentQuotes.IsWithinQuoteScope(immediatelyBelowRoot, ["..", "src", "Exam
 if (DocumentQuotes.IsWithinQuoteScope(root, ["..", "src", "Example.cs"]))
     throw new InvalidOperationException("A document in the volume root has no parent.");
 Console.WriteLine("PASS: root-child document can refer to sibling src; volume root cannot ascend.");
+
+await GitHubScenarios.RunAsync();
