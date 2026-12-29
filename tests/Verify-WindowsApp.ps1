@@ -2,6 +2,21 @@
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
+Add-Type @'
+using System;
+using System.Runtime.InteropServices;
+public static class AppSmokeInput
+{
+    [StructLayout(LayoutKind.Sequential)]
+    public struct POINT { public int X; public int Y; }
+    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(POINT point);
+    [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
+    [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extraInfo);
+}
+'@
 
 function Wait-Until {
     param([scriptblock]$Condition, [string]$Description, [int]$Seconds = 40)
@@ -54,6 +69,34 @@ function Find-VisibleName {
     }
 }
 
+function Click-VisibleButton {
+    param([System.Windows.Automation.AutomationElement]$Button)
+    $pattern = $null
+    if ($Button.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) {
+        $pattern.Invoke()
+        return
+    }
+    # Chromium may expose a visible button without InvokePattern; click its actual screen bounds.
+    $rect = $Button.Current.BoundingRectangle
+    if ($rect.IsEmpty -or $rect.Width -le 0 -or $rect.Height -le 0) { throw 'Button has no visible bounds.' }
+    $point = [AppSmokeInput+POINT]::new()
+    $point.X = [int]($rect.Left + $rect.Width / 2)
+    $point.Y = [int]($rect.Top + $rect.Height / 2)
+    $process.Refresh()
+    $null = [AppSmokeInput]::SetForegroundWindow($process.MainWindowHandle)
+    Start-Sleep -Milliseconds 200
+    if ([AppSmokeInput]::GetForegroundWindow() -ne $process.MainWindowHandle) { throw 'Test app is not the foreground window.' }
+    [uint32]$owner = 0
+    $null = [AppSmokeInput]::GetWindowThreadProcessId([AppSmokeInput]::WindowFromPoint($point), [ref]$owner)
+    $ownedPids = @($process.Id) + @(Get-CimInstance Win32_Process -Filter "Name = 'msedgewebview2.exe'" |
+        Where-Object { $_.CommandLine -like "*$userData*" } | ForEach-Object { $_.ProcessId })
+    if ($owner -notin $ownedPids) { throw "Button click point is not owned by test app: PID=$owner" }
+    if (-not [AppSmokeInput]::SetCursorPos($point.X, $point.Y)) { throw 'Cannot move mouse to the actual button.' }
+    [AppSmokeInput]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
+    [AppSmokeInput]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
+    Write-Host "Clicked owned native button at $($point.X),$($point.Y)."
+}
+
 $path = (Resolve-Path -LiteralPath $ExePath).Path
 $userData = Join-Path ([IO.Path]::GetTempPath()) ("AsciiBlazor-WebView2-" + [Guid]::NewGuid().ToString('N'))
 $start = [Diagnostics.ProcessStartInfo]::new()
@@ -77,11 +120,11 @@ try {
     if ($button.Current.ControlType -ne [System.Windows.Automation.ControlType]::Button) { throw 'About control is not a button.' }
     Write-Host 'PASS: actual Blazor button is visible.'
     if (Find-VisibleName 'アプリケーション情報') { throw 'About content was initially visible.' }
-    $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+    Click-VisibleButton $button
     $null = Wait-Until -Description 'About information visible' -Condition { Find-VisibleName 'アプリケーション情報' }
     Write-Host 'PASS: Clicking About displayed application information.'
     $button = Find-VisibleName 'AsciiBlazor について'
-    $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+    Click-VisibleButton $button
     $null = Wait-Until -Description 'About information hidden' -Condition { -not (Find-VisibleName 'アプリケーション情報') }
     Write-Host 'PASS: Clicking About again hid application information.'
 }
