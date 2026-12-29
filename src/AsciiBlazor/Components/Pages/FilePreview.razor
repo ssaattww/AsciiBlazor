@@ -33,6 +33,7 @@
 }
 
 @code {
+    private static readonly GitHubQuotes GitHub = GitHubQuotes.Create(GitHubCredential.LoadAsync);
     private bool busy;
     private int quoteCount;
     private string path = "", source = "", url = "", selector = "";
@@ -84,7 +85,7 @@
         (draft, notice) = (null, null);
         try
         {
-            var quote = await GitHubQuotes.Public.PinAsync(url, selector.Trim());
+            var quote = await GitHub.PinAsync(url, selector.Trim());
             var suffix = DocumentAppend.Block(quote, source);
             var rendered = await RenderAsync(path, source + suffix, quote);
             draft = new(quote, suffix, rendered.Html, rendered.Excerpt!);
@@ -123,7 +124,7 @@
         var images = new DocumentImages(filePath);
         var results = new List<string>();
         foreach (var target in targets) results.Add(await images.ReadAsync(target));
-        var quotes = new DocumentQuotes(filePath);
+        var quotes = new DocumentQuotes(filePath, GitHub);
         var requests = await document.InvokeAsync<QuoteRequest[]>("quoteTargets");
         if (addition is not null && (requests.Length != quoteCount + 1 || requests[^1] != addition))
             throw new InvalidDataException("文書末尾で引用を表示できません。引用の件数と文書の構文を確認してください。");

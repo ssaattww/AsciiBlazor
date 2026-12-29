@@ -12,6 +12,7 @@ internal static class GitHubScenarios
 
     internal static async Task RunAsync()
     {
+        await PrivateGitHubScenarios.RunAsync();
         var transport = new Versions();
         using var http = new HttpClient(transport);
         var git = new GitHubQuotes(http);
