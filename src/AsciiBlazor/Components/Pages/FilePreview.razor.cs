@@ -18,7 +18,6 @@ public partial class FilePreview : IAsyncDisposable
 
     private async Task EnterVisualAsync()
     {
-        CloseMenu();
         if (busy || buffer is null || visual is not null) return;
         busy = true;
         try
