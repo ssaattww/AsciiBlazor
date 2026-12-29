@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="ja"><meta charset="utf-8"><title>直接編集する文書の確認</title>
+<output>RUNNING</output>
+<script type="module">
+import { prepareDocument, verifyVisual } from '../src/AsciiBlazor/wwwroot/js/file-preview.js';
+import { mountVisual } from '../src/AsciiBlazor/wwwroot/js/visual-document.js';
+try {
+    const source = '= Document\r\n\r\n== Section\n\nSame\r\n\r\nSame\n\n*strong*\n\n' +
+        '[source]\n----\nSame\n----\n\n|===\n|Same\n|===\n\n[quote]\n____\nInside\n____\n\n' +
+        'many\nlines\n\ninclude::Example.cs[lines=2]\n\n== Last\n\nFinal';
+    const p = await prepareDocument(source, true);
+    const html = await p.render([], ['Same']);
+    if (html.includes('data-edit-line') || html.includes('<script') || html.includes('contenteditable')) throw Error('editor control leaked into HTML');
+    const edit = p.editable(), slots = edit.slots.sort((a,b) => a.line - b.line);
+    const actual = slots.map(s => [s.line,s.prefix,s.original]);
+    const expected = [[0,'= ','Document'],[2,'== ','Section'],[4,'','Same'],[6,'','Same'],
+        [29,'== ','Last'],[31,'','Final']];
+    if (JSON.stringify(actual) !== JSON.stringify(expected)) throw Error('source slots: ' + JSON.stringify(actual));
+    const next = source.replace('== Section','== Updated').replace('Same\n\n*strong*','Edited\n\n*strong*');
+    if (!await verifyVisual(next,[{line:2,text:'Updated'},{line:6,text:'Edited'}],slots)) throw Error('literal edit');
+    if (await verifyVisual(source.replace('Final','1. Item'),[{line:31,text:'1. Item'}],slots)) throw Error('a changed block kind was accepted');
+    if (await verifyVisual(source.replace('Final','*changed*'),[{line:31,text:'*changed*'}],slots)) throw Error('styled markup was accepted');
+    const preface = await prepareDocument('// 編集メモ\n\n= （文書）\n\n「見ればわかる」', true);
+    await preface.render([]);
+    if (JSON.stringify(preface.editable().slots.map(s => s.line).sort()) !== '[2,4]') throw Error('header line or Japanese punctuation');
+    const frame = document.createElement('iframe');
+    frame.sandbox.add('allow-scripts');
+    document.body.append(frame);
+    const session = mountVisual(frame, edit.html, {invokeMethodAsync: async () => {}}, 1);
+    const second = mountVisual(frame, edit.html, {invokeMethodAsync: async () => {}}, 1);
+    if (second !== session || (await second.read()).length !== 0 || (await session.read()).length !== 0)
+        throw Error('repeat mount discarded or duplicated the active editor');
+    session.resume();
+    if (frame.contentDocument !== null) throw Error('editing frame lost opaque origin');
+    // Test-only same-origin frame permits synthetic composition events. The actual editor frame above stays opaque.
+    const composition = document.createElement('iframe');
+    composition.sandbox.add('allow-scripts', 'allow-same-origin');
+    document.body.append(composition);
+    const ime = mountVisual(composition, edit.html, {invokeMethodAsync: async () => {}}, 2);
+    await ime.read();
+    ime.resume();
+    const doc = composition.contentDocument;
+    for (let i = 0; doc.body.inert && i < 100; i++) await new Promise(resolve => setTimeout(resolve, 10));
+    if (doc.body.inert) throw Error('composition frame did not resume');
+    const line = doc.querySelector('[data-edit-line="4"]'), w = composition.contentWindow;
+    line.focus();
+    line.dispatchEvent(new w.CompositionEvent('compositionstart', {bubbles:true}));
+    line.textContent = '𠮷';
+    line.dispatchEvent(new w.InputEvent('input', {bubbles:true, isComposing:true, inputType:'insertCompositionText'}));
+    for (const key of ['Enter', 'Escape']) {
+        if (!line.dispatchEvent(new w.KeyboardEvent('keydown', {key, isComposing:true, cancelable:true, bubbles:true}))
+            || line.textContent !== '𠮷' || doc.activeElement !== line)
+            throw Error('composition key prematurely exited or reverted: ' + key);
+    }
+    line.textContent = '𠮷田';
+    line.dispatchEvent(new w.CompositionEvent('compositionend', {data:'𠮷田', bubbles:true}));
+    line.dispatchEvent(new w.InputEvent('input', {bubbles:true, inputType:'insertText'}));
+    if (line.dispatchEvent(new w.KeyboardEvent('keydown', {key:'Enter', cancelable:true, bubbles:true}))
+        || doc.activeElement === line) throw Error('committed text did not exit editing');
+    const imeEdits = await ime.read();
+    if (JSON.stringify(imeEdits) !== '[{"line":4,"text":"𠮷田"}]'
+        || !await verifyVisual(source.replace('Same\r\n\r\n', '𠮷田\r\n\r\n'), imeEdits, slots))
+        throw Error('committed supplementary text was not accepted: ' + JSON.stringify(imeEdits));
+    ime.close();
+    composition.remove();
+    if (location.hash === '#keyboard') { session.resume(); window.testSession = session; } else session.close();
+    document.querySelector('output').textContent = 'PASS';
+} catch (error) { document.querySelector('output').textContent = 'FAIL: ' + error.message; }
+</script></html>

@@ -12,6 +12,7 @@
     <Using Include="AsciiBlazor.Plugins.GitHub" />
     <Compile Include="../../src/AsciiBlazor/Preview/DocumentAppend.cs" />
     <Compile Include="../../src/AsciiBlazor/Preview/DocumentEditBuffer.cs" />
+    <Compile Include="../../src/AsciiBlazor/Preview/VisualTextEdit.cs" />
     <Compile Include="../../src/AsciiBlazor/Preview/DocumentExport.cs" />
     <Compile Include="../../src/AsciiBlazor/Preview/LocalDocumentPath.cs" />
     <None Include="../fixtures/quotes/**/*" Link="fixtures/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />

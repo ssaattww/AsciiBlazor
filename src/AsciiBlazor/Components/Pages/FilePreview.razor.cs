@@ -1,0 +1,162 @@
+using AsciiBlazor.Preview;
+using Microsoft.AspNetCore.Components;
+using Microsoft.JSInterop;
+
+namespace AsciiBlazor.Components.Pages;
+
+public partial class FilePreview : IAsyncDisposable
+{
+    private VisualDocument? visual;
+    private string visualSource = "";
+    private bool visualDirty;
+    private ElementReference visualFrame;
+    private int visualSession;
+    private int? mountingSession;
+    private bool mountFailed;
+    private IJSObjectReference? controller;
+    private DotNetObjectReference<FilePreview>? receiver;
+
+    private async Task EnterVisualAsync()
+    {
+        CloseMenu();
+        if (busy || buffer is null || visual is not null) return;
+        busy = true;
+        try
+        {
+            var result = await RenderAsync(path, buffer.Current, visualEditing: true);
+            visual = result.Visual!;
+            visualSource = buffer.Current;
+            CloseGuard.CheckVisualClose = CheckVisualCloseAsync;
+            visualSession++;
+            mountFailed = false;
+            visualDirty = editing = false;
+            ResetPanel();
+            notice = visual.Slots.Length == 0 ? "この文書はソース表示で編集できます。" :
+                "見出し・段落をクリックして入力できます。Esc でその行を元に戻せます。";
+        }
+        catch (Exception) { notice = "直接編集の表示を準備できませんでした。"; }
+        finally { busy = false; }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (visual is not { } current || controller is not null || mountingSession == visualSession || mountFailed) return;
+        var session = visualSession;
+        mountingSession = session;
+        try
+        {
+            await using var module = await JS.InvokeAsync<IJSObjectReference>("import", "./js/visual-document.js");
+            if (session != visualSession) return;
+            receiver ??= DotNetObjectReference.Create(this);
+            var mounted = await module.InvokeAsync<IJSObjectReference>("mountVisual", visualFrame, current.Html, receiver, session);
+            if (session == visualSession) controller = mounted;
+            else { await mounted.InvokeVoidAsync("close"); await mounted.DisposeAsync(); }
+        }
+        catch (Exception ex) when (ex is JSException or InvalidOperationException or OperationCanceledException)
+        {
+            if (session == visualSession)
+            {
+                mountFailed = true;
+                notice = "直接編集の接続を準備できませんでした。再接続して編集を続けられます。";
+                StateHasChanged();
+            }
+        }
+        finally { if (mountingSession == session) mountingSession = null; }
+    }
+
+    private void RetryVisual()
+    {
+        if (!mountFailed || busy || visual is null) return;
+        mountFailed = false;
+        notice = null;
+    }
+
+    [JSInvokable]
+    public Task VisualDirty(int session, bool changed) => InvokeAsync(() =>
+    {
+        if (session != visualSession || visual is null) return;
+        visualDirty = changed;
+        CloseGuard.IsDirty = Dirty;
+        StateHasChanged();
+    });
+
+    // Native close intercepts a visual session even before its asynchronous dirty notification arrives.
+    private async Task<bool> CheckVisualCloseAsync(Func<Task<bool>> confirmDiscard)
+    {
+        busy = true;
+        try
+        {
+            var changed = true;
+            if (controller is not null)
+            {
+                try { changed = (await controller.InvokeAsync<VisualTextEdit[]>("read")).Length > 0; }
+                catch (JSException) { }
+            }
+            if ((!changed && visualSource == buffer?.Original) || await confirmDiscard()) return true;
+            await ResumeVisualAsync();
+            return false;
+        }
+        finally { busy = false; }
+    }
+
+    private async Task ResumeVisualAsync()
+    {
+        if (controller is not null) await controller.InvokeVoidAsync("resume");
+    }
+
+    private async Task CancelOpenAsync()
+    {
+        confirmOpen = false;
+        await ResumeVisualAsync();
+    }
+
+    private async Task<bool> ReadVisualAsync()
+    {
+        if (visual is null) return true;
+        if (busy || buffer is null) return false;
+        busy = true;
+        try
+        {
+            if (controller is null) throw new InvalidOperationException();
+            var edits = await controller.InvokeAsync<VisualTextEdit[]>("read");
+            var next = VisualTextEdits.Apply(visualSource, visual.Slots, edits);
+            if (edits.Length > 0)
+            {
+                await using var module = await JS.InvokeAsync<IJSObjectReference>("import", "./js/file-preview.js");
+                if (!await module.InvokeAsync<bool>("verifyVisual", next.TrimStart('\uFEFF'), edits, visual.Slots))
+                    throw new InvalidDataException("この入力は AsciiDoc の記法として解釈されます。文章に直すか、Esc で戻してソース表示で編集してください。");
+            }
+            buffer.AcceptVisual(next);
+            CloseGuard.IsDirty = buffer.IsDirty;
+            return true;
+        }
+        catch (InvalidDataException ex) { notice = ex.Message; }
+        catch (Exception) { notice = "直接編集中の内容を取得できませんでした。編集画面を保持しています。"; }
+        finally { busy = false; }
+        await ResumeVisualAsync();
+        return false;
+    }
+
+    private async Task LeaveVisualAsync()
+    {
+        CloseGuard.CheckVisualClose = null;
+        visual = null;
+        mountFailed = false;
+        visualSession++;
+        visualDirty = false;
+        if (controller is not null)
+        {
+            var previous = controller;
+            controller = null;
+            await previous.InvokeVoidAsync("close");
+            await previous.DisposeAsync();
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        try { await LeaveVisualAsync(); }
+        catch (JSDisconnectedException) { }
+        finally { receiver?.Dispose(); }
+    }
+}

@@ -30,13 +30,15 @@ public partial class App : Application
             {
                 if (allowClose) return;
                 if (closeGuard.IsBusy) { args.Cancel = true; return; }
-                if (!closeGuard.IsDirty) return;
+                var checkVisual = closeGuard.CheckVisualClose;
+                if (!closeGuard.IsDirty && checkVisual is null) return;
                 args.Cancel = true;
                 if (asking) return;
                 asking = true;
                 try
                 {
-                    if (await window.Page!.DisplayAlertAsync("未保存の変更", "編集内容を破棄して終了しますか？", "破棄して終了", "編集に戻る"))
+                    Task<bool> ConfirmDiscard() => window.Page!.DisplayAlertAsync("未保存の変更", "編集内容を破棄して終了しますか？", "破棄して終了", "編集に戻る");
+                    if (checkVisual is null ? await ConfirmDiscard() : await checkVisual(ConfirmDiscard))
                     {
                         allowClose = true;
                         native.Close();

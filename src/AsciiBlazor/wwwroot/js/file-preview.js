@@ -1,5 +1,6 @@
 import { convert } from '../vendor/asciidoctor-4.4.0/index.js';
 import { createQuoteSlots } from './quote-slots.js';
+import { visualMapping, editableDocument } from './visual-document.js';
 
 // 許可するのは文書の構造だけ。URL、イベント、スタイル等の入力属性はコピーしない。
 const elements = new Set(('h1 h2 h3 h4 h5 h6 p div span strong b em i del mark sub sup ' +
@@ -11,7 +12,7 @@ const css = 'body{font:1rem/1.5 system-ui,sans-serif;color:#233347;overflow-wrap
     'th,td{border:1px solid #aab7c7;padding:.25rem .6rem}li p,td p{margin:0}img{max-width:100%}';
 const policy = "default-src 'none'; base-uri 'none'; form-action 'none'; style-src 'unsafe-inline'; img-src data:";
 
-function copyStructure(input, output, images) {
+function copyStructure(input, output, images, mapping) {
     for (const node of input.childNodes) {
         if (node.nodeType === Node.TEXT_NODE) {
             output.append(document.createTextNode(node.data));
@@ -31,7 +32,7 @@ function copyStructure(input, output, images) {
                 placeholder.textContent = '［' + alt + ': 文書内の画像数が上限（128件）を超えています。］';
             }
         } else if (tag === 'a') {
-            copyStructure(node, output, images);
+            copyStructure(node, output, images, mapping);
             output.append(document.createTextNode('［参照先の読み込みは後続対応］'));
         } else if (elements.has(tag)) {
             const element = document.createElement(tag);
@@ -45,7 +46,8 @@ function copyStructure(input, output, images) {
                 if (["1", "a", "A", "i", "I"].includes(node.type)) element.type = node.type;
                 if (node.reversed) element.reversed = true;
             }
-            copyStructure(node, element, images);
+            copyStructure(node, element, images, mapping);
+            mapping?.remember(node, element);
             output.append(element);
         } else {
             output.append(document.createTextNode('［未対応の要素］'));
@@ -53,17 +55,19 @@ function copyStructure(input, output, images) {
     }
 }
 
-export async function prepareDocument(source) {
+export async function prepareDocument(source, visual = false) {
     const quoteSlots = createQuoteSlots();
-    const html = await convert(source, { extension_registry: quoteSlots.registry, safe: 'secure', standalone: false, attributes: { showtitle: '' } });
+    const mapping = visual ? visualMapping(source) : null;
+    const html = await convert(source, { ...(mapping && { converter: mapping.converter, sourcemap: true }), extension_registry: quoteSlots.registry, safe: 'secure', standalone: false, attributes: { showtitle: '' } });
     // template は非活性。取得したノードをライブ文書へ移さず、許可した要素を新規作成する。
     const input = document.createElement('template');
     input.innerHTML = html;
     const clean = document.createElement('div');
     const images = [];
-    copyStructure(input.content, clean, images);
+    copyStructure(input.content, clean, images, mapping);
     const quotes = quoteSlots.bind(clean);
     return {
+        editable: () => editableDocument(clean, css, policy, mapping),
         imageTargets: () => images.map(image => image.target),
         quoteTargets: () => quotes.requests,
         async render(results, quoteResults = []) {
@@ -92,4 +96,12 @@ export async function prepareDocument(source) {
                 '</style></head><body>' + clean.innerHTML + '</body></html>';
         }
     };
+}
+
+// Reparse without resolving a single file or network resource. A literal edit must remain its original block kind.
+export async function verifyVisual(source, edits, previous) {
+    const prepared = await prepareDocument(source, true);
+    const slots = prepared.editable().slots;
+    return edits.every(edit => slots.some(slot => slot.line === edit.line && slot.original === edit.text &&
+        slot.prefix === previous.find(old => old.line === edit.line)?.prefix));
 }
