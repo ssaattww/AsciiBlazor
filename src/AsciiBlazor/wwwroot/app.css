@@ -134,3 +134,15 @@ section h2 { margin: 0 0 .25rem; font-size: 1rem; }
     tab-size: 4;
 }
 .menu-group:nth-last-of-type(-n+2) .menu-dropdown { inset-inline-start: auto; inset-inline-end: 0; }
+
+.workspace-body, .workspace-document { flex: 1; display: flex; min-width: 0; min-height: 0; }
+.workspace-document { flex-direction: column; }
+.folder-navigation { flex: 0 0 min(16rem, 36%); min-width: 0; overflow: auto; border-inline-end: 1px solid #d6deea; }
+.folder-navigation[data-expanded="false"] { flex-basis: 1.75rem; }
+.folder-navigation button { color: inherit; background: transparent; text-align: start; padding: .25rem .4rem; overflow-wrap: anywhere; }
+.folder-navigation button:hover { background: #e2e9f1; }
+.folder-navigation strong { overflow-wrap: anywhere; }
+.folder-navigation ul { list-style: none; padding: 0; margin: .2rem 0; }
+.folder-navigation li button { width: 100%; }
+.standalone-image { overflow: auto; align-items: flex-start; padding: .5rem; }
+.standalone-image img { max-width: 100%; height: auto; }

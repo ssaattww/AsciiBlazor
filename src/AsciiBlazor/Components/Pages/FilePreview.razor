@@ -8,18 +8,19 @@
 
 <nav class="app-menu" aria-label="メニューバー" @onkeydown="HandleMenuKeyAsync">
     <div class="menu-group">
-        <button @ref="fileMenu" class="menu-title" type="button" disabled="@busy" aria-expanded="@Expanded(Menu.File)" @onclick="() => ToggleMenu(Menu.File)">ファイル</button>
+        <button @ref="fileMenu" class="menu-title" type="button" disabled="@(busy || confirmOpen)" aria-expanded="@Expanded(Menu.File)" @onclick="() => ToggleMenu(Menu.File)">ファイル</button>
         @if (menu == Menu.File)
         {
             <div class="menu-dropdown">
                 <button type="button" @onclick="OpenAsync" disabled="@busy">文書を開く</button>
+                <button type="button" @onclick="ChooseFolderAsync" disabled="@busy">フォルダを開く</button>
                 <button type="button" @onclick="SaveFromMenuAsync" disabled="@(busy || !Dirty)">文書を保存</button>
                 <button type="button" @onclick="BeginExport" disabled="@(busy || preview is null || editing || visual is not null)">HTML として保存</button>
             </div>
         }
     </div>
     <div class="menu-group">
-        <button @ref="viewMenu" class="menu-title" type="button" disabled="@busy" aria-expanded="@Expanded(Menu.View)" @onclick="() => ToggleMenu(Menu.View)">表示</button>
+        <button @ref="viewMenu" class="menu-title" type="button" disabled="@(busy || confirmOpen)" aria-expanded="@Expanded(Menu.View)" @onclick="() => ToggleMenu(Menu.View)">表示</button>
         @if (menu == Menu.View)
         {
             <div class="menu-dropdown">
@@ -30,7 +31,7 @@
         }
     </div>
     <div class="menu-group">
-        <button @ref="insertMenu" class="menu-title" type="button" disabled="@busy" aria-expanded="@Expanded(Menu.Insert)" @onclick="() => ToggleMenu(Menu.Insert)">挿入</button>
+        <button @ref="insertMenu" class="menu-title" type="button" disabled="@(busy || confirmOpen)" aria-expanded="@Expanded(Menu.Insert)" @onclick="() => ToggleMenu(Menu.Insert)">挿入</button>
         @if (menu == Menu.Insert)
         {
             <div class="menu-dropdown">
@@ -39,28 +40,52 @@
         }
     </div>
     <div class="menu-group">
-        <button @ref="settingsMenu" class="menu-title" type="button" disabled="@busy" aria-expanded="@Expanded(Menu.Settings)" @onclick="() => ToggleMenu(Menu.Settings)">設定</button>
+        <button @ref="settingsMenu" class="menu-title" type="button" disabled="@(busy || confirmOpen)" aria-expanded="@Expanded(Menu.Settings)" @onclick="() => ToggleMenu(Menu.Settings)">設定</button>
         @if (menu == Menu.Settings)
         {
             <div class="menu-dropdown"><button type="button" disabled="@busy" @onclick="() => ShowPanel(Panel.Settings)">引用元の設定</button></div>
         }
     </div>
     <div class="menu-group">
-        <button @ref="helpMenu" class="menu-title" type="button" disabled="@busy" aria-expanded="@Expanded(Menu.Help)" @onclick="() => ToggleMenu(Menu.Help)">ヘルプ</button>
+        <button @ref="helpMenu" class="menu-title" type="button" disabled="@(busy || confirmOpen)" aria-expanded="@Expanded(Menu.Help)" @onclick="() => ToggleMenu(Menu.Help)">ヘルプ</button>
         @if (menu == Menu.Help)
         {
             <div class="menu-dropdown"><button type="button" disabled="@busy" @onclick="() => ShowPanel(Panel.About)">AsciiBlazor について</button></div>
         }
     </div>
-    @if (buffer is not null)
+    @if (buffer is not null || standaloneImage is not null)
     {
-        <strong class="document-name">@Path.GetFileName(path)@(Dirty ? " *" : "")</strong>
+        <strong class="document-name" title="@path">@(openedEntry ?? Path.GetFileName(path))@(Dirty ? " *" : "")</strong>
     }
 </nav>
 @if (menu != Menu.None)
 {
     <div class="menu-backdrop" @onclick="CloseMenu" aria-hidden="true"></div>
 }
+<div class="workspace-body">
+@if (folder is not null)
+{
+    <aside class="folder-navigation" data-expanded="@showFiles.ToString().ToLowerInvariant()" aria-label="フォルダ一覧">
+        <button type="button" class="folder-toggle" aria-label="@(showFiles ? "一覧を折りたたむ" : "一覧を展開")" aria-expanded="@showFiles.ToString().ToLowerInvariant()" @onclick="() => showFiles = !showFiles">@(showFiles ? "‹" : "›")</button>
+        @if (showFiles)
+        {
+            <strong>@(directory.Length == 0 ? Path.GetFileName(folder.Root) : directory)</strong>
+            @if (directory.Length != 0)
+            {
+                <button type="button" disabled="@(busy || confirmOpen)" @onclick="() => BrowseAsync(ParentDirectory)">上の階層へ</button>
+            }
+            <ul>
+                @foreach (var entry in entries.Take(visibleEntries))
+                {
+                    <li @key="entry.RelativePath"><button type="button" disabled="@(busy || confirmOpen)" aria-label="@entry.RelativePath" title="@entry.RelativePath" @onclick="() => SelectEntryAsync(entry)">@(entry.Name + (entry.Kind == EntryKind.Directory ? "/" : ""))</button></li>
+                }
+            </ul>
+            @if (entries.Count == 0) { <small>表示できる項目がありません。</small> }
+            @if (entries.Count > visibleEntries) { <button type="button" @onclick="() => visibleEntries += PageSize">続きを表示</button> }
+        }
+    </aside>
+}
+<div class="workspace-document">
 <div class="document-toolbar">
     @if (!editing && visual is null && preview is not null)
     {
@@ -110,7 +135,11 @@
         <p role="status">@notice</p>
     }
 </div>
-@if (editing && buffer is not null)
+@if (standaloneImage is not null)
+{
+    <article class="document-panel standalone-image" aria-label="画像のプレビュー"><img src="@standaloneImage" alt="@Path.GetFileName(path)" @oncontextmenu:preventDefault draggable="false" /></article>
+}
+else if (editing && buffer is not null)
 {
     <article class="document-panel" aria-label="選択した文書">
         <textarea class="source-editor" aria-label="AsciiDoc ソース" spellcheck="false" value="@buffer.Text" @oninput="UpdateSource" disabled="@busy"></textarea>
@@ -128,6 +157,9 @@ else if (preview is not null)
         <iframe class="document-frame" title="文書のプレビュー" sandbox="" referrerpolicy="no-referrer" srcdoc="@preview"></iframe>
     </article>
 }
+
+</div>
+</div>
 
 @code {
     private enum Menu { None, File, View, Insert, Settings, Help }
@@ -177,47 +209,67 @@ else if (preview is not null)
     private QuoteComposerContext ComposerContext() =>
         new(busy || Dirty || editing, () => InvokeAsync(() => { if (!busy) { draft = null; StateHasChanged(); } }), PreviewAsync);
 
-    private async Task OpenAsync()
+    private Task OpenAsync() => RequestOpenAsync(null);
+
+    private async Task RequestOpenAsync(FolderTarget? target)
     {
         CloseMenu();
-        if (busy) return;
-        if (!await ReadVisualAsync()) return;
-        if (buffer?.IsDirty == true) { confirmOpen = true; return; }
-        await OpenFileAsync();
+        if (busy || confirmOpen || !await ReadVisualAsync()) return;
+        if (buffer?.IsDirty == true) { pendingEntry = target; confirmOpen = true; return; }
+        await OpenFileAsync(target);
     }
 
     private async Task OpenConfirmedAsync(bool save)
     {
         if (busy) return;
         if (save && !await SaveDocumentAsync()) return;
+        var target = pendingEntry;
+        pendingEntry = null;
         confirmOpen = false;
-        await OpenFileAsync();
+        await OpenFileAsync(target);
     }
 
-    private async Task OpenFileAsync()
+    private async Task OpenFileAsync(FolderTarget? target)
     {
         busy = true;
         notice = null;
         try
         {
-            var picked = await FilePicker.Default.PickAsync(new PickOptions
+            string nextPath;
+            if (target is null)
             {
-                PickerTitle = "AsciiDoc 文書を開く",
-                FileTypes = new FilePickerFileType(new Dictionary<DevicePlatform, IEnumerable<string>>
+                var picked = await FilePicker.Default.PickAsync(new PickOptions
                 {
-                    [DevicePlatform.WinUI] = new[] { ".adoc" }
-                })
-            });
-            if (picked is null) { notice = "文書の選択を取り消しました。"; return; }
-            if (!string.Equals(Path.GetExtension(picked.FileName), ".adoc", StringComparison.OrdinalIgnoreCase))
-            { notice = "拡張子 .adoc の文書を選択してください。"; return; }
+                    PickerTitle = "AsciiDoc 文書を開く",
+                    FileTypes = new FilePickerFileType(new Dictionary<DevicePlatform, IEnumerable<string>>
+                    {
+                        [DevicePlatform.WinUI] = new[] { ".adoc" }
+                    })
+                });
+                if (picked is null) { notice = "文書の選択を取り消しました。"; return; }
+                if (!string.Equals(Path.GetExtension(picked.FileName), ".adoc", StringComparison.OrdinalIgnoreCase))
+                { notice = "拡張子 .adoc の文書を選択してください。"; return; }
+                nextPath = picked.FullPath;
+            }
+            else nextPath = target.Folder.Resolve(target.Entry.RelativePath);
 
-            using var stream = await picked.OpenReadAsync();
-            using var reader = new StreamReader(stream, new UTF8Encoding(false, true), detectEncodingFromByteOrderMarks: false);
-            var next = await reader.ReadToEndAsync();
-            var rendered = await RenderAsync(picked.FullPath, next);
-            await LeaveVisualAsync();
-            (path, buffer, preview, quoteCount, requiresExportWarning) = (picked.FullPath, new(next), rendered.Html, rendered.Count, rendered.RequiresWarning);
+            if (target?.Entry.Kind == EntryKind.Image)
+            {
+                var image = await new DocumentImages(nextPath).ReadAsync(Uri.EscapeDataString(Path.GetFileName(nextPath)));
+                if (!image.StartsWith("data:image/", StringComparison.Ordinal)) { notice = image; return; }
+                await LeaveVisualAsync();
+                (buffer, preview, quoteCount, requiresExportWarning, standaloneImage) = (null, null, 0, false, image);
+            }
+            else
+            {
+                using var reader = new StreamReader(nextPath, new UTF8Encoding(false, true), detectEncodingFromByteOrderMarks: false);
+                var next = await reader.ReadToEndAsync();
+                var rendered = await RenderAsync(nextPath, next);
+                await LeaveVisualAsync();
+                (buffer, preview, quoteCount, requiresExportWarning, standaloneImage) = (new(next), rendered.Html, rendered.Count, rendered.RequiresWarning, null);
+            }
+            (path, openedEntry) = (nextPath, target?.Entry.RelativePath);
+            if (target is null) folder = null;
             editing = false;
             CloseGuard.IsDirty = false;
             ResetPanel();
