@@ -646,7 +646,15 @@ try {
         Use-PickerItem '変更を破棄して開く'
         $null = Wait-Until -Description 'Undecodable image reported before abandoning A' -Condition { Find-RevealedName '画像の内容を表示できません。' }
         Assert-SourceBuffer $editedA
-        $null = Wait-Until -Description 'Original document remains dirty' -Condition { Find-RevealedName 'first/images.adoc *' }
+        $null = Wait-Until -Description 'Original document remains dirty' -Condition {
+            foreach ($root in @(Get-AppRoots)) {
+                $label = Find-DialogControl $root ([System.Windows.Automation.AutomationElement]::ClassNameProperty) 'document-name'
+                if (!$label -or $label.Current.IsOffscreen) { continue }
+                $name = Find-DialogControl $label ([System.Windows.Automation.AutomationElement]::NameProperty) 'first/images.adoc'
+                $marker = Find-DialogControl $label ([System.Windows.Automation.AutomationElement]::NameProperty) ' *'
+                if ($name -and $marker -and !$name.Current.IsOffscreen -and !$marker.Current.IsOffscreen) { return $true }
+            }
+        }
         if ((Get-FileHash -LiteralPath $a).Hash -ne $aHash) { throw 'Failed image navigation changed the saved file.' }
     }
     # A stale list item is a real read failure; discarding here must keep the old buffer.
