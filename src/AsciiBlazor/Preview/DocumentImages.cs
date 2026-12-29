@@ -71,7 +71,7 @@ internal sealed class DocumentImages(string documentPath)
         catch (XmlException) { return false; }
     }
 
-    private static bool InvalidSegment(string segment)
+    internal static bool InvalidSegment(string segment)
     {
         if (segment is "." or "..") return false;
         if (segment.Length == 0 || segment.EndsWith(' ') || segment.EndsWith('.') ||

@@ -1,4 +1,5 @@
 import { convert } from '../vendor/asciidoctor-4.4.0/index.js';
+import { createQuoteSlots } from './quote-slots.js';
 
 // 許可するのは文書の構造だけ。URL、イベント、スタイル等の入力属性はコピーしない。
 const elements = new Set(('h1 h2 h3 h4 h5 h6 p div span strong b em i del mark sub sup ' +
@@ -53,16 +54,20 @@ function copyStructure(input, output, images) {
 }
 
 export async function prepareDocument(source) {
-    const html = await convert(source, { safe: 'secure', standalone: false, attributes: { showtitle: '' } });
+    const quoteSlots = createQuoteSlots();
+    const html = await convert(source, { extension_registry: quoteSlots.registry, safe: 'secure', standalone: false, attributes: { showtitle: '' } });
     // template は非活性。取得したノードをライブ文書へ移さず、許可した要素を新規作成する。
     const input = document.createElement('template');
     input.innerHTML = html;
     const clean = document.createElement('div');
     const images = [];
     copyStructure(input.content, clean, images);
+    const quotes = quoteSlots.bind(clean);
     return {
         imageTargets: () => images.map(image => image.target),
-        async render(results) {
+        quoteTargets: () => quotes.requests,
+        async render(results, quoteResults = []) {
+            quotes.fill(quoteResults);
             for (const [index, image] of images.entries()) {
                 const value = results[index];
                 let reason = value || '画像ファイルを取得できません。';
