@@ -127,7 +127,7 @@ function Wait-PickerButton([string]$Name) {
     Wait-Until -Description $Name -Condition { Get-PickerItem $Name }
 }
 
-function Use-FilePicker([string]$Fixture, [switch]$AlreadyRequested) {
+function Use-FilePicker([string]$Fixture, [switch]$AlreadyRequested, [switch]$Folder) {
     if (!$AlreadyRequested) {
         if (Get-OwnedOpenDialog) { throw "A picker was already open before initiating selection." }
         Open-MenuCommand 'ファイル' '文書を開く'
@@ -138,6 +138,14 @@ function Use-FilePicker([string]$Fixture, [switch]$AlreadyRequested) {
         # The shell exposes the filename combo as ComboBoxEx32 or ComboBox in CI.
         # Both shapes use the same dedicated filename ID; the search box uses another ID.
         $field = Wait-Until -Description 'Native picker filename entry' -Condition {
+            if ($Folder) {
+                # Windows FolderPicker uses a separate native edit, adjacent to the Folder label.
+                $label = Find-DialogControl $dialog ([System.Windows.Automation.AutomationElement]::AutomationIdProperty) '1090'
+                $candidate = Find-DialogControl $dialog ([System.Windows.Automation.AutomationElement]::AutomationIdProperty) '1152'
+                if ($label -and $label.Current.ClassName -eq 'Static' -and !$label.Current.IsOffscreen -and
+                    $candidate -and $candidate.Current.ClassName -eq 'Edit' -and !$candidate.Current.IsOffscreen) { return $candidate }
+                return
+            }
             foreach ($class in @('ComboBoxEx32', 'ComboBox')) {
                 $container = Find-FilenameControl $dialog $class
                 if (!$container) { continue }
@@ -150,7 +158,8 @@ function Use-FilePicker([string]$Fixture, [switch]$AlreadyRequested) {
         }
         $fieldHandle = [IntPtr]$field.Current.NativeWindowHandle
         $field = Assert-OwnedNativeControl $handle $fieldHandle 'Edit'
-        if ($field.Current.AutomationId -ne "1148") { throw "Unexpected filename input ID." }
+        $expectedId = if ($Folder) { '1152' } else { '1148' }
+        if ($field.Current.AutomationId -ne $expectedId) { throw "Unexpected filename input ID." }
         $pattern = $null
         if ($field.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$pattern)) {
             $pattern.SetValue($Fixture)
@@ -481,7 +490,7 @@ try {
     [IO.File]::WriteAllText($exportDoc, $manifest)
     $sourceHash = (Get-FileHash -LiteralPath $exportDoc).Hash
     $savedHtml = [IO.Path]::ChangeExtension($exportDoc, '.html')
-    function Assert-PreviewFillsWindow([string]$Layout, [string]$FrameTitle = '文書のプレビュー') {
+    function Assert-PreviewFillsWindow([string]$Layout, [string]$FrameTitle = '文書のプレビュー', [switch]$WithFolderList) {
         $measured = Wait-Until -Description "Preview fills the client area: $Layout" -Condition {
             $process.Refresh()
             if ($process.MainWindowHandle -ne $AppHandle) { throw 'Unexpected app window before measuring.' }
@@ -498,8 +507,14 @@ try {
             $left = $bounds.Left - $point.X; $right = $point.X + $width - $bounds.Right
             $top = $bounds.Top - $point.Y; $bottom = $point.Y + $height - $bounds.Bottom
             Write-Host "$Layout client=$width x $height, preview=$($bounds.Width) x $($bounds.Height), margins L=$left R=$right T=$top B=$bottom."
-            if ($bounds.Width -ge 0.97 * $width -and $bounds.Height -ge 0.75 * $height -and
-                [Math]::Abs($left) -le 24 * $scale -and [Math]::Abs($right) -le 24 * $scale -and
+            $listWidth = 0
+            if ($WithFolderList) {
+                $list = Find-VisibleName 'フォルダ一覧'
+                if (!$list -or $list.Current.BoundingRectangle.Width -le 0) { return }
+                $listWidth = $list.Current.BoundingRectangle.Width
+            }
+            if ($bounds.Width -ge 0.97 * ($width - $listWidth) -and $bounds.Height -ge 0.75 * $height -and
+                [Math]::Abs($left - $listWidth) -le 24 * $scale -and [Math]::Abs($right) -le 24 * $scale -and
                 $top -ge -4 * $scale -and $top -le 140 * $scale -and [Math]::Abs($bottom) -le 24 * $scale) {
                 [pscustomobject]@{ Width = $width; Height = $height; Left = $point.X; Top = $point.Y }
             }
@@ -580,6 +595,108 @@ try {
     Write-Host 'PASS: exported the displayed public document; cancel and refused source path preserved the original.'
 
     # Real source entry, preview, native save, external conflict and dirty navigation.
+    # Exercise the native folder picker, then navigate by relative path in the real app.
+    $workspace = Join-Path $fixtures.FullName 'workspace'
+    Copy-Item -LiteralPath $images -Destination $workspace -Recurse
+    $a = Join-Path $workspace 'first/images.adoc'
+    $b = Join-Path $workspace 'second/images.adoc'
+    $bad = Join-Path $workspace 'second/unavailable.adoc'
+    [IO.File]::WriteAllText($bad, '= disposable fixture')
+    [IO.File]::WriteAllBytes((Join-Path $workspace 'second/broken.png'), [Convert]::FromBase64String('iVBORw0KGgo='))
+    [IO.File]::WriteAllBytes((Join-Path $workspace 'second/broken.jpg'), [Convert]::FromBase64String('/9j/'))
+    $aStart = [IO.File]::ReadAllText($a)
+    $aHash = (Get-FileHash -LiteralPath $a).Hash
+    $bHash = (Get-FileHash -LiteralPath $b).Hash
+    $sourceA = $aStart.Replace(("{0}{1}" -f [char]13,[char]10),[string][char]10)
+    $editedA = $sourceA.Replace('画像を含む文書','編集したフォルダ文書')
+    $sourceB = [IO.File]::ReadAllText($b).Replace(("{0}{1}" -f [char]13,[char]10),[string][char]10)
+    function Assert-SourceBuffer([string]$Expected) {
+        $null = Wait-Until -Description 'Active source and unsaved contents' -Condition {
+            $field = Get-PickerItem 'AsciiDoc ソース' $true
+            $field -and $field.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -ceq $Expected
+        }
+    }
+
+    Open-MenuCommand 'ファイル' 'フォルダを開く'
+    Use-FilePicker $workspace -AlreadyRequested -Folder
+    Use-PickerItem 'first'
+    Use-PickerItem 'first/images.adoc'
+    Assert-PreviewText @('画像を含む文書') @('別のフォルダの文書')
+    Assert-PaintedImage '共通のタイル' 24 12
+    $null = Assert-PreviewFillsWindow 'folder-workspace' -WithFolderList
+    Use-PickerItem '一覧を折りたたむ'
+    if (Get-PickerItem 'first/images.adoc') { throw 'Collapsed file list is still visible.' }
+    Use-PickerItem '一覧を展開'
+    Open-MenuCommand '表示' 'ソース表示'
+    Set-PickerInput 'AsciiDoc ソース' $editedA
+
+    Open-MenuCommand 'ファイル' 'フォルダを開く'
+    Use-FilePicker '' -AlreadyRequested -Folder
+    $null = Wait-Until -Description 'Folder selection canceled' -Condition { Find-RevealedName 'フォルダの選択を取り消しました。' }
+    Assert-SourceBuffer $editedA
+    Use-PickerItem '上の階層へ'
+    Use-PickerItem 'second'
+    Use-PickerItem 'second/images.adoc'
+    Use-PickerItem '開くのを取り消す'
+    Assert-SourceBuffer $editedA
+    if ((Get-FileHash -LiteralPath $a).Hash -ne $aHash) { throw 'Folder navigation wrote unsaved A.' }
+
+    foreach ($damagedImage in @('second/broken.png','second/broken.jpg')) {
+        Use-PickerItem $damagedImage
+        Use-PickerItem '変更を破棄して開く'
+        $null = Wait-Until -Description 'Undecodable image reported before abandoning A' -Condition { Find-RevealedName '画像の内容を表示できません。' }
+        Assert-SourceBuffer $editedA
+        $null = Wait-Until -Description 'Original document remains dirty' -Condition {
+            foreach ($root in @(Get-AppRoots)) {
+                $label = Find-DialogControl $root ([System.Windows.Automation.AutomationElement]::ClassNameProperty) 'document-name'
+                if (!$label -or $label.Current.IsOffscreen) { continue }
+                $name = Find-DialogControl $label ([System.Windows.Automation.AutomationElement]::NameProperty) 'first/images.adoc'
+                $marker = Find-DialogControl $label ([System.Windows.Automation.AutomationElement]::NameProperty) ' *'
+                if ($name -and $marker -and !$name.Current.IsOffscreen -and !$marker.Current.IsOffscreen) { return $true }
+            }
+        }
+        if ((Get-FileHash -LiteralPath $a).Hash -ne $aHash) { throw 'Failed image navigation changed the saved file.' }
+    }
+    # A stale list item is a real read failure; discarding here must keep the old buffer.
+    [IO.File]::Delete($bad)
+    Use-PickerItem 'second/unavailable.adoc'
+    Use-PickerItem '変更を破棄して開く'
+    $null = Wait-Until -Description 'Unreadable folder entry reported' -Condition { Find-RevealedName '文書を開けませんでした。ファイルの場所と読み取り権限を確認してください。' }
+    Assert-SourceBuffer $editedA
+
+    Use-PickerItem 'second/images.adoc'
+    Use-PickerItem '保存して開く'
+    Assert-PreviewText @('別のフォルダの文書') @('編集したフォルダ文書')
+    Assert-PaintedImage '共通のタイル' 10 25
+    if ([IO.File]::ReadAllText($a) -cne $aStart.Replace('画像を含む文書','編集したフォルダ文書') -or
+        (Get-FileHash -LiteralPath $b).Hash -ne $bHash) { throw 'Save targeted the wrong folder document or changed unrelated text.' }
+    Open-MenuCommand '表示' 'ソース表示'
+    Assert-SourceBuffer $sourceB
+    Set-PickerInput 'AsciiDoc ソース' ($sourceB + 'この下書きは破棄')
+    Use-PickerItem '上の階層へ'
+    Use-PickerItem 'first'
+    Use-PickerItem 'first/images.adoc'
+    Use-PickerItem '変更を破棄して開く'
+    Assert-PreviewText @('編集したフォルダ文書') @('この下書きは破棄')
+    Assert-PaintedImage '共通のタイル' 24 12
+    Use-PickerItem 'first/figures'
+    Use-PickerItem 'first/figures/tile.png'
+    Assert-PaintedImage 'tile.png' 24 12
+    Click-VisibleButton (Wait-PickerButton 'ファイル')
+    $null = Wait-Until -Description 'Image cannot be saved as an edited document' -Condition {
+        $button = Find-VisibleName '文書を保存'
+        $button -and !$button.Current.IsEnabled
+    }
+    Click-VisibleButton (Wait-PickerButton 'ファイル')
+    Use-PickerItem '上の階層へ'
+    Use-PickerItem '上の階層へ'
+    Use-PickerItem 'second'
+    Use-PickerItem 'second/images.adoc'
+    Assert-PreviewText @('別のフォルダの文書') @('編集したフォルダ文書','この下書きは破棄')
+    if ((Get-FileHash -LiteralPath $b).Hash -ne $bHash) { throw 'Discard or image navigation changed B.' }
+    Use-PickerItem '一覧を折りたたむ'
+    Write-Host 'PASS: native folder picker, relative same-name document and image identity, canceled folder and dirty navigation, failed open, save/discard/reopen, read-only image and collapsible list.'
+
     $sourceDoc = Join-Path $fixtures.FullName 'editable.adoc'
     $originalSource = "= ソース編集の確認`r`n`r`n元の本文。`r`n"
     $withBom = [Text.UTF8Encoding]::new($true)

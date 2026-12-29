@@ -8,6 +8,7 @@
   <ItemGroup>
     <Compile Include="../../src/AsciiBlazor/Preview/DocumentImages.cs" Link="DocumentImages.cs" />
     <Compile Include="../../src/AsciiBlazor/Preview/LocalDocumentPath.cs" />
+    <Compile Include="../../src/AsciiBlazor/Preview/FolderWorkspace.cs" />
     <None Include="../fixtures/local-images/**/*" Link="fixtures/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

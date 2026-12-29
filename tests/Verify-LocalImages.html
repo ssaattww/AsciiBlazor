@@ -4,7 +4,7 @@
 <script type="module">
 const output = document.querySelector('output');
 try {
-    const {prepareDocument} = await import('../src/AsciiBlazor/wwwroot/js/file-preview.js');
+    const {prepareDocument, canDisplayImage} = await import('../src/AsciiBlazor/wwwroot/js/file-preview.js');
     const sample = await prepareDocument('= 画像\n:imagesdir: figures\n\nimage:mark.svg[赤い印] image:tile.png[タイル]\n\nimage::broken.jpg[破損した写真]\n\nimage::missing.png[欠けた図]');
     if (sample.imageTargets().join('|') !== 'figures/mark.svg|figures/tile.png|figures/broken.jpg|figures/missing.png') throw Error('relative paths');
     const graphic = 'data:image/svg+xml;base64,' + btoa('<svg xmlns="http://www.w3.org/2000/svg" width="30" height="10"><rect width="30" height="10" fill="#ce2036"/></svg>');
@@ -12,6 +12,9 @@ try {
     canvas.width = 24; canvas.height = 12;
     const ctx = canvas.getContext('2d');
     ctx.fillStyle = '#3958b6'; ctx.fillRect(0,0,24,12);
+    if (!await canDisplayImage(graphic) || !await canDisplayImage(canvas.toDataURL()) ||
+        await canDisplayImage("data:image/png;base64,iVBORw0KGgo=") || await canDisplayImage("data:image/jpeg;base64,/9j/") ||
+        await canDisplayImage("about:blank")) throw Error("standalone image decoding");
     const preview = await sample.render([graphic, canvas.toDataURL(), 'data:image/jpeg;base64,/9j/', '画像ファイルが見つかりません。']);
     const container = document.createElement('template');
     container.innerHTML = preview;

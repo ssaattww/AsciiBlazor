@@ -30,3 +30,45 @@ foreach (var (target, reason) in new[]
         throw new InvalidOperationException("Wrong failure message: " + target);
 }
 Console.WriteLine("PASS: five document-relative files matched byte for byte; six unavailable references explained.");
+
+var workspace = new FolderWorkspace(Path.Combine(AppContext.BaseDirectory, "fixtures"));
+foreach (var (parent, width, height) in new[] { ("first", 24, 12), ("second", 10, 25) })
+{
+    var document = workspace.List(parent).Single(e => e.Kind == EntryKind.Document && e.Name == "images.adoc");
+    var list = workspace.List(parent + "/figures");
+    var tile = list.Single(e => e.Kind == EntryKind.Image && e.Name == "tile.png");
+    var actual = await new DocumentImages(workspace.Resolve(document.RelativePath)).ReadAsync("figures/tile.png");
+    var bytes = Convert.FromBase64String(actual.Split(',')[1]);
+    var expected = await File.ReadAllBytesAsync(workspace.Resolve(tile.RelativePath));
+    if (!bytes.SequenceEqual(expected) ||
+        System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(bytes.AsSpan(16)) != width ||
+        System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(bytes.AsSpan(20)) != height)
+        throw new InvalidOperationException("Wrong document/image identity: " + parent);
+}
+foreach (var invalid in new[] { "../neighbor.adoc", "/outside", "foo/../images.adoc", @"foo\bar.adoc" })
+{
+    try { workspace.Resolve(invalid); throw new Exception("Invalid path accepted: " + invalid); }
+    catch (InvalidDataException) { }
+}
+Console.WriteLine("PASS: folder entries preserve relative paths, image identity and boundaries.");
+
+var scratch = Directory.CreateTempSubdirectory("asciiblazor-workspace-");
+try
+{
+    var root = scratch.CreateSubdirectory("root");
+    var sibling = scratch.CreateSubdirectory("sibling");
+    await File.WriteAllTextAsync(Path.Combine(sibling.FullName, "outside.adoc"), "= Sibling");
+    var link = Path.Combine(root.FullName, "linked");
+    try { Directory.CreateSymbolicLink(link, sibling.FullName); }
+    catch (Exception ex) when (OperatingSystem.IsWindows() && (ex is UnauthorizedAccessException || (ex.HResult & 0xffff) == 1314))
+    {
+        Console.WriteLine("SKIP: Windows account lacks symbolic-link creation rights.");
+        return;
+    }
+    var selected = new FolderWorkspace(root.FullName);
+    if (selected.List("").Any(e => e.Name == "linked")) throw new Exception("Linked folder was listed.");
+    try { selected.Resolve("linked/outside.adoc"); throw new Exception("Linked path was accepted."); }
+    catch (InvalidDataException) { }
+    Console.WriteLine("PASS: linked directory excluded from both listing and direct selection.");
+}
+finally { scratch.Delete(recursive: true); }

@@ -17,13 +17,7 @@ internal sealed class DocumentImages(string documentPath)
             if (path.StartsWith('/') || path.Contains(':') || path.Length == 0 ||
                 path.Split('/').Any(LocalDocumentPath.InvalidSegment))
                 return "文書フォルダを基準とするローカルの相対パスを指定してください。";
-            var mime = Path.GetExtension(path).ToLowerInvariant() switch
-            {
-                ".svg" => "image/svg+xml",
-                ".png" => "image/png",
-                ".jpg" or ".jpeg" => "image/jpeg",
-                _ => null
-            };
+            var mime = MimeType(Path.GetExtension(path));
             if (mime is null) return "対応形式は SVG・PNG・JPEG です。";
             if (!Path.IsPathFullyQualified(documentPath) || documentPath.StartsWith(@"\\") ||
                 new DriveInfo(Path.GetPathRoot(documentPath)!).DriveType == DriveType.Network)
@@ -55,6 +49,14 @@ internal sealed class DocumentImages(string documentPath)
             return "ファイルの場所と読み取り権限を確認してください。";
         }
     }
+
+    internal static string? MimeType(string extension) => extension.ToLowerInvariant() switch
+        {
+            ".svg" => "image/svg+xml",
+            ".png" => "image/png",
+            ".jpg" or ".jpeg" => "image/jpeg",
+            _ => null
+        };
 
     private static bool MatchesFormat(string mime, byte[] bytes)
     {

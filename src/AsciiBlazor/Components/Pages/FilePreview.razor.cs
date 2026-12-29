@@ -106,6 +106,7 @@ public partial class FilePreview : IAsyncDisposable
 
     private async Task CancelOpenAsync()
     {
+        pendingEntry = null;
         confirmOpen = false;
         await ResumeVisualAsync();
     }

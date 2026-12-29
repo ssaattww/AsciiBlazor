@@ -12,6 +12,23 @@ const css = 'body{font:1rem/1.5 system-ui,sans-serif;color:#233347;overflow-wrap
     'th,td{border:1px solid #aab7c7;padding:.25rem .6rem}li p,td p{margin:0}img{max-width:100%}';
 const policy = "default-src 'none'; base-uri 'none'; form-action 'none'; style-src 'unsafe-inline'; img-src data:";
 
+const localImageData = /^data:image\/(?:svg\+xml|png|jpeg);base64,/;
+
+async function decodeImage(data) {
+    const image = new Image();
+    image.src = data;
+    await image.decode();
+    return image;
+}
+
+export async function canDisplayImage(data) {
+    if (!localImageData.test(data)) return false;
+    try {
+        const image = await decodeImage(data);
+        return image.naturalWidth > 0 && image.naturalHeight > 0;
+    } catch { return false; }
+}
+
 function copyStructure(input, output, images, mapping) {
     for (const node of input.childNodes) {
         if (node.nodeType === Node.TEXT_NODE) {
@@ -75,12 +92,10 @@ export async function prepareDocument(source, visual = false) {
             for (const [index, image] of images.entries()) {
                 const value = results[index];
                 let reason = value || '画像ファイルを取得できません。';
-                if (value && /^data:image\/(?:svg\+xml|png|jpeg);base64,/.test(value)) {
-                    const element = new Image();
-                    element.alt = image.alt;
-                    element.src = value;
+                if (localImageData.test(value)) {
                     try {
-                        await element.decode();
+                        const element = await decodeImage(value);
+                        element.alt = image.alt;
                         for (const key of ['width', 'height'])
                             if (/^[1-9]\d{0,3}$/.test(image[key])) element[key] = Number(image[key]);
                         image.placeholder.replaceWith(element);
