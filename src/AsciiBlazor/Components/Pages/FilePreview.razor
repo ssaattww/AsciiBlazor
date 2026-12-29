@@ -257,6 +257,9 @@ else if (preview is not null)
             {
                 var image = await new DocumentImages(nextPath).ReadAsync(Uri.EscapeDataString(Path.GetFileName(nextPath)));
                 if (!image.StartsWith("data:image/", StringComparison.Ordinal)) { notice = image; return; }
+                await using var module = await JS.InvokeAsync<IJSObjectReference>("import", "./js/file-preview.js");
+                if (!await module.InvokeAsync<bool>("canDisplayImage", image))
+                { notice = "画像の内容を表示できません。"; return; }
                 await LeaveVisualAsync();
                 (buffer, preview, quoteCount, requiresExportWarning, standaloneImage) = (null, null, 0, false, image);
             }

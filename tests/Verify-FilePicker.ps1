@@ -602,6 +602,8 @@ try {
     $b = Join-Path $workspace 'second/images.adoc'
     $bad = Join-Path $workspace 'second/unavailable.adoc'
     [IO.File]::WriteAllText($bad, '= disposable fixture')
+    [IO.File]::WriteAllBytes((Join-Path $workspace 'second/broken.png'), [Convert]::FromBase64String('iVBORw0KGgo='))
+    [IO.File]::WriteAllBytes((Join-Path $workspace 'second/broken.jpg'), [Convert]::FromBase64String('/9j/'))
     $aStart = [IO.File]::ReadAllText($a)
     $aHash = (Get-FileHash -LiteralPath $a).Hash
     $bHash = (Get-FileHash -LiteralPath $b).Hash
@@ -639,6 +641,14 @@ try {
     Assert-SourceBuffer $editedA
     if ((Get-FileHash -LiteralPath $a).Hash -ne $aHash) { throw 'Folder navigation wrote unsaved A.' }
 
+    foreach ($damagedImage in @('second/broken.png','second/broken.jpg')) {
+        Use-PickerItem $damagedImage
+        Use-PickerItem '変更を破棄して開く'
+        $null = Wait-Until -Description 'Undecodable image reported before abandoning A' -Condition { Find-RevealedName '画像の内容を表示できません。' }
+        Assert-SourceBuffer $editedA
+        $null = Wait-Until -Description 'Original document remains dirty' -Condition { Find-RevealedName 'first/images.adoc *' }
+        if ((Get-FileHash -LiteralPath $a).Hash -ne $aHash) { throw 'Failed image navigation changed the saved file.' }
+    }
     # A stale list item is a real read failure; discarding here must keep the old buffer.
     [IO.File]::Delete($bad)
     Use-PickerItem 'second/unavailable.adoc'
