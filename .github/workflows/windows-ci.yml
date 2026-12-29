@@ -1,0 +1,39 @@
+name: Windows app
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-smoke:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.405'
+      - name: Install MAUI Windows workload
+        run: dotnet workload install maui-windows --skip-manifest-update
+      - name: Publish unpackaged Windows app
+        run: >
+          dotnet publish src/AsciiBlazor/AsciiBlazor.csproj -c Release
+          -f net10.0-windows10.0.19041.0
+          -p:RuntimeIdentifierOverride=win-x64
+          -p:WindowsAppSDKSelfContained=true
+          -p:SelfContained=true
+          -p:WindowsPackageType=None
+          -o artifacts/windows
+      - name: Exercise actual Windows app
+        shell: powershell
+        run: ./tests/Verify-WindowsApp.ps1 -ExePath artifacts/windows/AsciiBlazor.exe
+      - name: Save Windows test build
+        if: ${{ always() && hashFiles('artifacts/windows/AsciiBlazor.exe') != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: asciiblazor-windows-test-build
+          path: artifacts/windows
+          retention-days: 7
