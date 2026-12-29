@@ -495,6 +495,15 @@ try {
         $measured = Wait-Until -Description "Preview fills the client area: $Layout" -Condition {
             $process.Refresh()
             if ($process.MainWindowHandle -ne $AppHandle) { throw 'Unexpected app window before measuring.' }
+            if ($ExportEvidencePath) {
+                $foreground = [AppSmokeInput]::GetForegroundWindow()
+                if ($foreground -ne $AppHandle) {
+                    $requested = [AppSmokeInput]::SetForegroundWindow($AppHandle)
+                    $foreground = [AppSmokeInput]::GetForegroundWindow()
+                    Write-Host "$Layout evidence activation: expected=$AppHandle foreground=$foreground requested=$requested."
+                    if ($foreground -ne $AppHandle) { return }
+                }
+            }
             $frame = Find-VisibleName $FrameTitle
             if (!$frame -or $frame.Current.ControlType -ne [System.Windows.Automation.ControlType]::Document) { return }
             $client = [AppSmokeInput+RECT]::new()
@@ -517,21 +526,22 @@ try {
             if ($bounds.Width -ge 0.97 * ($width - $listWidth) -and $bounds.Height -ge 0.75 * $height -and
                 [Math]::Abs($left - $listWidth) -le 24 * $scale -and [Math]::Abs($right) -le 24 * $scale -and
                 $top -ge -4 * $scale -and $top -le 140 * $scale -and [Math]::Abs($bottom) -le 24 * $scale) {
+                if ($ExportEvidencePath -and [AppSmokeInput]::GetForegroundWindow() -ne $AppHandle) { return }
                 [pscustomobject]@{ Width = $width; Height = $height; Left = $point.X; Top = $point.Y }
             }
         }
         if ($ExportEvidencePath) {
             # This fixture contains only public and synthetic content. Capture only the
             # owned app's client area once the expected dimensions have been observed.
-            $null = [AppSmokeInput]::SetForegroundWindow($AppHandle)
-            if ([AppSmokeInput]::GetForegroundWindow() -ne $AppHandle) { throw 'Cannot foreground the app for the evidence image.' }
             Add-Type -AssemblyName System.Drawing
             $dir = [IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($ExportEvidencePath))
             $null = [IO.Directory]::CreateDirectory($dir)
             $bitmap = [Drawing.Bitmap]::new([int]$measured.Width, [int]$measured.Height)
             $graphics = [Drawing.Graphics]::FromImage($bitmap)
             try {
+                if ([AppSmokeInput]::GetForegroundWindow() -ne $AppHandle) { throw "${Layout}: evidence capture lost the app foreground before copying." }
                 $graphics.CopyFromScreen([int]$measured.Left, [int]$measured.Top, 0, 0, $bitmap.Size)
+                if ([AppSmokeInput]::GetForegroundWindow() -ne $AppHandle) { throw "${Layout}: evidence capture lost the app foreground during copying." }
                 $bitmap.Save((Join-Path $dir "$Layout.png"), [Drawing.Imaging.ImageFormat]::Png)
             } finally {
                 $graphics.Dispose()
