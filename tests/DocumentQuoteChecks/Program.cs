@@ -15,6 +15,9 @@ var cases = new (DocumentQuotes Doc, string File, string Selector, string Value,
     (a, src, "lines", "5..2", "［../src/Example.cs: 行範囲 5..2 を表示できません（全26行）。］"),
     (a, src, "lines", "999", "［../src/Example.cs: 行範囲 999 を表示できません（全26行）。］"),
     (a, src, "tags", "first;nope", "［../src/Example.cs: タグ nope が見つかりません。］"),
+    (a, ".github/workflows/build.yml", "lines", "1", "name: quote-fixture"),
+    (a, ".editorconfig", "lines", "1", "root = true"),
+    (a, "../src/../Example.cs", "lines", "1", "［../src/../Example.cs: 引用元は文書フォルダ内または隣の src フォルダに置いてください。］"),
     (a, "../src/Missing.cs", "lines", "1", "［../src/Missing.cs: 引用元が見つかりません。］"),
     (a, "../other/File.cs", "lines", "1", "［../other/File.cs: 引用元は文書フォルダ内または隣の src フォルダに置いてください。］"),
     (a, "https://example.invalid/File.cs", "lines", "1", "［https://example.invalid/File.cs: ローカルの相対パスを指定してください。］"),
@@ -26,3 +29,11 @@ foreach (var (doc, target, selector, value, expected) in cases)
     if (expected != actual) throw new InvalidOperationException($"{target} {selector}={value}: {actual}");
 }
 Console.WriteLine($"PASS: {cases.Length} document-relative quote and diagnostic cases.");
+
+var root = Path.GetPathRoot(fixtures)!;
+var immediatelyBelowRoot = Path.Combine(root, "docs");
+if (!DocumentQuotes.IsWithinQuoteScope(immediatelyBelowRoot, ["..", "src", "Example.cs"]))
+    throw new InvalidOperationException("A document beside src directly below the volume root must allow that reference.");
+if (DocumentQuotes.IsWithinQuoteScope(root, ["..", "src", "Example.cs"]))
+    throw new InvalidOperationException("A document in the volume root has no parent.");
+Console.WriteLine("PASS: root-child document can refer to sibling src; volume root cannot ascend.");

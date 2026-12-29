@@ -27,10 +27,7 @@ internal sealed partial class DocumentQuotes(string documentPath)
                 relative.StartsWith('/') || relative.Contains(':') || parts.Any(LocalDocumentPath.InvalidSegment))
                 return Error("ローカルの相対パスを指定してください。");
 
-            // 文書の隣の src だけは ../src/ を許す。より上のフォルダやリンクへは移動しない。
-            var sibling = parts.Length >= 3 && parts[0] == ".." && parts[1] == "src" &&
-                Directory.GetParent(directory)?.Parent != null;
-            if (parts.Skip(sibling ? 2 : 0).Any(p => p != "." && p.StartsWith('.')))
+            if (!IsWithinQuoteScope(directory, parts))
                 return Error("引用元は文書フォルダ内または隣の src フォルダに置いてください。");
             var full = Path.GetFullPath(relative, directory);
             if (LocalDocumentPath.HasLink(directory) || LocalDocumentPath.HasLink(full))
@@ -52,6 +49,14 @@ internal sealed partial class DocumentQuotes(string documentPath)
         catch (InvalidDataException ex) { return Error(ex.Message); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         { return Error("ファイルの場所と読み取り権限を確認してください。"); }
+    }
+
+    // 文書フォルダの外への移動は、親にある src への移動を一度だけ許可する。
+    internal static bool IsWithinQuoteScope(string directory, string[] parts)
+    {
+        var sibling = parts.Length >= 3 && parts[0] == ".." && parts[1] == "src" &&
+            Path.GetDirectoryName(directory) is not null;
+        return !parts.Skip(sibling ? 2 : 0).Contains("..");
     }
 
     private static string Select(string text, QuoteRequest request)
