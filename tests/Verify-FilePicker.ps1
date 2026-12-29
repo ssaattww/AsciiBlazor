@@ -653,7 +653,25 @@ try {
     $bytes = [byte[]]($withBom.GetPreamble() + $withBom.GetBytes($expectedStructured))
     if ([Convert]::ToBase64String([IO.File]::ReadAllBytes($structuredPath)) -cne [Convert]::ToBase64String($bytes)) { throw 'Table or quote changed untouched source bytes.' }
     Use-FilePicker $structuredPath
-    Assert-PreviewText @('Updated cell','Updated quote','Same') @('Canceled cell','Canceled quote','*format*')
+    # WebView2 exposes ordinary preview table cells as DataItem, not Text.
+    # Read one table at a time so duplicate UIA roots cannot inflate the cell count.
+    $tableCondition = [System.Windows.Automation.PropertyCondition]::new(
+        [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+        [System.Windows.Automation.ControlType]::Table)
+    $cellCondition = [System.Windows.Automation.PropertyCondition]::new(
+        [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+        [System.Windows.Automation.ControlType]::DataItem)
+    $null = Wait-Until -Description 'Actual reopened table: Same, Updated cell, Same' -Condition {
+        foreach ($root in @(Get-PreviewRoots)) {
+            foreach ($table in $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $tableCondition)) {
+                $names = @(foreach ($cell in $table.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cellCondition)) {
+                    if ($cell.Current.Name) { $cell.Current.Name }
+                })
+                if ($names.Count -eq 3 -and ($names -join '|') -ceq 'Same|Updated cell|Same') { return $true }
+            }
+        }
+    }
+    Assert-PreviewText @('Updated quote','— Author') @('Canceled cell','Canceled quote','*format*','Original quote')
     Write-Host 'PASS: direct cell and quoted paragraph, Escape, refused markup, untouched adjacent cells, byte-exact save and reopen.'
     $visualDoc = Join-Path $fixtures.FullName 'visual-edit.adoc'
     $original = "= Heading`r`n`r`nSame text`n`nSame text`r`n`r`n== Section`n`n[source]`n----`nSame text`n----`n"
