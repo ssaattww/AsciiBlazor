@@ -473,11 +473,11 @@ try {
     [IO.File]::WriteAllText($exportDoc, $manifest)
     $sourceHash = (Get-FileHash -LiteralPath $exportDoc).Hash
     $savedHtml = [IO.Path]::ChangeExtension($exportDoc, '.html')
-    function Assert-PreviewFillsWindow([string]$Layout) {
+    function Assert-PreviewFillsWindow([string]$Layout, [string]$FrameTitle = '文書のプレビュー') {
         $measured = Wait-Until -Description "Preview fills the client area: $Layout" -Condition {
             $process.Refresh()
             if ($process.MainWindowHandle -ne $AppHandle) { throw 'Unexpected app window before measuring.' }
-            $frame = Find-VisibleName '文書のプレビュー'
+            $frame = Find-VisibleName $FrameTitle
             if (!$frame -or $frame.Current.ControlType -ne [System.Windows.Automation.ControlType]::Document) { return }
             $client = [AppSmokeInput+RECT]::new()
             $point = [AppSmokeInput+POINT]::new()
@@ -625,7 +625,7 @@ try {
     # Drive the rendered heading and paragraph, not the separate source editor.
     function Edit-RenderedLine([string]$Name,[string]$Keys) {
         $item = Wait-Until -Description $Name -Condition { Get-PickerItem $Name $true }
-        $item.SetFocus()
+        Click-VisibleButton $item -Pointer
         Send-OwnedMenuKey '^a'
         Send-OwnedMenuKey $Keys
     }
@@ -643,6 +643,7 @@ try {
     Edit-RenderedLine '段落 3 行目' 'Canceled'
     Send-OwnedMenuKey '{ESC}'
     Edit-RenderedLine '段落 5 行目' 'New paragraph'
+    $null = Assert-PreviewFillsWindow 'document-direct-edit' '文書の直接編集'
     if ((Get-FileHash -LiteralPath $visualDoc).Hash -ne $before) { throw 'Direct input changed the file before save.' }
     Open-MenuCommand '表示' 'ソース表示'
     $expected = $original.Replace('= Heading','= New heading').Replace("Same text`r`n`r`n== Section","New paragraph`r`n`r`n== Section")
