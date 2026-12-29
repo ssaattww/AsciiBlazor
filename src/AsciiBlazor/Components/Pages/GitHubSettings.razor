@@ -1,0 +1,49 @@
+@using AsciiBlazor.Preview
+
+<button type="button" aria-expanded="@open.ToString().ToLowerInvariant()" @onclick="ToggleAsync" disabled="@busy">GitHub 認証設定</button>
+@if (open)
+{
+    <section aria-label="GitHub 認証設定">
+        <p>引用元のリポジトリに「Contents: Read-only」のアクセス権があるトークンを使用してください。</p>
+        <label>新しいアクセストークン
+            <input @key="inputVersion" type="password" autocomplete="off" spellcheck="false" disabled="@busy"
+                   @oninput="e => input = e.Value?.ToString() ?? string.Empty" />
+        </label>
+        <button type="button" @onclick="StoreAsync" disabled="@(busy || input.Length == 0)">トークンを保存</button>
+        <button type="button" @onclick="DeleteAsync" disabled="@busy">トークンを削除</button>
+        <p role="status">@status</p>
+    </section>
+}
+
+@code {
+    private bool open, busy;
+    private int inputVersion;
+    private string input = "", status = "";
+
+    private async Task ToggleAsync()
+    {
+        open = !open;
+        input = "";
+        if (open) await UpdateAsync(async () => (await GitHubCredential.LoadAsync()) is null ? "未登録" : "登録済み");
+    }
+
+    private Task StoreAsync() => UpdateAsync(async () =>
+    {
+        await GitHubCredential.SetAsync(input);
+        return "登録済み";
+    });
+
+    private Task DeleteAsync() => UpdateAsync(async () =>
+    {
+        GitHubCredential.Remove();
+        return (await GitHubCredential.LoadAsync()) is null ? "未登録" : "削除できませんでした。";
+    });
+
+    private async Task UpdateAsync(Func<Task<string>> action)
+    {
+        busy = true;
+        try { status = await action(); }
+        catch (InvalidDataException ex) { status = ex.Message; }
+        finally { input = ""; inputVersion++; busy = false; }
+    }
+}

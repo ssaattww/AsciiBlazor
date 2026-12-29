@@ -1,16 +1,20 @@
 using System.Net;
 using System.Text;
+using System.Net.Http.Headers;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 
 namespace AsciiBlazor.Preview;
 
-/// <summary>公開 GitHub のファイル URL を固定し、指定コミットからコードを取得します。</summary>
-internal sealed partial class GitHubQuotes(HttpClient client)
+/// <summary>GitHub のファイル URL を固定し、指定コミットからコードを取得します。</summary>
+internal sealed partial class GitHubQuotes(HttpClient client, Func<Task<string?>>? readToken = null)
 {
-    internal static readonly GitHubQuotes Public = new(new HttpClient(new HttpClientHandler
+    internal static GitHubQuotes Create(Func<Task<string?>>? readToken = null) => new(new HttpClient(new HttpClientHandler
     {
         AllowAutoRedirect = false, UseCookies = false, UseDefaultCredentials = false
-    }));
+    }), readToken);
+
+    internal static readonly GitHubQuotes Public = Create();
 
     internal async Task<QuoteRequest> PinAsync(string input, string selection)
     {
@@ -38,12 +42,11 @@ internal sealed partial class GitHubQuotes(HttpClient client)
     private async Task<(string Sha, int FileStart)> ResolveAsync(string repo, string[] parts)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+        var token = readToken is null ? null : await readToken();
         for (var split = parts.Length - 1; split >= 4; split--)
         {
             var name = Uri.EscapeDataString(string.Join("/", parts[3..split]));
-            using var request = new HttpRequestMessage(HttpMethod.Get, $"https://api.github.com/repos/{repo}/commits/{name}");
-            request.Headers.Accept.ParseAdd("application/vnd.github.sha");
-            request.Headers.UserAgent.ParseAdd("AsciiBlazor/0.1");
+            using var request = ApiRequest($"{repo}/commits/{name}", "application/vnd.github.sha", token);
             using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
             if (response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.UnprocessableEntity) continue;
             Check(response);
@@ -51,7 +54,7 @@ internal sealed partial class GitHubQuotes(HttpClient client)
             if (!Sha().IsMatch(sha)) throw new InvalidDataException("GitHub の応答からコミット SHA を確定できません。");
             return (sha, split);
         }
-        throw new InvalidDataException("公開リポジトリの指定した版が見つかりません。");
+        throw new InvalidDataException("指定した版が見つかりません。版名とリポジトリの閲覧権限を確認してください。");
     }
 
     internal async Task<byte[]> ReadPinnedAsync(string target, int limit)
@@ -59,8 +62,35 @@ internal sealed partial class GitHubQuotes(HttpClient client)
         if (!Uri.TryCreate(target, UriKind.Absolute, out var url) || !OnHost(url, "raw.githubusercontent.com") ||
             url.Query.Length != 0 || url.Fragment.Length != 0 || !TryParts(url, out var parts) ||
             parts.Length < 4 || !Sha().IsMatch(parts[2]))
-            throw new InvalidDataException("公開 GitHub の完全なコミット SHA を含む固定 URL を指定してください。");
+            throw new InvalidDataException("GitHub の完全なコミット SHA を含む固定 URL を指定してください。");
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var token = readToken is null ? null : await readToken();
+        if (token is not null)
+        {
+            var repo = string.Join("/", parts[..2].Select(Uri.EscapeDataString));
+            var file = string.Join("/", parts[3..].Select(Uri.EscapeDataString));
+            using var request = ApiRequest($"{repo}/contents/{file}?ref={parts[2]}", "application/vnd.github.object+json", token);
+            using var content = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+            Check(content);
+            // Contents API の Base64 は改行入り。メタデータを含む応答にも受信上限を設ける。
+            var body = await LimitedAsync(content, 2 * limit + 32 * 1024, timeout.Token);
+            try
+            {
+                using var json = JsonDocument.Parse(body);
+                var root = json.RootElement;
+                if (root.GetProperty("type").GetString() != "file" || root.TryGetProperty("submodule_git_url", out _))
+                    throw new InvalidDataException("引用元には単一のファイルを指定してください。");
+                var size = root.GetProperty("size").GetInt64();
+                if (size < 0 || size > limit) throw TooLarge();
+                if (root.GetProperty("encoding").GetString() != "base64") throw InvalidContent();
+                var bytes = Convert.FromBase64String(root.GetProperty("content").GetString() ?? throw InvalidContent());
+                if (bytes.Length != size) throw InvalidContent();
+                return bytes;
+            }
+            catch (Exception ex) when (ex is JsonException or InvalidOperationException or KeyNotFoundException or FormatException)
+            { throw InvalidContent(); }
+        }
+
         using var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
         Check(response);
         return await LimitedAsync(response, limit, timeout.Token);
@@ -81,13 +111,24 @@ internal sealed partial class GitHubQuotes(HttpClient client)
         return memory.ToArray();
     }
 
+    private static HttpRequestMessage ApiRequest(string route, string accept, string? token)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Get, $"https://api.github.com/repos/{route}");
+        request.Headers.UserAgent.ParseAdd("AsciiBlazor/0.1");
+        request.Headers.Accept.ParseAdd(accept);
+        if (token is not null) request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        return request;
+    }
+
+    private static InvalidDataException InvalidContent() => new("GitHub の応答からファイルを読み取れません。");
     private static InvalidDataException TooLarge() => new("GitHub の応答が読み取り上限を超えています。");
     private static void Check(HttpResponseMessage response)
     {
         if (response.StatusCode == HttpStatusCode.OK) return;
         var message = response.StatusCode switch
         {
-            HttpStatusCode.NotFound => "固定したコミットのファイルが見つかりません。",
+            HttpStatusCode.Unauthorized => "GitHub の認証に失敗しました。設定画面でトークンを確認してください。",
+            HttpStatusCode.NotFound => "固定したコミットのファイルが見つかりません。ファイル名と閲覧権限を確認してください。",
             HttpStatusCode.Forbidden or HttpStatusCode.TooManyRequests => "GitHub の閲覧権限または取得回数の制限を確認してください。",
             _ => $"GitHub から取得できません（HTTP {(int)response.StatusCode}）。"
         };
