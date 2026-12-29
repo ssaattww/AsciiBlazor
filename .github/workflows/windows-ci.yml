@@ -35,12 +35,12 @@ jobs:
           -o artifacts/windows
       - name: Exercise actual Windows app
         shell: powershell
-        run: ./tests/Verify-WindowsApp.ps1 -ExePath artifacts/windows/AsciiBlazor.exe -CheckGitHubCredential
+        run: ./tests/Verify-WindowsApp.ps1 -ExePath artifacts/windows/AsciiBlazor.exe -CheckGitHubCredential -ExportEvidencePath artifacts/verification/export.html
       - name: Verify representative HTML structure in Edge
         if: ${{ !cancelled() }}
         shell: pwsh
         run: |
-          ./tests/Verify-PreviewInEdge.ps1
+          ./tests/Verify-PreviewInEdge.ps1 -ExportedHtml artifacts/verification/export.html
       - name: Save Windows test build
         if: ${{ always() && hashFiles('artifacts/windows/AsciiBlazor.exe') != '' }}
         uses: actions/upload-artifact@v4

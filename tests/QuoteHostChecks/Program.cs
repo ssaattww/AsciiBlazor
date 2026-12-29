@@ -6,6 +6,8 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using QuoteHostChecks;
 
+await ExportActions.RunAsync();
+
 foreach (bool register in new[] { false, true })
 {
     var services = new ServiceCollection();

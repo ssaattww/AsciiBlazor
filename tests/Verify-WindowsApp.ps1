@@ -1,4 +1,4 @@
-﻿param([Parameter(Mandatory)][string]$ExePath, [switch]$CheckGitHubCredential)
+﻿param([Parameter(Mandatory)][string]$ExePath, [switch]$CheckGitHubCredential, [string]$ExportEvidencePath)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
@@ -154,7 +154,7 @@ try {
         $null = Wait-Until -Description "Converted heading: $expected" -Condition { Find-VisibleName $expected }
     }
     Write-Host 'PASS: Opening sample in the Windows app displayed its converted Japanese document title and section.'
-    & (Join-Path $PSScriptRoot "Verify-FilePicker.ps1") -AppHandle ([IntPtr]$window.Current.NativeWindowHandle)
+    & (Join-Path $PSScriptRoot "Verify-FilePicker.ps1") -AppHandle ([IntPtr]$window.Current.NativeWindowHandle) -ExportEvidencePath $ExportEvidencePath
 }
 catch {
     if ($checkingCredentials) { throw 'GitHub credential UI check failed. UI dump suppressed.' }

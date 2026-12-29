@@ -1,5 +1,5 @@
 ﻿# Called from Verify-WindowsApp.ps1 after the app has opened in its isolated profile.
-param([IntPtr]$AppHandle)
+param([IntPtr]$AppHandle, [string]$ExportEvidencePath)
 
 function Get-OwnedOpenDialog {
     $root = [System.Windows.Automation.AutomationElement]::FromHandle($AppHandle)
@@ -58,9 +58,38 @@ function Assert-OwnedNativeControl([IntPtr]$Dialog, [IntPtr]$Control, [string]$E
     return $element
 }
 
+# Keep the visibility assertion: reveal the exact node in this app, then re-query it.
+function Find-RevealedName([string]$Name) {
+    $visible = Find-VisibleName $Name
+    if ($visible) { return $visible }
+    $byName = [System.Windows.Automation.PropertyCondition]::new(
+        [System.Windows.Automation.AutomationElement]::NameProperty, $Name)
+    foreach ($root in @(Get-AppRoots)) {
+        $item = $root.FindFirst([System.Windows.Automation.TreeScope]::Subtree, $byName)
+        if (!$item) { continue }
+        $scroll = $null
+        if ($item.TryGetCurrentPattern([System.Windows.Automation.ScrollItemPattern]::Pattern, [ref]$scroll)) {
+            $scroll.ScrollIntoView()
+        } elseif ($item.Current.IsKeyboardFocusable) {
+            $item.SetFocus()
+        } else {
+            # Chromium text nodes can expose only their owning document's text range.
+            $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
+            for ($p = $walker.GetParent($item); $p; $p = $walker.GetParent($p)) {
+                $pattern = $null
+                if ($p.TryGetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern, [ref]$pattern)) {
+                    $range = $pattern.DocumentRange.FindText($Name, $false, $false)
+                    if ($range) { $range.ScrollIntoView($true); break }
+                }
+            }
+        }
+        $visible = Find-VisibleName $Name
+        if ($visible) { return $visible }
+    }
+}
 function Use-FilePicker([string]$Fixture) {
     $button = Wait-Until -Description 'Enabled Open document button' -Condition {
-        $candidate = Find-VisibleName '文書を開く'
+        $candidate = Find-RevealedName '文書を開く'
         if ($candidate -and $candidate.Current.IsEnabled) { $candidate }
     }
     if (Get-OwnedOpenDialog) { throw "A picker was already open before initiating selection." }
@@ -159,7 +188,7 @@ try {
     Assert-PaintedImage '共通のタイル' 24 12
     Assert-PaintedImage '写真' 21 14
     $null = Wait-Until -Description 'Missing image reported at its reference' -Condition {
-        Find-VisibleName '［欠けた図（figures/missing.png）: 画像ファイルが見つかりません。］'
+        Find-RevealedName '［欠けた図（figures/missing.png）: 画像ファイルが見つかりません。］'
     }
     Use-FilePicker (Join-Path $images 'second/images.adoc')
     $null = Wait-Until -Description 'Second image document title' -Condition { Find-VisibleName '別のフォルダの文書' }
@@ -347,9 +376,10 @@ try {
     $fixed = "include::https://raw.githubusercontent.com/ssaattww/AsciiBlazor/$known/src/AsciiBlazor/MainPage.xaml.cs[lines=7]"
     $null = Wait-Until -Description 'Picker saved the selected fixed reference' -Condition {
         try { ([IO.File]::ReadAllText($pickedDoc)).Contains($fixed) }
-        catch [IO.IOException] {
+        catch {
             # The app may still own its exclusive append stream after UIA clicks Save.
-            if (($_.Exception.GetBaseException().HResult -band 0xffff) -notin 32, 33) { throw }
+            $cause = $_.Exception.GetBaseException()
+            if ($cause -isnot [IO.IOException] -or ($cause.HResult -band 0xffff) -notin 32, 33) { throw }
             return $false
         }
     }
@@ -358,6 +388,41 @@ try {
     Use-FilePicker $pickedDoc
     Assert-PreviewText @('public MainPage()') @()
     Write-Host 'PASS: selected repository, commit, nested file and range in registered GitHub UI, previewed, saved and reopened.'
+    # Public, synthetic document: normal UI controls create the file that Edge opens.
+    $exportDoc = Join-Path $fixtures.FullName 'export.adoc'
+    Copy-Item (Join-Path $images 'first/figures') $fixtures.FullName -Recurse
+    Copy-Item (Join-Path $quotes 'a/src/Example.cs') $fixtures.FullName
+    $manifest = "= 書き出しの確認`n:imagesdir: figures`n`n保存した本文。`n`n"
+    $manifest += "image:mark.svg[赤い印] image:plan.dio.svg[縦長の図] image:tile.png[共通のタイル] image:photo.jpg[写真]`n`n"
+    $manifest += "[source]`n----`ninclude::Example.cs[tag=example]`n----`n`n[source]`n----`ninclude::${historical}[lines=20]`n----`n"
+    $manifest += "`n[source]`n----`ninclude::${historical}?token=fixture_redaction_canary[lines=20]`n----`n"
+    [IO.File]::WriteAllText($exportDoc, $manifest)
+    $sourceHash = (Get-FileHash -LiteralPath $exportDoc).Hash
+    $savedHtml = [IO.Path]::ChangeExtension($exportDoc, '.html')
+    Use-FilePicker $exportDoc
+    Assert-PreviewText @('保存した本文。', 'SINGLE-TAG-VISIBLE', $oldLine) @('OMIT-', 'FIRST-TAG-VISIBLE')
+    Assert-PaintedImage '赤い印' 30 10
+    Use-PickerItem 'HTML として保存'
+    if ((Get-PreviewText).Contains("非公開リポジトリのコードが含まれる可能性")) { throw "Anonymous public quote incorrectly flagged." }
+    Use-PickerItem '保存を取り消す'
+    Assert-PreviewText @('HTML の保存を取り消しました。') @()
+    if (Test-Path -LiteralPath $savedHtml) { throw 'Cancel created an HTML file.' }
+    Use-PickerItem 'HTML として保存'
+    if ((Get-PreviewText).Contains("非公開リポジトリのコードが含まれる可能性")) { throw "Anonymous public quote incorrectly flagged." }
+    Set-PickerInput 'HTML の保存先' $exportDoc
+    Use-PickerItem 'この場所に HTML を保存'
+    Assert-PreviewText @('拡張子 .html を指定してください。') @()
+    if ((Get-FileHash -LiteralPath $exportDoc).Hash -ne $sourceHash) { throw 'Refusal modified the source.' }
+    Set-PickerInput 'HTML の保存先' $savedHtml
+    Use-PickerItem 'この場所に HTML を保存'
+    Assert-PreviewText @('プレビューを HTML に保存しました。') @()
+    if ((Get-FileHash -LiteralPath $exportDoc).Hash -ne $sourceHash) { throw 'Export changed the source.' }
+    if ($ExportEvidencePath) {
+        $evidence = [IO.Path]::GetFullPath($ExportEvidencePath)
+        $null = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($evidence))
+        [IO.File]::Copy($savedHtml, $evidence, $true)
+    }
+    Write-Host 'PASS: exported the displayed public document; cancel and refused source path preserved the original.'
 
 }
 finally {

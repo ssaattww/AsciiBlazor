@@ -10,6 +10,16 @@ internal static class PrivateGitHubScenarios
     private const string Active = "fixture_access_only";
     private const string Revoked = "fixture_expired_only";
 
+    internal static async Task<(string Excerpt, bool Warning)> ReadFixtureAsync()
+    {
+        using var client = new HttpClient(new PrivateContent());
+        var api = new GitHubQuotes(client, () => Task.FromResult<string?>(Active));
+        var doc = new DocumentQuotes("unused", api);
+        var excerpt = await doc.ReadAsync(await api.PinAsync(Link, ""));
+        Require(excerpt == "<sample>" && !excerpt.Contains(Active));
+        return (excerpt, doc.RequiresExportWarning);
+    }
+
     internal static async Task RunAsync()
     {
         var stub = new PrivateContent();
