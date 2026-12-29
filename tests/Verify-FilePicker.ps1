@@ -112,13 +112,11 @@ function Wait-PickerButton([string]$Name) {
     Wait-Until -Description $Name -Condition { Get-PickerItem $Name }
 }
 
-function Use-FilePicker([string]$Fixture) {
-    $button = Wait-Until -Description 'Enabled Open document button' -Condition {
-        $candidate = Get-PickerItem '文書を開く'
-        if ($candidate -and $candidate.Current.IsEnabled) { $candidate }
+function Use-FilePicker([string]$Fixture, [switch]$AlreadyRequested) {
+    if (!$AlreadyRequested) {
+        if (Get-OwnedOpenDialog) { throw "A picker was already open before initiating selection." }
+        Open-MenuCommand 'ファイル' '文書を開く'
     }
-    if (Get-OwnedOpenDialog) { throw "A picker was already open before initiating selection." }
-    Click-VisibleButton $button
     $dialog = Wait-Until -Description 'Native picker owned by test app' -Condition { Get-OwnedOpenDialog }
     $handle = [IntPtr]$dialog.Current.NativeWindowHandle
     if ($Fixture) {
@@ -319,6 +317,7 @@ try {
     [IO.File]::WriteAllText($githubDoc, $initial)
     Use-FilePicker $githubDoc
     Assert-PreviewText @($oldLine) @('同梱の AsciiDoc をその場で変換')
+    Open-MenuCommand "挿入" "コード引用"
     Click-VisibleButton (Wait-Until -Description 'Open GitHub source panel' -Condition { Get-PickerItem 'GitHub からコードを引用' })
     $edit = Wait-Until -Description 'GitHub URL field' -Condition { Get-PickerItem 'GitHub ファイル URL' $true }
     $link = 'https://github.com/ssaattww/AsciiBlazor/blob/main/src/AsciiBlazor/MainPage.xaml.cs#L7'
@@ -407,6 +406,7 @@ try {
     $baseText = "= 選択画面による引用`n"
     [IO.File]::WriteAllText($pickedDoc, $baseText)
     Use-FilePicker $pickedDoc
+    Open-MenuCommand "挿入" "コード引用"
     Use-PickerItem 'GitHub からコードを引用'
     Use-PickerItem '一覧から引用元を選ぶ'
     Set-PickerInput '所有者または所有者/リポジトリ' 'ssaattww/AsciiBlazor'
@@ -511,17 +511,32 @@ try {
     Use-FilePicker $exportDoc
     Assert-PreviewText @('保存した本文。', 'SINGLE-TAG-VISIBLE', $oldLine) @('OMIT-', 'FIRST-TAG-VISIBLE')
     $normal = Assert-PreviewFillsWindow 'windowed'
+    $beforeMenu = (Find-VisibleName "文書のプレビュー").Current.BoundingRectangle
+    $fileMenu = Find-VisibleName "ファイル"
+    Click-VisibleButton $fileMenu
+    $null = Wait-Until -Description "File dropdown displayed" -Condition { Find-VisibleName "文書を開く" }
+    $null = Assert-PreviewFillsWindow "menu-open"
+    $afterMenu = (Find-VisibleName "文書のプレビュー").Current.BoundingRectangle
+    if ($beforeMenu -ne $afterMenu) { throw "Opening menu resized the document." }
+    $menuItem = Find-VisibleName "文書を開く"
+    $menuItem.SetFocus()
+    $null = Wait-Until -Description "Focused owned menu item" -Condition { $f = [System.Windows.Automation.AutomationElement]::FocusedElement; $f -and $f.Current.Name -eq "文書を開く" -and $f.Current.ProcessId -eq $menuItem.Current.ProcessId -and [AppSmokeInput]::GetForegroundWindow() -eq $AppHandle }
+    [System.Windows.Forms.SendKeys]::SendWait("{ESC}")
+    $null = Wait-Until -Description "File dropdown closed" -Condition { -not (Find-VisibleName "文書を開く") }
+    $null = Wait-Until -Description "Focus returned to file menu" -Condition { $f = [System.Windows.Automation.AutomationElement]::FocusedElement; $f -and $f.Current.Name -eq "ファイル" -and [AppSmokeInput]::GetForegroundWindow() -eq $AppHandle }
+    Assert-PreviewText @("保存した本文。", "SINGLE-TAG-VISIBLE", $oldLine) @("OMIT-")
+    Write-Host "PASS: popup does not resize preview; Escape closes it and returns focus."
     $null = [AppSmokeInput]::ShowWindow($AppHandle, 3)
     $null = Wait-Until -Description 'Owned app maximized' -Condition { [AppSmokeInput]::IsZoomed($AppHandle) }
     $maximized = Assert-PreviewFillsWindow 'maximized'
     if ($maximized.Width -lt $normal.Width + 100 -or $maximized.Height -lt $normal.Height + 60) { throw 'Layout checks did not exercise distinct window sizes.' }
     Assert-PaintedImage '赤い印' 30 10
-    Use-PickerItem 'HTML として保存'
+    Open-MenuCommand "ファイル" "HTML として保存"
     if ((Get-PreviewText).Contains("非公開リポジトリのコードが含まれる可能性")) { throw "Anonymous public quote incorrectly flagged." }
     Use-PickerItem '保存を取り消す'
     $null = Wait-Until -Description 'HTML cancel visible' -Condition { Find-RevealedName 'HTML の保存を取り消しました。' }
     if (Test-Path -LiteralPath $savedHtml) { throw 'Cancel created an HTML file.' }
-    Use-PickerItem 'HTML として保存'
+    Open-MenuCommand "ファイル" "HTML として保存"
     if ((Get-PreviewText).Contains("非公開リポジトリのコードが含まれる可能性")) { throw "Anonymous public quote incorrectly flagged." }
     Set-PickerInput 'HTML の保存先' $exportDoc
     Use-PickerItem 'この場所に HTML を保存'
@@ -537,6 +552,57 @@ try {
         [IO.File]::Copy($savedHtml, $evidence, $true)
     }
     Write-Host 'PASS: exported the displayed public document; cancel and refused source path preserved the original.'
+
+    # Real source entry, preview, native save, external conflict and dirty navigation.
+    $sourceDoc = Join-Path $fixtures.FullName 'editable.adoc'
+    $originalSource = "= ソース編集の確認`r`n`r`n元の本文。`r`n"
+    $withBom = [Text.UTF8Encoding]::new($true)
+    [IO.File]::WriteAllText($sourceDoc, $originalSource, $withBom)
+    $originalHash = (Get-FileHash -LiteralPath $sourceDoc).Hash
+    Use-FilePicker $sourceDoc
+    Open-MenuCommand '表示' 'ソース表示'
+    $normalized = $originalSource.Replace("`r`n", "`n")
+    $edited = $normalized.Replace('元の本文。', '編集した本文。')
+    Set-PickerInput 'AsciiDoc ソース' $edited
+    if ((Get-FileHash -LiteralPath $sourceDoc).Hash -ne $originalHash) { throw 'Input modified the file before save.' }
+    Open-MenuCommand '表示' '文書のプレビュー'
+    Assert-PreviewText @('編集した本文。') @('元の本文。')
+    Open-MenuCommand 'ファイル' '文書を保存'
+    $null = Wait-Until -Description 'Source saved' -Condition { Find-RevealedName '文書を保存しました。' }
+    $expectedBytes = [byte[]]($withBom.GetPreamble() + $withBom.GetBytes($edited.Replace("`n", "`r`n")))
+    if ([Convert]::ToBase64String([IO.File]::ReadAllBytes($sourceDoc)) -cne [Convert]::ToBase64String($expectedBytes)) { throw 'Saved source lost BOM or CRLF, or changed unexpected text.' }
+    Use-FilePicker $second
+    Use-FilePicker $sourceDoc
+    Assert-PreviewText @('編集した本文。') @('元の本文。')
+    Open-MenuCommand '表示' 'ソース表示'
+    $dirty = $edited.Replace('編集した本文。', '未保存の本文。')
+    Set-PickerInput 'AsciiDoc ソース' $dirty
+    Open-MenuCommand 'ファイル' '文書を開く'
+    Use-PickerItem '開くのを取り消す'
+    $edit = Wait-Until -Description 'Unsaved source remains' -Condition { Get-PickerItem 'AsciiDoc ソース' $true }
+    if ($edit.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -cne $dirty) { throw 'Cancel lost source changes.' }
+    Open-MenuCommand 'ファイル' '文書を開く'
+    Use-PickerItem '変更を破棄して開く'
+    Use-FilePicker '' -AlreadyRequested
+    $edit = Wait-Until -Description 'Unsaved source remains after picker cancellation' -Condition { Get-PickerItem 'AsciiDoc ソース' $true }
+    if ($edit.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -cne $dirty) { throw 'Picker cancellation lost source changes.' }
+    [IO.File]::WriteAllText($sourceDoc, '= 外部変更', $withBom)
+    Open-MenuCommand 'ファイル' '文書を保存'
+    $null = Wait-Until -Description 'External edit conflict' -Condition { Find-RevealedName '文書が外部で変更されました。編集内容を保持しています。別途内容を確認してください。' }
+    if ([IO.File]::ReadAllText($sourceDoc) -cne '= 外部変更') { throw 'External edit overwritten.' }
+    $edit = Wait-Until -Description 'Edited text remains after conflict' -Condition { Get-PickerItem 'AsciiDoc ソース' $true }
+    if ($edit.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -cne $dirty) { throw 'External conflict lost the editing buffer.' }
+    $null = $process.CloseMainWindow()
+    $returnToEdit = Wait-Until -Description 'Native unsaved-close confirmation' -Condition { Find-VisibleName '編集に戻る' }
+    Click-VisibleButton $returnToEdit
+    $edit = Wait-Until -Description 'Editing continued after closing cancellation' -Condition { Get-PickerItem 'AsciiDoc ソース' $true }
+    if ($edit.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -cne $dirty) { throw 'Closing cancellation lost the editing buffer.' }
+    Open-MenuCommand 'ファイル' '文書を開く'
+    Use-PickerItem '変更を破棄して開く'
+    Use-FilePicker $second -AlreadyRequested
+    Assert-PreviewText @('二件目の段落。') @('未保存の本文。')
+    if ([IO.File]::ReadAllText($sourceDoc) -cne '= 外部変更') { throw 'Discard overwrote external source.' }
+    Write-Host 'PASS: actual source editing, preview, BOM/CRLF-preserving save and reopen, canceled navigation/close, external conflict and discard.'
 
 }
 finally {

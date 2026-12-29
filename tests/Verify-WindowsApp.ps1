@@ -113,6 +113,16 @@ function Click-VisibleButton {
     Write-Host "Clicked owned native button at $($point.X),$($point.Y)."
 }
 
+function Open-MenuCommand([string]$Menu, [string]$Command) {
+    $menuButton = Wait-Until -Description "Menu: $Menu" -Condition { Find-VisibleName $Menu }
+    Click-VisibleButton $menuButton
+    $item = Wait-Until -Description "Menu item: $Command" -Condition {
+        $candidate = Find-VisibleName $Command
+        if ($candidate -and $candidate.Current.IsEnabled) { $candidate }
+    }
+    Click-VisibleButton $item
+}
+
 $path = (Resolve-Path -LiteralPath $ExePath).Path
 $userData = Join-Path ([IO.Path]::GetTempPath()) ("AsciiBlazor-WebView2-" + [Guid]::NewGuid().ToString('N'))
 $start = [Diagnostics.ProcessStartInfo]::new()
@@ -142,15 +152,17 @@ try {
     }
     if ($window.Current.Name -ne 'AsciiBlazor') { throw "Unexpected window title: $($window.Current.Name)" }
     Write-Host 'PASS: native AsciiBlazor window opened.'
-    $button = Wait-Until -Description 'Blazor About button rendered' -Condition { Find-VisibleName 'AsciiBlazor について' }
-    if ($button.Current.ControlType -ne [System.Windows.Automation.ControlType]::Button) { throw 'About control is not a button.' }
-    Write-Host 'PASS: actual Blazor button is visible.'
+    foreach ($label in @('ファイル', '表示', '挿入', '設定', 'ヘルプ')) {
+        $null = Wait-Until -Description "Visible menu: $label" -Condition { Find-VisibleName $label }
+    }
+    if (Find-VisibleName 'GitHub 認証設定') { throw 'GitHub settings must be inside the menu.' }
+    if (Find-VisibleName '文書を開く') { throw 'File command must be inside the menu.' }
+    Write-Host 'PASS: five menu headings are visible, commands are contained in the menus.'
     if (Find-VisibleName 'アプリケーション情報') { throw 'About content was initially visible.' }
-    Click-VisibleButton $button
+    Open-MenuCommand 'ヘルプ' 'AsciiBlazor について'
     $null = Wait-Until -Description 'About information visible' -Condition { Find-VisibleName 'アプリケーション情報' }
     Write-Host 'PASS: Clicking About displayed application information.'
-    $button = Find-VisibleName 'AsciiBlazor について'
-    Click-VisibleButton $button
+    Open-MenuCommand 'ヘルプ' 'AsciiBlazor について'
     $null = Wait-Until -Description 'About information hidden' -Condition { -not (Find-VisibleName 'アプリケーション情報') }
     Write-Host 'PASS: Clicking About again hid application information.'
 

@@ -1,25 +1,5 @@
 @page "/"
 
 <main class="workspace">
-    <FilePreview>
-        <Tools>
-            <button type="button" @onclick="ToggleAbout" aria-expanded="@showAbout.ToString().ToLowerInvariant()">AsciiBlazor について</button>
-            <QuotePluginOutlet />
-            @if (showAbout)
-            {
-                <section aria-label="アプリケーション情報">
-                    <h2>アプリケーション情報</h2>
-                    <p>.NET MAUI / Blazor Hybrid</p>
-                    <p>「文書を開く」から AsciiDoc 文書を選択できます。</p>
-                </section>
-            }
-        </Tools>
-    </FilePreview>
+    <FilePreview />
 </main>
-
-@code {
-    private bool showAbout;
-
-    /// <summary>アプリケーション情報の表示状態を反転します。</summary>
-    private void ToggleAbout() => showAbout = !showAbout;
-}

@@ -3,11 +3,11 @@
 @using Microsoft.AspNetCore.Components.Web
 @using AsciiBlazor.Preview
 
-@if (!choosing)
+@if (!choosing && ShowLauncher)
 {
     <button type="button" @onclick="Begin" disabled="@Disabled">HTML として保存</button>
 }
-else
+else if (choosing)
 {
     <fieldset disabled="@(Disabled || saving)">
         <legend>プレビューを HTML として保存</legend>
@@ -31,14 +31,16 @@ else
     [Parameter, EditorRequired] public string Html { get; set; } = "";
     [Parameter] public bool RequiresWarning { get; set; }
     [Parameter] public bool Disabled { get; set; }
+    [Parameter] public bool ShowLauncher { get; set; } = true;
     private string destination = "";
     private string? status;
     private bool choosing, overwrite, saving;
 
-    private void Begin()
+    internal void Begin()
     {
         destination = Path.ChangeExtension(DocumentPath, ".html");
         (choosing, overwrite, status) = (true, false, null);
+        StateHasChanged();
     }
 
     private void Cancel() => (choosing, status) = (false, "HTML の保存を取り消しました。");

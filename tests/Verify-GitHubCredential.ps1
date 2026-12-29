@@ -1,5 +1,6 @@
 ﻿# Dot-sourced only in an ephemeral GitHub-hosted runner, before opening any document.
 function Open-CredentialPanel {
+    Open-MenuCommand "設定" "引用元の設定"
     $control = Wait-Until -Description 'GitHub settings button' -Condition { Find-VisibleName 'GitHub 認証設定' }
     Click-VisibleButton $control
 }
