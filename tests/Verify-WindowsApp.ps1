@@ -23,7 +23,15 @@ function Find-Name {
 }
 
 $path = (Resolve-Path -LiteralPath $ExePath).Path
-$process = Start-Process -FilePath $path -WorkingDirectory (Split-Path -Parent $path) -PassThru
+# Request the WebView2 accessibility provider in the test process only.
+$priorArguments = $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS
+try {
+    $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "$priorArguments --force-renderer-accessibility".Trim()
+    $process = Start-Process -FilePath $path -WorkingDirectory (Split-Path -Parent $path) -PassThru
+}
+finally {
+    $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = $priorArguments
+}
 try {
     $window = Wait-Until -Description 'AsciiBlazor native window' -Condition {
         $process.Refresh()
@@ -54,6 +62,23 @@ try {
         if (-not (Find-Name $window 'アプリケーション情報')) { $true }
     }
     Write-Host 'PASS: Clicking About again hid application information.'
+}
+catch {
+    Write-Host "UI verification failed: $($_.Exception.Message)"
+    try {
+        $process.Refresh()
+        if (-not $process.HasExited -and $process.MainWindowHandle -ne [IntPtr]::Zero) {
+            $root = [System.Windows.Automation.AutomationElement]::FromHandle($process.MainWindowHandle)
+            $elements = $root.FindAll([System.Windows.Automation.TreeScope]::Subtree, [System.Windows.Automation.Condition]::TrueCondition)
+            Write-Host "UI Automation elements: $($elements.Count)"
+            foreach ($element in ($elements | Select-Object -First 100)) {
+                Write-Host "$($element.Current.ControlType.ProgrammaticName) | $($element.Current.Name) | $($element.Current.ClassName) | offscreen=$($element.Current.IsOffscreen)"
+            }
+        }
+        Get-Process AsciiBlazor,msedgewebview2 -ErrorAction SilentlyContinue | Select-Object ProcessName,Id,SessionId,MainWindowTitle | Format-Table -AutoSize | Out-String | Write-Host
+    }
+    catch { Write-Host "UI diagnostics: $($_.Exception.Message)" }
+    throw
 }
 finally {
     $process.Refresh()
