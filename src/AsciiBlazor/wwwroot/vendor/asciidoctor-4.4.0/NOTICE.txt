@@ -1,0 +1,9 @@
+@asciidoctor/core 4.4.0 (MIT)
+公式リリース: https://github.com/asciidoctor/asciidoctor.js/releases/tag/v4.4.0
+配布物: https://registry.npmjs.org/@asciidoctor/core/-/core-4.4.0.tgz
+npm dist.integrity: sha512-9jSrCqFABI1rvpN/hcNEJaPxnkdtAmrqsYHxPH7phCjNNQQ3k2PfK21REgtPDPAvrwKB4XtlU5ZfQ7n72jQeqg==
+
+同梱した index.js は配布物の package/build/browser/index.js と同一です。
+SHA-256: 7ec281ff118128f8fe929839dfe9e0381595f15a4dcef83d24819fba0fcc912f
+ライセンス原文: https://github.com/asciidoctor/asciidoctor.js/blob/v4.4.0/LICENSE
+同梱ファイル: LICENSE.txt

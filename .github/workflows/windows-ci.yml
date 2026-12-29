@@ -30,6 +30,14 @@ jobs:
       - name: Exercise actual Windows app
         shell: powershell
         run: ./tests/Verify-WindowsApp.ps1 -ExePath artifacts/windows/AsciiBlazor.exe
+      - name: Verify representative HTML structure in Edge
+        shell: pwsh
+        run: |
+          $edge = Join-Path ${env:ProgramFiles(x86)} 'Microsoft/Edge/Application/msedge.exe'
+          $profile = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
+          $uri = [uri](Resolve-Path 'tests/Verify-SamplePreview.html').Path
+          $html = & $edge --headless --disable-extensions --disable-background-networking --allow-file-access-from-files "--user-data-dir=$profile" --virtual-time-budget=10000 --dump-dom $uri.AbsoluteUri | Out-String
+          if ($LASTEXITCODE -ne 0 -or $html -notmatch '<output>PASS</output>') { throw "Representative sample DOM verification failed: $html" }
       - name: Save Windows test build
         if: ${{ always() && hashFiles('artifacts/windows/AsciiBlazor.exe') != '' }}
         uses: actions/upload-artifact@v4
