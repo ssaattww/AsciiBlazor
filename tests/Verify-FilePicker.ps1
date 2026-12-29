@@ -1,6 +1,21 @@
 ﻿# Called from Verify-WindowsApp.ps1 after the app has opened in its isolated profile.
 param([IntPtr]$AppHandle, [string]$ExportEvidencePath)
 
+function Send-OwnedMenuKey([string]$Key) {
+    $focus = [AppSmokeInput]::ForegroundFocus()
+    if ($focus -eq [IntPtr]::Zero -or [AppSmokeInput]::GetForegroundWindow() -ne $AppHandle) {
+        throw "No keyboard focus inside the foreground test app (key=$Key)."
+    }
+    [uint32]$owner = 0
+    $null = [AppSmokeInput]::GetWindowThreadProcessId($focus, [ref]$owner)
+    $owned = @($process.Id) + @(Get-CimInstance Win32_Process -Filter "Name = 'msedgewebview2.exe'" |
+        Where-Object { $_.CommandLine -like "*$userData*" } | ForEach-Object { $_.ProcessId })
+    if ($owner -notin $owned -or ($focus -ne $AppHandle -and -not [AppSmokeInput]::IsChild($AppHandle, $focus)) -or
+        [AppSmokeInput]::GetForegroundWindow() -ne $AppHandle -or [AppSmokeInput]::ForegroundFocus() -ne $focus) {
+        throw "Keyboard target is outside the owned test window (key=$Key hwnd=$focus pid=$owner)."
+    }
+    [System.Windows.Forms.SendKeys]::SendWait($Key)
+}
 function Get-OwnedOpenDialog {
     $root = [System.Windows.Automation.AutomationElement]::FromHandle($AppHandle)
     if ($root.Current.ProcessId -ne $process.Id -or $root.Current.NativeWindowHandle -ne $AppHandle.ToInt64()) {
@@ -513,17 +528,20 @@ try {
     $normal = Assert-PreviewFillsWindow 'windowed'
     $beforeMenu = (Find-VisibleName "文書のプレビュー").Current.BoundingRectangle
     $fileMenu = Find-VisibleName "ファイル"
-    Click-VisibleButton $fileMenu
+    Click-VisibleButton $fileMenu -Pointer
     $null = Wait-Until -Description "File dropdown displayed" -Condition { Find-VisibleName "文書を開く" }
     $null = Assert-PreviewFillsWindow "menu-open"
     $afterMenu = (Find-VisibleName "文書のプレビュー").Current.BoundingRectangle
     if ($beforeMenu -ne $afterMenu) { throw "Opening menu resized the document." }
-    $menuItem = Find-VisibleName "文書を開く"
-    $menuItem.SetFocus()
-    $null = Wait-Until -Description "Focused owned menu item" -Condition { $f = [System.Windows.Automation.AutomationElement]::FocusedElement; $f -and $f.Current.Name -eq "文書を開く" -and $f.Current.ProcessId -eq $menuItem.Current.ProcessId -and [AppSmokeInput]::GetForegroundWindow() -eq $AppHandle }
-    [System.Windows.Forms.SendKeys]::SendWait("{ESC}")
+    # Physical click focuses the heading. Tab enters its first command.
+    Send-OwnedMenuKey "{TAB}"
+    Send-OwnedMenuKey "{ESC}"
     $null = Wait-Until -Description "File dropdown closed" -Condition { -not (Find-VisibleName "文書を開く") }
-    $null = Wait-Until -Description "Focus returned to file menu" -Condition { $f = [System.Windows.Automation.AutomationElement]::FocusedElement; $f -and $f.Current.Name -eq "ファイル" -and [AppSmokeInput]::GetForegroundWindow() -eq $AppHandle }
+    # Only a Space on the returned heading can reopen this particular menu.
+    Send-OwnedMenuKey " "
+    $null = Wait-Until -Description "Space reopens the focused file menu" -Condition { Find-VisibleName "文書を開く" }
+    Send-OwnedMenuKey "{ESC}"
+    $null = Wait-Until -Description "File menu closed after keyboard reopen" -Condition { -not (Find-VisibleName "文書を開く") }
     Assert-PreviewText @("保存した本文。", "SINGLE-TAG-VISIBLE", $oldLine) @("OMIT-")
     Write-Host "PASS: popup does not resize preview; Escape closes it and returns focus."
     $null = [AppSmokeInput]::ShowWindow($AppHandle, 3)
