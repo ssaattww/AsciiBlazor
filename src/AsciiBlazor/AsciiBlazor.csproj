@@ -8,7 +8,6 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <EnableDefaultCssItems>false</EnableDefaultCssItems>
-    <MauiXamlInflator>SourceGen</MauiXamlInflator>
     <ApplicationTitle>AsciiBlazor</ApplicationTitle>
     <ApplicationId>com.ssaattww.asciiblazor</ApplicationId>
     <ApplicationDisplayVersion>0.1.0</ApplicationDisplayVersion>
@@ -24,5 +23,6 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.Maui.Controls" Version="$(MauiVersion)" />
     <PackageReference Include="Microsoft.AspNetCore.Components.WebView.Maui" Version="$(MauiVersion)" />
+    <PackageReference Include="Microsoft.Extensions.Validation" Version="10.0.16" />
   </ItemGroup>
 </Project>
