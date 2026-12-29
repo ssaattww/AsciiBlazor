@@ -1,0 +1,16 @@
+= ローカル引用の確認
+
+[source,csharp]
+----
+include::../src/Example.cs[lines=12..25]
+----
+
+[source,csharp]
+----
+include::../src/Example.cs[tag=example]
+----
+
+[source,csharp]
+----
+include::../src/Example.cs[tags=first;second]
+----
