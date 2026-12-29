@@ -7,7 +7,7 @@
 | TASK-001 | P01 | 仕様書、工程・作業一覧を取り込む | 完了 |
 | TASK-002 | P01 | .NET 10 MAUI + Blazor アプリを Windows で起動できる | 完了 |
 | TASK-003 | P01 | Asciidoctor.js による代表構文の変換結果を表示できる | [完了](../reports/issue-5-sample-preview.md) |
-| TASK-004 | P02 | 単独ファイルを開き標準構文を閲覧できる | 未着手 |
+| TASK-004 | P02 | 単独ファイルを開き標準構文を閲覧できる | [完了](../reports/issue-7-file-preview.md) |
 | TASK-005 | P02 | SVG、.dio.svg、PNG、JPEG を文書内に表示できる | 未着手 |
 | TASK-006 | P03 | ローカル引用の行・タグ範囲だけを表示できる | 未着手 |
 | TASK-007 | P03 | GitHub URL から固定 SHA のコードを引用し再取得できる | 未着手 |

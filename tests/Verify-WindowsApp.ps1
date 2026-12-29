@@ -11,6 +11,12 @@ public static class AppSmokeInput
     public struct POINT { public int X; public int Y; }
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr window, uint command);
+    [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr window, uint flags);
+    [DllImport("user32.dll")] public static extern bool IsChild(IntPtr parent, IntPtr child);
+    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr window);
+    [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr dialog, int controlId);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr SendMessageTimeout(IntPtr window, uint message, UIntPtr wParam, string lParam, uint flags, uint timeout, out UIntPtr result);
     [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(POINT point);
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
     [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
@@ -73,6 +79,7 @@ function Click-VisibleButton {
     param([System.Windows.Automation.AutomationElement]$Button)
     $pattern = $null
     if ($Button.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) {
+        Write-Host "Invoking owned UIA button: $($Button.Current.Name)."
         $pattern.Invoke()
         return
     }
@@ -136,6 +143,7 @@ try {
         $null = Wait-Until -Description "Converted heading: $expected" -Condition { Find-VisibleName $expected }
     }
     Write-Host 'PASS: Opening sample in the Windows app displayed its converted Japanese document title and section.'
+    & (Join-Path $PSScriptRoot "Verify-FilePicker.ps1") -AppHandle ([IntPtr]$window.Current.NativeWindowHandle)
 }
 catch {
     Write-Host "UI verification failed: $($_.Exception.Message)"
@@ -144,7 +152,7 @@ catch {
             Write-Host "Owned UI root: PID=$($root.Current.ProcessId) Name=$($root.Current.Name) Class=$($root.Current.ClassName)"
             $elements = $root.FindAll([System.Windows.Automation.TreeScope]::Subtree, [System.Windows.Automation.Condition]::TrueCondition)
             foreach ($element in ($elements | Select-Object -First 100)) {
-                Write-Host "$($element.Current.ControlType.ProgrammaticName) | $($element.Current.Name) | $($element.Current.ClassName) | offscreen=$($element.Current.IsOffscreen)"
+                Write-Host "$($element.Current.ControlType.ProgrammaticName) | $($element.Current.Name) | $($element.Current.ClassName) | id=$($element.Current.AutomationId) hwnd=$($element.Current.NativeWindowHandle) | offscreen=$($element.Current.IsOffscreen)"
             }
         }
         catch { Write-Host "UI diagnostics: $($_.Exception.Message)" }
