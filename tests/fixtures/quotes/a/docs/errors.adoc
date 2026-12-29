@@ -1,0 +1,16 @@
+= 引用の案内
+
+[source,csharp]
+----
+include::../src/Missing.cs[lines=1]
+----
+
+[source,csharp]
+----
+include::../src/Example.cs[lines=999]
+----
+
+[source,csharp]
+----
+include::../src/Example.cs[tag=unknown]
+----

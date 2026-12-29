@@ -165,6 +165,37 @@ try {
     $null = Wait-Until -Description 'Second image document title' -Condition { Find-VisibleName '別のフォルダの文書' }
     Assert-PaintedImage '共通のタイル' 10 25
     if (Find-VisibleName '赤い印') { throw 'Previous document image still visible after switching.' }
+    # Read the text the app actually exposes in the selected preview, including
+    # lines scrolled out of the native window. Use only this app's UIA roots.
+    function Get-PreviewText {
+        $textCondition = [System.Windows.Automation.PropertyCondition]::new(
+            [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+            [System.Windows.Automation.ControlType]::Text)
+        $names = foreach ($root in @(Get-AppRoots)) {
+            foreach ($text in $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $textCondition)) {
+                $text.Current.Name
+            }
+        }
+        $names -join "`n"
+    }
+    function Assert-PreviewText([string[]]$Present, [string[]]$Absent) {
+        $actual = Wait-Until -Description ("Actual preview: " + ($Present -join ', ')) -Condition {
+            $value = Get-PreviewText
+            foreach ($part in $Present) { if (!$value.Contains($part)) { return } }
+            return $value
+        }
+        foreach ($part in $Absent) {
+            if ($actual.Contains($part)) { throw "Unexpected quoted content in the app: $part" }
+        }
+    }
+    $quotes = Join-Path $PSScriptRoot 'fixtures/quotes'
+    Use-FilePicker (Join-Path $quotes 'a/docs/sample.adoc')
+    Assert-PreviewText @('LINE-TWELVE','LINE-TWENTY-FIVE','SINGLE-TAG-VISIBLE','FIRST-TAG-VISIBLE','SECOND-TAG-VISIBLE') @('OMIT-', 'tag::', 'end::')
+    Use-FilePicker (Join-Path $quotes 'b/docs/sample.adoc')
+    Assert-PreviewText @('SECOND-FOLDER-VISIBLE') @('OMIT-', 'LINE-TWELVE', 'FIRST-TAG-VISIBLE')
+    Use-FilePicker (Join-Path $quotes 'a/docs/errors.adoc')
+    Assert-PreviewText @('Missing.cs: 引用元が見つかりません', 'Example.cs: 行範囲 999', 'Example.cs: タグ unknown が見つかりません') @('SECOND-FOLDER-VISIBLE')
+    Write-Host 'PASS: actual picker rendered requested lines and tags, switched same-name documents, and showed three local quote diagnostics.'
 
 }
 finally {

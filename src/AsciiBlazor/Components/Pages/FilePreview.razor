@@ -61,7 +61,11 @@
             var results = new List<string>();
             foreach (var target in targets)
                 results.Add(await images.ReadAsync(target));
-            var next = await document.InvokeAsync<string>("render", results);
+            var quotes = new DocumentQuotes(picked.FullPath);
+            var quoteResults = new List<string>();
+            foreach (var request in await document.InvokeAsync<QuoteRequest[]>("quoteTargets"))
+                quoteResults.Add(await quotes.ReadAsync(request));
+            var next = await document.InvokeAsync<string>("render", results, quoteResults);
             (filename, preview) = (picked.FileName, next);
         }
         catch (OperationCanceledException) { notice = "文書の選択を取り消しました。"; }

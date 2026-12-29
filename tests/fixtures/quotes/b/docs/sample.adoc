@@ -1,0 +1,6 @@
+= 別のフォルダの引用
+
+[source,csharp]
+----
+include::../src/Example.cs[lines=1]
+----

@@ -15,7 +15,7 @@ internal sealed class DocumentImages(string documentPath)
         {
             var path = Uri.UnescapeDataString(reference).Replace('\\', '/');
             if (path.StartsWith('/') || path.Contains(':') || path.Length == 0 ||
-                path.Split('/').Any(InvalidSegment))
+                path.Split('/').Any(LocalDocumentPath.InvalidSegment))
                 return "文書フォルダを基準とするローカルの相対パスを指定してください。";
             var mime = Path.GetExtension(path).ToLowerInvariant() switch
             {
@@ -34,11 +34,8 @@ internal sealed class DocumentImages(string documentPath)
             var relative = Path.GetRelativePath(directory, full);
             if (relative == ".." || relative.StartsWith(".." + Path.DirectorySeparatorChar) || Path.IsPathRooted(relative))
                 return "画像は選択した文書のフォルダ内に置いてください。";
-            var parts = new Stack<string>();
-            for (string? part = full; part != null; part = Path.GetDirectoryName(part)) parts.Push(part);
-            foreach (var part in parts)
-                if (File.GetAttributes(part).HasFlag(FileAttributes.ReparsePoint))
-                    return "リンクを経由しないローカルの画像を指定してください。";
+            if (LocalDocumentPath.HasLink(full))
+                return "リンクを経由しないローカルの画像を指定してください。";
 
             await using var stream = File.OpenRead(full);
             if (stream.Length > 8 * MiB) return "画像の上限（8 MiB）を超えています。";
@@ -69,15 +66,5 @@ internal sealed class DocumentImages(string documentPath)
             return reader.MoveToContent() == XmlNodeType.Element && reader.LocalName == "svg" && reader.NamespaceURI == "http://www.w3.org/2000/svg";
         }
         catch (XmlException) { return false; }
-    }
-
-    private static bool InvalidSegment(string segment)
-    {
-        if (segment is "." or "..") return false;
-        if (segment.Length == 0 || segment.EndsWith(' ') || segment.EndsWith('.') ||
-            segment.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) return true;
-        var name = segment.Split('.')[0].TrimEnd().ToUpperInvariant();
-        return name is "CON" or "NUL" or "PRN" or "AUX" or "CONIN$" or "CONOUT$" ||
-            name.Length == 4 && (name.StartsWith("COM") || name.StartsWith("LPT")) && "0123456789¹²³".Contains(name[3]);
     }
 }

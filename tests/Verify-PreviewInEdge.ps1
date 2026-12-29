@@ -3,7 +3,7 @@ $edge = Join-Path ${env:ProgramFiles(x86)} 'Microsoft/Edge/Application/msedge.ex
 
 # The browser is launched in a unique profile and only its own DevTools port is used.
 # Poll the actual output element rather than racing --dump-dom against module evaluation.
-foreach ($fixture in @('Verify-SamplePreview.html', 'Verify-FilePreview.html', 'Verify-LocalImages.html')) {
+foreach ($fixture in @('Verify-SamplePreview.html', 'Verify-FilePreview.html', 'Verify-LocalImages.html', 'Verify-Quotes.html')) {
     $profile = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString('N'))
     $null = [IO.Directory]::CreateDirectory($profile)
     $uri = [uri](Join-Path $PSScriptRoot $fixture)

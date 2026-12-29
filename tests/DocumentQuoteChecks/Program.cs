@@ -1,0 +1,39 @@
+using AsciiBlazor.Preview;
+
+var fixtures = Path.Combine(AppContext.BaseDirectory, "fixtures");
+var a = new DocumentQuotes(Path.Combine(fixtures, "a/docs/sample.adoc"));
+var b = new DocumentQuotes(Path.Combine(fixtures, "b/docs/sample.adoc"));
+const string src = "../src/Example.cs";
+var lines = File.ReadAllLines(Path.Combine(fixtures, "a/src/Example.cs"));
+var cases = new (DocumentQuotes Doc, string File, string Selector, string Value, string Expected)[]
+{
+    (a, src, "lines", "12..25", string.Join("\n", lines[11..25])),
+    (a, src, "lines", "7", "// end::first[]"),
+    (a, src, "tag", "example", "// SINGLE-TAG-VISIBLE"),
+    (a, src, "tags", "second;first", "// FIRST-TAG-VISIBLE\n// SECOND-TAG-VISIBLE"),
+    (b, src, "lines", "1", "// SECOND-FOLDER-VISIBLE"),
+    (a, src, "lines", "5..2", "［../src/Example.cs: 行範囲 5..2 を表示できません（全26行）。］"),
+    (a, src, "lines", "999", "［../src/Example.cs: 行範囲 999 を表示できません（全26行）。］"),
+    (a, src, "tags", "first;nope", "［../src/Example.cs: タグ nope が見つかりません。］"),
+    (a, ".github/workflows/build.yml", "lines", "1", "name: quote-fixture"),
+    (a, ".editorconfig", "lines", "1", "root = true"),
+    (a, "../src/../Example.cs", "lines", "1", "［../src/../Example.cs: 引用元は文書フォルダ内または隣の src フォルダに置いてください。］"),
+    (a, "../src/Missing.cs", "lines", "1", "［../src/Missing.cs: 引用元が見つかりません。］"),
+    (a, "../other/File.cs", "lines", "1", "［../other/File.cs: 引用元は文書フォルダ内または隣の src フォルダに置いてください。］"),
+    (a, "https://example.invalid/File.cs", "lines", "1", "［https://example.invalid/File.cs: ローカルの相対パスを指定してください。］"),
+    (a, "//example.invalid/share/File.cs", "lines", "1", "［//example.invalid/share/File.cs: ローカルの相対パスを指定してください。］")
+};
+foreach (var (doc, target, selector, value, expected) in cases)
+{
+    var actual = await doc.ReadAsync(new(target, selector, value));
+    if (expected != actual) throw new InvalidOperationException($"{target} {selector}={value}: {actual}");
+}
+Console.WriteLine($"PASS: {cases.Length} document-relative quote and diagnostic cases.");
+
+var root = Path.GetPathRoot(fixtures)!;
+var immediatelyBelowRoot = Path.Combine(root, "docs");
+if (!DocumentQuotes.IsWithinQuoteScope(immediatelyBelowRoot, ["..", "src", "Example.cs"]))
+    throw new InvalidOperationException("A document beside src directly below the volume root must allow that reference.");
+if (DocumentQuotes.IsWithinQuoteScope(root, ["..", "src", "Example.cs"]))
+    throw new InvalidOperationException("A document in the volume root has no parent.");
+Console.WriteLine("PASS: root-child document can refer to sibling src; volume root cannot ascend.");

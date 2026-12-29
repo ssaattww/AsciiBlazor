@@ -1,0 +1,36 @@
+<!doctype html><html lang="ja"><meta charset="utf-8"><title>コード引用の表示確認</title>
+<body><output>RUNNING</output><script type="module">
+const output = document.querySelector('output');
+try {
+    const {prepareDocument} = await import('../src/AsciiBlazor/wwwroot/js/file-preview.js');
+    const doc = await prepareDocument(`= 引用
+:src: ../src
+
+[source,csharp]
+----
+include::{src}/Example.cs[lines=12..25]
+----
+
+[source,csharp]
+----
+include::{src}/Example.cs[tags=first;second]
+----
+
+ifdef::not-set[]
+include::skipped.cs[tag=skip]
+endif::[]`);
+    const requests = doc.quoteTargets();
+    if (JSON.stringify(requests) !== JSON.stringify([
+        { target:'../src/Example.cs', selector:'lines', value:'12..25' },
+        { target:'../src/Example.cs', selector:'tags', value:'first;second' }
+    ])) throw Error('標準の属性・条件と引用の対応: ' + JSON.stringify(requests));
+    const ranges = ['a < b && c > d\n----\ninclude::other.cs[lines=1]\n*two*', '最初\n次'];
+    const html = await doc.render([], ranges);
+    const parsed = new DOMParser().parseFromString(html, 'text/html');
+    const code = [...parsed.querySelectorAll('pre code')].map(e => e.textContent);
+    if (JSON.stringify(code) !== JSON.stringify(ranges)) throw Error('引用元のコードが変化しました: ' + JSON.stringify(code));
+    if (parsed.querySelector('a,strong') || doc.quoteTargets().length !== 2)
+        throw Error('引用の内容を記法として再解釈しました。');
+    output.textContent = 'PASS';
+} catch (e) { output.textContent = 'FAIL: ' + e.message; }
+</script>
