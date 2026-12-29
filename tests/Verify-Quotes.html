@@ -31,6 +31,12 @@ endif::[]`);
     if (JSON.stringify(code) !== JSON.stringify(ranges)) throw Error('引用元のコードが変化しました: ' + JSON.stringify(code));
     if (parsed.querySelector('a,strong') || doc.quoteTargets().length !== 2)
         throw Error('引用の内容を記法として再解釈しました。');
+    const target = "https://raw.githubusercontent.com/org/repo/" + "a".repeat(40) + "/src/Main.cs";
+    const pinned = await prepareDocument("= Saved\n\n[source]\n----\ninclude::" + target + "[lines=7]\n----");
+    if (JSON.stringify(pinned.quoteTargets()) !== JSON.stringify([{target,selector:"lines",value:"7"}])) throw Error("固定URLの行指定が失われました");
+    const literal = "public MainPage() // <summary> & *literal*";
+    const shown = new DOMParser().parseFromString(await pinned.render([], [literal]), "text/html");
+    if (shown.querySelector("pre code")?.textContent !== literal) throw Error("固定URLのコードが変化しました");
     output.textContent = 'PASS';
 } catch (e) { output.textContent = 'FAIL: ' + e.message; }
 </script>

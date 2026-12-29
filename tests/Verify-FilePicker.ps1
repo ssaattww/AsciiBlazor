@@ -196,6 +196,81 @@ try {
     Use-FilePicker (Join-Path $quotes 'a/docs/errors.adoc')
     Assert-PreviewText @('Missing.cs: 引用元が見つかりません', 'Example.cs: 行範囲 999', 'Example.cs: タグ unknown が見つかりません') @('SECOND-FOLDER-VISIBLE')
     Write-Host 'PASS: actual picker rendered requested lines and tags, switched same-name documents, and showed three local quote diagnostics.'
+    $githubDoc = Join-Path $fixtures.FullName 'github.adoc'
+    $oldLine = '起動基盤の段階では、ホーム画面と「AsciiBlazor について」を表示できます。'
+    # A historical PR commit has different README text at L20 than today's main.
+    $historical = "https://raw.githubusercontent.com/ssaattww/AsciiBlazor/eb68b3b31680983680b207faf9056040ab1ec767/README.md"
+    $initial = "= 公開コード引用の確認`n`n[source]`n----`ninclude::${historical}[lines=20]`n----`n"
+    [IO.File]::WriteAllText($githubDoc, $initial)
+    Use-FilePicker $githubDoc
+    Assert-PreviewText @($oldLine) @('同梱の AsciiDoc をその場で変換')
+    Click-VisibleButton (Wait-Until -Description 'Open GitHub source panel' -Condition { Find-VisibleName 'GitHub からコードを引用' })
+    $edit = Wait-Until -Description 'GitHub URL field' -Condition {
+        $condition = [System.Windows.Automation.AndCondition]::new(
+            [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::Edit),
+            [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty,'GitHub ファイル URL'))
+        foreach ($root in @(Get-AppRoots)) {
+            $item = $root.FindFirst([System.Windows.Automation.TreeScope]::Subtree, $condition)
+            if ($item -and !$item.Current.IsOffscreen) { return $item }
+        }
+    }
+    $link = 'https://github.com/ssaattww/AsciiBlazor/blob/main/src/AsciiBlazor/MainPage.xaml.cs#L7'
+    Add-Type -AssemblyName System.Windows.Forms
+    # The WebView2 edit has HWND=0 and appears in two UIA trees on Windows CI.
+    # Activate/click only the scoped field using the same native ownership checks
+    # as the other controls. WebView focus is asynchronous; verify it before Ctrl+V.
+    Click-VisibleButton $edit
+    function Test-OwnedUrlFocus {
+        $focused = [System.Windows.Automation.AutomationElement]::FocusedElement
+        if (!$focused -or [AppSmokeInput]::GetForegroundWindow() -ne $AppHandle) { return $false }
+        if ([System.Windows.Automation.Automation]::Compare($edit, $focused)) { return $true }
+        # Chromium can expose the same field through separate provider roots.
+        return ($focused.Current.ControlType -eq [System.Windows.Automation.ControlType]::Edit -and
+            $focused.Current.Name -ceq $edit.Current.Name -and
+            $focused.Current.ProcessId -eq $edit.Current.ProcessId -and
+            $focused.Current.BoundingRectangle -eq $edit.Current.BoundingRectangle -and
+            $focused.Current.HasKeyboardFocus)
+    }
+    $focusedForPaste = $false
+    try {
+        $focusedForPaste = Wait-Until -Seconds 8 -Description 'Owned focused URL edit' -Condition { Test-OwnedUrlFocus }
+    } catch {
+        $focused = [System.Windows.Automation.AutomationElement]::FocusedElement
+        Write-Host "Clipboard focus unavailable: foreground=$([AppSmokeInput]::GetForegroundWindow()) expected=$AppHandle focused=$($focused.Current.Name) pid=$($focused.Current.ProcessId) targetPid=$($edit.Current.ProcessId)"
+    }
+    if ($focusedForPaste -and (Test-OwnedUrlFocus)) {
+        [System.Windows.Forms.Clipboard]::SetText($link)
+        if (!(Test-OwnedUrlFocus)) { throw 'URL field lost focus before paste.' }
+        [System.Windows.Forms.SendKeys]::SendWait('^v')
+        Write-Host 'Entered GitHub link via clipboard in the owned WebView2 edit.'
+    } else {
+        # UIA provider operation addresses only the original edit in the app.
+        # It cannot type into another application when native focus is unavailable.
+        $pattern = $null
+        if (!$edit.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$pattern) -or
+            $pattern.Current.IsReadOnly) { throw 'Owned URL edit has no writable ValuePattern.' }
+        $pattern.SetValue($link)
+        Write-Host 'Entered GitHub link via scoped UIA ValuePattern.'
+    }
+    $null = Wait-Until -Description 'Entered URL present' -Condition {
+        $p = $edit.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
+        $p.Current.Value -eq $link
+    }
+    Click-VisibleButton (Find-VisibleName '引用をプレビュー')
+    $save = Wait-Until -Description 'Pinned GitHub source ready for saving' -Condition { Find-VisibleName '文書末尾に引用を保存' }
+    Assert-PreviewText @('public MainPage()') @()
+    if ([IO.File]::ReadAllText($githubDoc) -cne $initial) { throw 'Preview changed the document before explicit save.' }
+    Click-VisibleButton $save
+    $null = Wait-Until -Description 'Quote appended' -Condition { Find-VisibleName '固定した引用を文書末尾に保存しました。' }
+    $saved = [IO.File]::ReadAllText($githubDoc)
+    $regex = 'include::https://raw\.githubusercontent\.com/ssaattww/AsciiBlazor/(?<sha>[0-9a-f]{40})/src/AsciiBlazor/MainPage\.xaml\.cs\[lines=7\]'
+    if (!$saved.StartsWith($initial) -or $saved -cnotmatch $regex) { throw 'Missing fixed SHA or incorrect saved range.' }
+    Write-Host "Saved main at $($Matches['sha']), lines=7."
+    Use-FilePicker $second
+    Assert-PreviewText @('二件目の段落。') @('public MainPage()')
+    Use-FilePicker $githubDoc
+    Assert-PreviewText @('public MainPage()', $oldLine) @('同梱の AsciiDoc をその場で変換')
+    Write-Host 'PASS: actual app entered the main#L7 link, previewed, saved a pinned SHA and reopened both fixed references.'
 
 }
 finally {
