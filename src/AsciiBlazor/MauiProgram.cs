@@ -1,0 +1,15 @@
+namespace AsciiBlazor;
+
+/// <summary>MAUI Blazor アプリケーションを構成します。</summary>
+public static class MauiProgram
+{
+    /// <summary>アプリケーションを作成します。</summary>
+    /// <returns>構成済みのアプリケーション。</returns>
+    public static MauiApp CreateMauiApp()
+    {
+        var builder = MauiApp.CreateBuilder();
+        builder.UseMauiApp<App>();
+        builder.Services.AddMauiBlazorWebView();
+        return builder.Build();
+    }
+}

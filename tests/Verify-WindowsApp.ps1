@@ -1,0 +1,151 @@
+﻿param([Parameter(Mandatory)][string]$ExePath)
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName UIAutomationClient
+Add-Type -AssemblyName UIAutomationTypes
+Add-Type @'
+using System;
+using System.Runtime.InteropServices;
+public static class AppSmokeInput
+{
+    [StructLayout(LayoutKind.Sequential)]
+    public struct POINT { public int X; public int Y; }
+    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(POINT point);
+    [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
+    [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extraInfo);
+}
+'@
+
+function Wait-Until {
+    param([scriptblock]$Condition, [string]$Description, [int]$Seconds = 40)
+    $deadline = [DateTime]::UtcNow.AddSeconds($Seconds)
+    do {
+        $result = & $Condition
+        if ($result) { return $result }
+        Start-Sleep -Milliseconds 300
+    } while ([DateTime]::UtcNow -lt $deadline)
+    throw "Timed out: $Description"
+}
+
+function Get-AppRoots {
+    $process.Refresh()
+    if ($process.HasExited) { throw "Application exited: $($process.ExitCode)" }
+    if ($process.MainWindowHandle -ne [IntPtr]::Zero) {
+        [System.Windows.Automation.AutomationElement]::FromHandle($process.MainWindowHandle)
+    }
+    # The WebView2 accessibility document can belong to another native HWND.
+    # Only consider processes belonging to this isolated test application's WebView2.
+    $children = @(Get-CimInstance Win32_Process -Filter "Name = 'msedgewebview2.exe'" |
+        Where-Object { $_.CommandLine -like "*$userData*" })
+    foreach ($child in $children) {
+        $p = Get-Process -Id $child.ProcessId -ErrorAction SilentlyContinue
+        if ($p -and $p.MainWindowHandle -ne [IntPtr]::Zero) {
+            try { [System.Windows.Automation.AutomationElement]::FromHandle($p.MainWindowHandle) }
+            catch { Write-Verbose $_.Exception.Message }
+        }
+        $byPid = [System.Windows.Automation.PropertyCondition]::new(
+            [System.Windows.Automation.AutomationElement]::ProcessIdProperty, [int]$child.ProcessId)
+        $roots = [System.Windows.Automation.AutomationElement]::RootElement.FindAll(
+            [System.Windows.Automation.TreeScope]::Children, $byPid)
+        foreach ($root in $roots) { $root }
+    }
+}
+
+function Find-VisibleName {
+    param([string]$Name)
+    $condition = [System.Windows.Automation.AndCondition]::new(
+        [System.Windows.Automation.PropertyCondition]::new(
+            [System.Windows.Automation.AutomationElement]::NameProperty, $Name),
+        [System.Windows.Automation.PropertyCondition]::new(
+            [System.Windows.Automation.AutomationElement]::IsOffscreenProperty, $false))
+    foreach ($root in @(Get-AppRoots)) {
+        try {
+            $found = $root.FindFirst([System.Windows.Automation.TreeScope]::Subtree, $condition)
+            if ($found) { return $found }
+        }
+        catch { Write-Verbose $_.Exception.Message }
+    }
+}
+
+function Click-VisibleButton {
+    param([System.Windows.Automation.AutomationElement]$Button)
+    $pattern = $null
+    if ($Button.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) {
+        $pattern.Invoke()
+        return
+    }
+    # Chromium may expose a visible button without InvokePattern; click its actual screen bounds.
+    $rect = $Button.Current.BoundingRectangle
+    if ($rect.IsEmpty -or $rect.Width -le 0 -or $rect.Height -le 0) { throw 'Button has no visible bounds.' }
+    $point = [AppSmokeInput+POINT]::new()
+    $point.X = [int]($rect.Left + $rect.Width / 2)
+    $point.Y = [int]($rect.Top + $rect.Height / 2)
+    $process.Refresh()
+    $null = [AppSmokeInput]::SetForegroundWindow($process.MainWindowHandle)
+    Start-Sleep -Milliseconds 200
+    if ([AppSmokeInput]::GetForegroundWindow() -ne $process.MainWindowHandle) { throw 'Test app is not the foreground window.' }
+    [uint32]$owner = 0
+    $null = [AppSmokeInput]::GetWindowThreadProcessId([AppSmokeInput]::WindowFromPoint($point), [ref]$owner)
+    $ownedPids = @($process.Id) + @(Get-CimInstance Win32_Process -Filter "Name = 'msedgewebview2.exe'" |
+        Where-Object { $_.CommandLine -like "*$userData*" } | ForEach-Object { $_.ProcessId })
+    if ($owner -notin $ownedPids) { throw "Button click point is not owned by test app: PID=$owner" }
+    if (-not [AppSmokeInput]::SetCursorPos($point.X, $point.Y)) { throw 'Cannot move mouse to the actual button.' }
+    [AppSmokeInput]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
+    [AppSmokeInput]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
+    Write-Host "Clicked owned native button at $($point.X),$($point.Y)."
+}
+
+$path = (Resolve-Path -LiteralPath $ExePath).Path
+$userData = Join-Path ([IO.Path]::GetTempPath()) ("AsciiBlazor-WebView2-" + [Guid]::NewGuid().ToString('N'))
+$start = [Diagnostics.ProcessStartInfo]::new()
+$start.FileName = $path
+$start.WorkingDirectory = Split-Path -Parent $path
+$start.UseShellExecute = $false
+$start.EnvironmentVariables['WEBVIEW2_USER_DATA_FOLDER'] = $userData
+$start.EnvironmentVariables['WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS'] = '--force-renderer-accessibility'
+$process = [Diagnostics.Process]::Start($start)
+try {
+    $window = Wait-Until -Description 'AsciiBlazor native window' -Condition {
+        $process.Refresh()
+        if ($process.HasExited) { throw "Application exited: $($process.ExitCode)" }
+        if ($process.MainWindowHandle -ne [IntPtr]::Zero) {
+            [System.Windows.Automation.AutomationElement]::FromHandle($process.MainWindowHandle)
+        }
+    }
+    if ($window.Current.Name -ne 'AsciiBlazor') { throw "Unexpected window title: $($window.Current.Name)" }
+    Write-Host 'PASS: native AsciiBlazor window opened.'
+    $button = Wait-Until -Description 'Blazor About button rendered' -Condition { Find-VisibleName 'AsciiBlazor について' }
+    if ($button.Current.ControlType -ne [System.Windows.Automation.ControlType]::Button) { throw 'About control is not a button.' }
+    Write-Host 'PASS: actual Blazor button is visible.'
+    if (Find-VisibleName 'アプリケーション情報') { throw 'About content was initially visible.' }
+    Click-VisibleButton $button
+    $null = Wait-Until -Description 'About information visible' -Condition { Find-VisibleName 'アプリケーション情報' }
+    Write-Host 'PASS: Clicking About displayed application information.'
+    $button = Find-VisibleName 'AsciiBlazor について'
+    Click-VisibleButton $button
+    $null = Wait-Until -Description 'About information hidden' -Condition { -not (Find-VisibleName 'アプリケーション情報') }
+    Write-Host 'PASS: Clicking About again hid application information.'
+}
+catch {
+    Write-Host "UI verification failed: $($_.Exception.Message)"
+    foreach ($root in @(Get-AppRoots)) {
+        try {
+            Write-Host "Owned UI root: PID=$($root.Current.ProcessId) Name=$($root.Current.Name) Class=$($root.Current.ClassName)"
+            $elements = $root.FindAll([System.Windows.Automation.TreeScope]::Subtree, [System.Windows.Automation.Condition]::TrueCondition)
+            foreach ($element in ($elements | Select-Object -First 100)) {
+                Write-Host "$($element.Current.ControlType.ProgrammaticName) | $($element.Current.Name) | $($element.Current.ClassName) | offscreen=$($element.Current.IsOffscreen)"
+            }
+        }
+        catch { Write-Host "UI diagnostics: $($_.Exception.Message)" }
+    }
+    throw
+}
+finally {
+    $process.Refresh()
+    if (-not $process.HasExited) {
+        $null = $process.CloseMainWindow()
+        if (-not $process.WaitForExit(10000)) { $process.Kill(); $process.WaitForExit() }
+    }
+}
