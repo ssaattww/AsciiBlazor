@@ -1,6 +1,6 @@
 using Microsoft.Maui.Storage;
 
-namespace AsciiBlazor.Preview;
+namespace AsciiBlazor.Plugins.GitHub;
 
 /// <summary>GitHub の読み取り用トークンを Windows の利用者ごとの暗号化ストレージに保存します。</summary>
 internal static class GitHubCredential

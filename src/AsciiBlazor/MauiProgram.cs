@@ -1,3 +1,5 @@
+using AsciiBlazor.Plugins.GitHub;
+
 namespace AsciiBlazor;
 
 /// <summary>MAUI Blazor アプリケーションを構成します。</summary>
@@ -10,6 +12,7 @@ public static class MauiProgram
         var builder = MauiApp.CreateBuilder();
         builder.UseMauiApp<App>();
         builder.Services.AddMauiBlazorWebView();
+        builder.Services.AddGitHubQuotes();
         return builder.Build();
     }
 }

@@ -20,7 +20,7 @@ var cases = new (DocumentQuotes Doc, string File, string Selector, string Value,
     (a, "../src/../Example.cs", "lines", "1", "［../src/../Example.cs: 引用元は文書フォルダ内または隣の src フォルダに置いてください。］"),
     (a, "../src/Missing.cs", "lines", "1", "［../src/Missing.cs: 引用元が見つかりません。］"),
     (a, "../other/File.cs", "lines", "1", "［../other/File.cs: 引用元は文書フォルダ内または隣の src フォルダに置いてください。］"),
-    (a, "https://example.invalid/File.cs", "lines", "1", "［https://example.invalid/File.cs: ローカルの相対パスを指定してください。］"),
+    (a, "https://example.invalid/File.cs", "lines", "1", "［https://example.invalid/File.cs: この引用元に対応するプラグインを登録してください。］"),
     (a, "//example.invalid/share/File.cs", "lines", "1", "［//example.invalid/share/File.cs: ローカルの相対パスを指定してください。］")
 };
 foreach (var (doc, target, selector, value, expected) in cases)
@@ -39,3 +39,5 @@ if (DocumentQuotes.IsWithinQuoteScope(root, ["..", "src", "Example.cs"]))
 Console.WriteLine("PASS: root-child document can refer to sibling src; volume root cannot ascend.");
 
 await GitHubScenarios.RunAsync();
+
+await PluginScenarios.RunAsync(Path.Combine(fixtures, "a/docs/sample.adoc"));

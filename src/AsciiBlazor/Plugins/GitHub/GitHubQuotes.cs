@@ -4,17 +4,19 @@ using System.Net.Http.Headers;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
-namespace AsciiBlazor.Preview;
+using AsciiBlazor.Preview;
+
+namespace AsciiBlazor.Plugins.GitHub;
 
 /// <summary>GitHub のファイル URL を固定し、指定コミットからコードを取得します。</summary>
-internal sealed partial class GitHubQuotes(HttpClient client, Func<Task<string?>>? readToken = null)
+internal sealed partial class GitHubQuotes(HttpClient client, Func<Task<string?>>? readToken = null) : IQuoteSource
 {
     internal static GitHubQuotes Create(Func<Task<string?>>? readToken = null) => new(new HttpClient(new HttpClientHandler
     {
         AllowAutoRedirect = false, UseCookies = false, UseDefaultCredentials = false
     }), readToken);
 
-    internal static readonly GitHubQuotes Public = Create();
+    public bool Handles(Uri target) => OnHost(target, "raw.githubusercontent.com");
 
     internal async Task<QuoteRequest> PinAsync(string input, string selection)
     {
@@ -57,7 +59,7 @@ internal sealed partial class GitHubQuotes(HttpClient client, Func<Task<string?>
         throw new InvalidDataException("指定した版が見つかりません。版名とリポジトリの閲覧権限を確認してください。");
     }
 
-    internal async Task<byte[]> ReadPinnedAsync(string target, int limit)
+    public async Task<byte[]> ReadPinnedAsync(string target, int limit)
     {
         if (!Uri.TryCreate(target, UriKind.Absolute, out var url) || !OnHost(url, "raw.githubusercontent.com") ||
             url.Query.Length != 0 || url.Fragment.Length != 0 || !TryParts(url, out var parts) ||
