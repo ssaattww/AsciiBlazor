@@ -1,11 +1,9 @@
 @page "/"
-@inject IJSRuntime JS
 
 <main class="welcome">
     <h1>AsciiBlazor</h1>
     <p>AsciiDoc の編集・閲覧用アプリケーション</p>
     <button type="button" @onclick="ToggleAbout" aria-expanded="@showAbout.ToString().ToLowerInvariant()">AsciiBlazor について</button>
-    <button type="button" @onclick="ShowSampleAsync" disabled="@loadingSample">サンプルを表示</button>
     <QuotePluginOutlet />
     <FilePreview />
     @if (showAbout)
@@ -16,45 +14,10 @@
             <p>「文書を開く」から AsciiDoc 文書を選択できます。</p>
         </section>
     }
-    @if (sampleError)
-    {
-        <p role="alert">サンプルの変換に失敗しました。もう一度「サンプルを表示」を押してください。</p>
-    }
-    @if (sampleHtml is not null)
-    {
-        <article class="preview" aria-label="サンプルのプレビュー">
-            @((MarkupString)sampleHtml)
-        </article>
-    }
 </main>
 
 @code {
     private bool showAbout;
-    private bool loadingSample;
-    private bool sampleError;
-    private string? sampleHtml;
-
-    /// <summary>同梱の AsciiDoc サンプルを変換し、プレビューを表示します。</summary>
-    /// <returns>サンプルの変換と表示状態の更新を表すタスク。</returns>
-    private async Task ShowSampleAsync()
-    {
-        loadingSample = true;
-        sampleError = false;
-        try
-        {
-            await using var module = await JS.InvokeAsync<IJSObjectReference>("import", "./js/sample-preview.js");
-            sampleHtml = await module.InvokeAsync<string>("convertSample");
-        }
-        catch (JSException)
-        {
-            sampleHtml = null;
-            sampleError = true;
-        }
-        finally
-        {
-            loadingSample = false;
-        }
-    }
 
     /// <summary>アプリケーション情報の表示状態を反転します。</summary>
     private void ToggleAbout() => showAbout = !showAbout;

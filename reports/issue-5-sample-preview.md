@@ -20,3 +20,7 @@ Windows のホームで「サンプルを表示」を押すと、同梱の固定
 
 [配布元と固定版の照合値](../src/AsciiBlazor/wwwroot/vendor/asciidoctor-4.4.0/NOTICE.txt)。
 今回の入力はアプリ同梱のサンプルに限定する。利用者が指定したファイルの読み込みは TASK-004 で扱う。
+
+## 本番の文書閲覧への移行（TASK-010）
+
+利用者の指示により専用のサンプルボタンと変換経路を削除した。代表構文の文書は [試験用 fixture](../tests/fixtures/standard/sample.adoc) に移し、通常の「文書を開く」で確認する。文書プレビューの構造（見出し・属性・リスト・表・コードのエスケープ）は [現在の Edge 試験](../tests/Verify-FilePreview.html) が照合する。上記の記録は当時の実装に対する結果。

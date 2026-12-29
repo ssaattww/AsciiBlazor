@@ -267,6 +267,11 @@ try {
             if ($actual.Contains($part)) { throw "Unexpected quoted content in the app: $part" }
         }
     }
+    # Use the same file picker and safe renderer as an ordinary user document.
+    Use-FilePicker (Join-Path $PSScriptRoot "fixtures/standard/sample.adoc")
+    Assert-PreviewText @("AsciiBlazor 表示確認", "閲覧テスト", "確認済み", "一件目", "二件目", "項目", "値", "件数", 'var message = "<tag>";') @()
+    Write-Host "PASS: standard AsciiDoc fixture opened through the production native file picker."
+
     $quotes = Join-Path $PSScriptRoot 'fixtures/quotes'
     Use-FilePicker (Join-Path $quotes 'a/docs/sample.adoc')
     Assert-PreviewText @('LINE-TWELVE','LINE-TWENTY-FIVE','SINGLE-TAG-VISIBLE','FIRST-TAG-VISIBLE','SECOND-TAG-VISIBLE') @('OMIT-', 'tag::', 'end::')
