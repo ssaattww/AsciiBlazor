@@ -1,0 +1,66 @@
+@using Microsoft.Maui.Devices
+@using Microsoft.Maui.Storage
+@using System.Text
+@inject IJSRuntime JS
+
+<button type="button" @onclick="OpenAsync" disabled="@busy">文書を開く</button>
+@if (notice is not null)
+{
+    <p role="status">@notice</p>
+}
+@if (preview is not null)
+{
+    <article aria-label="選択した文書">
+        <h2>@filename</h2>
+        <iframe class="document-frame" title="文書のプレビュー" sandbox="" referrerpolicy="no-referrer" srcdoc="@preview"></iframe>
+    </article>
+}
+
+@code {
+    private bool busy;
+    private string? filename;
+    private string? notice;
+    private string? preview;
+
+    /// <summary>Windows のファイル選択画面から文書を読み、変換に成功した時点で表示を切り替えます。</summary>
+    /// <returns>選択とプレビューの更新が完了するまでのタスク。</returns>
+    private async Task OpenAsync()
+    {
+        if (busy) return;
+        busy = true;
+        notice = null;
+        try
+        {
+            var picked = await FilePicker.Default.PickAsync(new PickOptions
+            {
+                PickerTitle = "AsciiDoc 文書を開く",
+                FileTypes = new FilePickerFileType(new Dictionary<DevicePlatform, IEnumerable<string>>
+                {
+                    [DevicePlatform.WinUI] = new[] { ".adoc" }
+                })
+            });
+            if (picked is null)
+            {
+                notice = "文書の選択を取り消しました。";
+                return;
+            }
+            if (!string.Equals(Path.GetExtension(picked.FileName), ".adoc", StringComparison.OrdinalIgnoreCase))
+            {
+                notice = "拡張子 .adoc の文書を選択してください。";
+                return;
+            }
+
+            using var stream = await picked.OpenReadAsync();
+            using var reader = new StreamReader(stream, new UTF8Encoding(false, true), detectEncodingFromByteOrderMarks: false);
+            var source = await reader.ReadToEndAsync();
+            await using var module = await JS.InvokeAsync<IJSObjectReference>("import", "./js/file-preview.js");
+            var next = await module.InvokeAsync<string>("convertDocument", source.TrimStart('\uFEFF'));
+            (filename, preview) = (picked.FileName, next);
+        }
+        catch (OperationCanceledException) { notice = "文書の選択を取り消しました。"; }
+        catch (DecoderFallbackException) { notice = "文書を UTF-8 で読み取れませんでした。"; }
+        catch (JSException) { notice = "AsciiDoc の変換に失敗しました。"; }
+        catch (Exception) { notice = "文書を開けませんでした。ファイルの場所と読み取り権限を確認してください。"; }
+        finally { busy = false; }
+    }
+}

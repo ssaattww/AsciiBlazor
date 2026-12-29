@@ -11,6 +11,7 @@ public static class AppSmokeInput
     public struct POINT { public int X; public int Y; }
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr window, uint command);
     [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(POINT point);
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
     [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
@@ -136,6 +137,7 @@ try {
         $null = Wait-Until -Description "Converted heading: $expected" -Condition { Find-VisibleName $expected }
     }
     Write-Host 'PASS: Opening sample in the Windows app displayed its converted Japanese document title and section.'
+    & (Join-Path $PSScriptRoot "Verify-FilePicker.ps1") -AppHandle ([IntPtr]$window.Current.NativeWindowHandle)
 }
 catch {
     Write-Host "UI verification failed: $($_.Exception.Message)"

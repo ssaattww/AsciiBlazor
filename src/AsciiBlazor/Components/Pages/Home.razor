@@ -6,12 +6,13 @@
     <p>AsciiDoc の編集・閲覧用アプリケーション</p>
     <button type="button" @onclick="ToggleAbout" aria-expanded="@showAbout.ToString().ToLowerInvariant()">AsciiBlazor について</button>
     <button type="button" @onclick="ShowSampleAsync" disabled="@loadingSample">サンプルを表示</button>
+    <FilePreview />
     @if (showAbout)
     {
         <section aria-label="アプリケーション情報">
             <h2>アプリケーション情報</h2>
             <p>.NET MAUI / Blazor Hybrid</p>
-            <p>文書を開く機能は後続で追加します。</p>
+            <p>「文書を開く」から AsciiDoc 文書を選択できます。</p>
         </section>
     }
     @if (sampleError)

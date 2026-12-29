@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="ja"><meta charset="utf-8"><title>選択文書のプレビューの確認</title>
+<body><output>未実行</output>
+<script type="module">
+const result = document.querySelector('output');
+try {
+    const { convertDocument } = await import('../src/AsciiBlazor/wwwroot/js/file-preview.js');
+    const input = `= 選択文書
+:対象: 日本語
+
+== 見出し
+
+段落 *{対象}*
+
+* 項目
+
+[options="header"]
+|===
+|項目 |値
+|色 |青
+|===
+
+[source,csharp]
+----
+var text = "<tag>";
+----
+
+[quote]
+____
+引用テキスト
+____
+
+image::unloaded.png[未取得の図]
+
+include::unloaded.adoc[]
+
+++++
+<div data-marker="removed" style="display:none"><b>保持する文章</b></div>
+<script type="application/json">{"marker":"discarded"}<\/script>
+<form><input type="hidden" value="discarded"></form>
+++++`;
+    const preview = await convertDocument(input);
+    // template is inert. Inspect only the reconstructed markup; never activate fixture input.
+    const body = document.createElement('template');
+    body.innerHTML = preview;
+    const doc = body.content;
+    const checks = {
+        title: doc.querySelector('h1')?.textContent === '選択文書',
+        section: doc.querySelector('h2')?.textContent === '見出し',
+        emphasis: doc.querySelector('p > strong')?.textContent === '日本語',
+        list: doc.querySelector('ul > li')?.textContent.trim() === '項目',
+        table: doc.querySelector('th')?.textContent === '項目' && doc.querySelector('td')?.textContent.trim() === '色',
+        code: doc.querySelector('pre code')?.textContent === 'var text = "<tag>";',
+        quote: doc.querySelector('blockquote')?.textContent.includes('引用テキスト'),
+        placeholder: doc.textContent.includes('未取得の図') && doc.textContent.includes('unloaded.adoc'),
+        textSurvives: doc.querySelector('b')?.textContent === '保持する文章',
+        inertOnly: !doc.querySelector('script,form,input,img,iframe,object,embed,a,[src],[href],[style],[data-marker]'),
+        privateMarkerDropped: !preview.includes('discarded'),
+        restrictivePolicy: doc.querySelector('meta[http-equiv]')?.content.includes("default-src 'none'"),
+    };
+    for (const [name, ok] of Object.entries(checks)) if (!ok) throw Error(name);
+    result.textContent = 'PASS';
+} catch (error) { result.textContent = 'FAIL: ' + error.message; }
+</script></body></html>
