@@ -135,10 +135,18 @@ function Use-FilePicker([string]$Fixture, [switch]$AlreadyRequested) {
     $dialog = Wait-Until -Description 'Native picker owned by test app' -Condition { Get-OwnedOpenDialog }
     $handle = [IntPtr]$dialog.Current.NativeWindowHandle
     if ($Fixture) {
-        # Only the filename ComboBoxEx32 edit observed in CI, never the Search edit.
+        # The shell exposes the filename combo as ComboBoxEx32 or ComboBox in CI.
+        # Both shapes use the same dedicated filename ID; the search box uses another ID.
         $field = Wait-Until -Description 'Native picker filename entry' -Condition {
-            $container = Find-FilenameControl $dialog "ComboBoxEx32"
-            if ($container) { Find-FilenameControl $container "Edit" }
+            foreach ($class in @('ComboBoxEx32', 'ComboBox')) {
+                $container = Find-FilenameControl $dialog $class
+                if (!$container) { continue }
+                $candidate = Find-FilenameControl $container 'Edit'
+                if ($candidate -and !$candidate.Current.IsOffscreen) {
+                    Write-Host "Found visible filename Edit under $class (id=1148)."
+                    return $candidate
+                }
+            }
         }
         $fieldHandle = [IntPtr]$field.Current.NativeWindowHandle
         $field = Assert-OwnedNativeControl $handle $fieldHandle 'Edit'
