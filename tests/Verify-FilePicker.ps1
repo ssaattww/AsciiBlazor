@@ -273,8 +273,11 @@ try {
     Write-Host 'PASS: actual app entered the main#L7 link, previewed, saved a pinned SHA and reopened both fixed references.'
 
     # Address inputs and buttons only in this isolated app and its WebView roots.
-    function Get-PickerItem([string]$Name) {
-        $condition = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, $Name)
+    function Get-PickerItem([string]$Name, [bool]$Edit = $false) {
+        $condition = [System.Windows.Automation.AndCondition]::new(
+            [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, $Name),
+            [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+                $(if ($Edit) { [System.Windows.Automation.ControlType]::Edit } else { [System.Windows.Automation.ControlType]::Button })))
         foreach ($root in @(Get-AppRoots)) {
             $item = $root.FindFirst([System.Windows.Automation.TreeScope]::Subtree, $condition)
             if (!$item -or !$item.Current.IsEnabled) { continue }
@@ -294,14 +297,23 @@ try {
         Click-VisibleButton $item
     }
     function Set-PickerInput([string]$Name, [string]$Value) {
-        $item = Wait-Until -Description $Name -Condition { Get-PickerItem $Name }
+        $item = Wait-Until -Description $Name -Condition { Get-PickerItem $Name $true }
         $vp = $null
-        if ($item.Current.ControlType -ne [System.Windows.Automation.ControlType]::Edit -or
-            !$item.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$vp) -or $vp.Current.IsReadOnly) {
+        if (!$item.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$vp) -or $vp.Current.IsReadOnly) {
             throw "Owned editable field unavailable: $Name"
         }
         $vp.SetValue($Value)
-        if ($vp.Current.Value -cne $Value) { throw "Could not enter $Name" }
+        # Chromium's SetValue updates the DOM/accessibility tree asynchronously.
+        # Reacquire the owned input after the Blazor oninput render; an immediate
+        # read of the previous ValuePattern can still expose the old value.
+        $null = Wait-Until -Description "Entered picker value: $Name" -Condition {
+            $current = Get-PickerItem $Name $true
+            if ($current) {
+                $pattern = $current.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
+                $pattern.Current.Value -ceq $Value
+            }
+        }
+        Write-Host "Verified picker input: $Name"
     }
     $pickedDoc = Join-Path $fixtures.FullName 'picked.adoc'
     $baseText = "= 選択画面による引用`n"
