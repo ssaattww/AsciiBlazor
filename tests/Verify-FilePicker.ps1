@@ -345,7 +345,14 @@ try {
     if ([IO.File]::ReadAllText($pickedDoc) -cne $baseText) { throw 'Selection preview changed the original document.' }
     Use-PickerItem '文書末尾に引用を保存'
     $fixed = "include::https://raw.githubusercontent.com/ssaattww/AsciiBlazor/$known/src/AsciiBlazor/MainPage.xaml.cs[lines=7]"
-    $null = Wait-Until -Description 'Picker saved the selected fixed reference' -Condition { ([IO.File]::ReadAllText($pickedDoc)).Contains($fixed) }
+    $null = Wait-Until -Description 'Picker saved the selected fixed reference' -Condition {
+        try { ([IO.File]::ReadAllText($pickedDoc)).Contains($fixed) }
+        catch [IO.IOException] {
+            # The app may still own its exclusive append stream after UIA clicks Save.
+            if (($_.Exception.GetBaseException().HResult -band 0xffff) -notin 32, 33) { throw }
+            return $false
+        }
+    }
     Use-FilePicker $second
     Assert-PreviewText @('二件目の段落。') @('public MainPage()')
     Use-FilePicker $pickedDoc
