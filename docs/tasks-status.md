@@ -17,7 +17,7 @@
 | TASK-011 | P05 | ソース表示への切替、編集、.adoc 保存、再読込ができる | [完了](../reports/issue-23-source-editing.md) |
 | TASK-012 | P05 | 対応する書式を直接編集し、未編集部・未対応記法が保持される | [完了](../reports/issue-25-visual-editing.md) |
 | TASK-013 | P05 | 表の通常テキストセルと自文書の引用本文を直接編集・保存できる | [完了](../reports/issue-27-table-quote-editing.md) |
-| TASK-014 | P06 | フォルダ内の文書・画像を一覧し、対象文書を開き保存できる | [進行中](https://github.com/ssaattww/AsciiBlazor/issues/29) |
+| TASK-014 | P06 | フォルダ内の文書・画像を一覧し、対象文書を開き保存できる | [完了](../reports/issue-29-folder-workspace.md) |
 | TASK-015 | P07 | Windows の実アプリで仕様を検証し、レビューと初版公開判断を行う | 未着手 |
 
 検証・レビューの結果は reports/ に記録する。技術要件を守り、各作業の具体的な実装方式は対応範囲に合わせて決める。
