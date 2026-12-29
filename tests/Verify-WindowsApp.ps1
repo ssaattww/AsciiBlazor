@@ -127,6 +127,15 @@ try {
     Click-VisibleButton $button
     $null = Wait-Until -Description 'About information hidden' -Condition { -not (Find-VisibleName 'アプリケーション情報') }
     Write-Host 'PASS: Clicking About again hid application information.'
+
+    $sampleButton = Wait-Until -Description 'Sample button rendered' -Condition { Find-VisibleName 'サンプルを表示' }
+    if ($sampleButton.Current.ControlType -ne [System.Windows.Automation.ControlType]::Button) { throw 'Sample control is not a button.' }
+    if (Find-VisibleName 'AsciiBlazor 表示確認') { throw 'Sample was initially visible.' }
+    Click-VisibleButton $sampleButton
+    foreach ($expected in @('AsciiBlazor 表示確認', '閲覧テスト')) {
+        $null = Wait-Until -Description "Converted heading: $expected" -Condition { Find-VisibleName $expected }
+    }
+    Write-Host 'PASS: Opening sample in the Windows app displayed its converted Japanese document title and section.'
 }
 catch {
     Write-Host "UI verification failed: $($_.Exception.Message)"

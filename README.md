@@ -17,4 +17,4 @@ dotnet workload install maui-windows
 dotnet run --project src/AsciiBlazor/AsciiBlazor.csproj -f net10.0-windows10.0.19041.0
 ```
 
-起動基盤の段階では、ホーム画面と「AsciiBlazor について」を表示できます。
+ホームで「サンプルを表示」を押すと、同梱の AsciiDoc をその場で変換して表示します。見出し・属性を使った強調・リスト・表・C# コードを確認できます。変換にインターネット接続や Node.js のインストールは不要です。
