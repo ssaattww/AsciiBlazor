@@ -6,7 +6,8 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../../src/AsciiBlazor/Preview/Document*.cs" />
+    <Compile Include="../../src/AsciiBlazor/Preview/DocumentQuotes.cs" />
+    <Compile Include="../../src/AsciiBlazor/Preview/LocalDocumentPath.cs" />
     <None Include="../fixtures/quotes/**/*" Link="fixtures/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

@@ -24,7 +24,7 @@ internal sealed partial class DocumentQuotes(string documentPath)
             var parts = relative.Split('/');
             if (directory is null || !Path.IsPathFullyQualified(documentPath) ||
                 documentPath.StartsWith(@"\\") || new DriveInfo(Path.GetPathRoot(documentPath)!).DriveType == DriveType.Network ||
-                relative.StartsWith('/') || relative.Contains(':') || parts.Any(DocumentImages.InvalidSegment))
+                relative.StartsWith('/') || relative.Contains(':') || parts.Any(LocalDocumentPath.InvalidSegment))
                 return Error("ローカルの相対パスを指定してください。");
 
             // 文書の隣の src だけは ../src/ を許す。より上のフォルダやリンクへは移動しない。
@@ -33,14 +33,8 @@ internal sealed partial class DocumentQuotes(string documentPath)
             if (parts.Skip(sibling ? 2 : 0).Any(p => p != "." && p.StartsWith('.')))
                 return Error("引用元は文書フォルダ内または隣の src フォルダに置いてください。");
             var full = Path.GetFullPath(relative, directory);
-            var ancestors = new Stack<string>();
-            for (string? p = full; p != null; p = Path.GetDirectoryName(p)) ancestors.Push(p);
-            foreach (var p in ancestors)
-                if (File.GetAttributes(p).HasFlag(FileAttributes.ReparsePoint))
-                    return Error("リンクを経由しないファイルを指定してください。");
-            for (string? p = directory; p != null; p = Path.GetDirectoryName(p))
-                if (File.GetAttributes(p).HasFlag(FileAttributes.ReparsePoint))
-                    return Error("リンクを経由しない文書を選んでください。");
+            if (LocalDocumentPath.HasLink(directory) || LocalDocumentPath.HasLink(full))
+                return Error("リンクを経由しない文書・引用元を指定してください。");
 
             await using var stream = File.OpenRead(full);
             if (stream.Length > MiB || stream.Length > remaining)
