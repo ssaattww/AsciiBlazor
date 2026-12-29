@@ -1,0 +1,57 @@
+using AsciiBlazor.Components.Pages;
+using AsciiBlazor.Preview;
+using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.Components.Web;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using QuoteHostChecks;
+
+foreach (bool register in new[] { false, true })
+{
+    var services = new ServiceCollection();
+    services.AddLogging();
+    services.AddSingleton<IErrorBoundaryLogger, BoundaryLogger>();
+    if (register) services.AddSingleton(new QuotePlugin(new ExampleSource(), typeof(ExampleComposer), typeof(ExampleSettings)));
+    using var sp = services.BuildServiceProvider();
+    await using var renderer = new HtmlRenderer(sp, sp.GetRequiredService<ILoggerFactory>());
+    await renderer.Dispatcher.InvokeAsync(async () =>
+    {
+        var settings = await renderer.RenderComponentAsync<QuotePluginOutlet>();
+        if (settings.ToHtmlString().Contains("Example settings") != register) throw new Exception("Settings registration mismatch.");
+        string? content = null;
+        var providers = sp.GetServices<QuotePlugin>().Select(p => p.Source).ToArray();
+        var ctx = new QuoteComposerContext(false, () => Task.CompletedTask, async resolve =>
+        {
+            var quote = await resolve();
+            var folder = Directory.CreateTempSubdirectory("AsciiBlazor-Plugin-");
+            try
+            {
+                var path = Path.Combine(folder.FullName, "new.adoc");
+                const string original = "= Document\n";
+                await File.WriteAllTextAsync(path, original);
+                var preview = await new DocumentQuotes(path, providers).ReadExternalAsync(quote);
+                await DocumentAppend.SaveAsync(path, original, DocumentAppend.Block(quote, original));
+                const string include = "include::https://example.test/rev-1/source[lines=1]";
+                if (!(await File.ReadAllTextAsync(path)).Contains(include)) throw new Exception("Custom quote not saved.");
+                content = await new DocumentQuotes(path, providers).ReadAsync(quote);
+                if (content != preview) throw new Exception("Custom quote changed on reread.");
+            }
+            finally { folder.Delete(true); }
+        });
+        var parameters = ParameterView.FromDictionary(new Dictionary<string, object?> { ["Context"] = ctx });
+        var composer = await renderer.RenderComponentAsync<QuotePluginOutlet>(parameters);
+        if (composer.ToHtmlString().Contains("Example composer") != register || (content == "Example source") != register)
+            throw new Exception("Host did not dispatch added composer, request and source.");
+    });
+}
+Console.WriteLine("PASS: the application's Blazor outlet dispatches independently registered settings, quote UI and source, previews its range and saves/re-reads its fixed include; an empty registry contributes none.");
+
+internal sealed class ExampleSource : IQuoteSource
+{
+    public bool Handles(Uri target) => target.Host == "example.test";
+    public Task<byte[]> ReadPinnedAsync(string target, int limit) => Task.FromResult("Example source"u8.ToArray());
+}
+internal sealed class BoundaryLogger : IErrorBoundaryLogger
+{
+    public ValueTask LogErrorAsync(Exception exception) => throw new InvalidOperationException("Unexpected plugin failure.", exception);
+}

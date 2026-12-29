@@ -4,17 +4,19 @@ using System.Net.Http.Headers;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
-namespace AsciiBlazor.Preview;
+using AsciiBlazor.Preview;
+
+namespace AsciiBlazor.Plugins.GitHub;
 
 /// <summary>GitHub のファイル URL を固定し、指定コミットからコードを取得します。</summary>
-internal sealed partial class GitHubQuotes(HttpClient client, Func<Task<string?>>? readToken = null)
+internal sealed partial class GitHubQuotes(HttpClient client, Func<Task<string?>>? readToken = null) : IQuoteSource
 {
     internal static GitHubQuotes Create(Func<Task<string?>>? readToken = null) => new(new HttpClient(new HttpClientHandler
     {
         AllowAutoRedirect = false, UseCookies = false, UseDefaultCredentials = false
     }), readToken);
 
-    internal static readonly GitHubQuotes Public = Create();
+    public bool Handles(Uri target) => OnHost(target, "raw.githubusercontent.com");
 
     internal async Task<QuoteRequest> PinAsync(string input, string selection)
     {
@@ -46,7 +48,7 @@ internal sealed partial class GitHubQuotes(HttpClient client, Func<Task<string?>
         for (var split = parts.Length - 1; split >= 4; split--)
         {
             var name = Uri.EscapeDataString(string.Join("/", parts[3..split]));
-            using var request = ApiRequest($"{repo}/commits/{name}", "application/vnd.github.sha", token);
+            using var request = ApiRequest($"repos/{repo}/commits/{name}", "application/vnd.github.sha", token);
             using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
             if (response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.UnprocessableEntity) continue;
             Check(response);
@@ -57,7 +59,7 @@ internal sealed partial class GitHubQuotes(HttpClient client, Func<Task<string?>
         throw new InvalidDataException("指定した版が見つかりません。版名とリポジトリの閲覧権限を確認してください。");
     }
 
-    internal async Task<byte[]> ReadPinnedAsync(string target, int limit)
+    public async Task<byte[]> ReadPinnedAsync(string target, int limit)
     {
         if (!Uri.TryCreate(target, UriKind.Absolute, out var url) || !OnHost(url, "raw.githubusercontent.com") ||
             url.Query.Length != 0 || url.Fragment.Length != 0 || !TryParts(url, out var parts) ||
@@ -69,7 +71,7 @@ internal sealed partial class GitHubQuotes(HttpClient client, Func<Task<string?>
         {
             var repo = string.Join("/", parts[..2].Select(Uri.EscapeDataString));
             var file = string.Join("/", parts[3..].Select(Uri.EscapeDataString));
-            using var request = ApiRequest($"{repo}/contents/{file}?ref={parts[2]}", "application/vnd.github.object+json", token);
+            using var request = ApiRequest($"repos/{repo}/contents/{file}?ref={parts[2]}", "application/vnd.github.object+json", token);
             using var content = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
             Check(content);
             // Contents API の Base64 は改行入り。メタデータを含む応答にも受信上限を設ける。
@@ -113,7 +115,7 @@ internal sealed partial class GitHubQuotes(HttpClient client, Func<Task<string?>
 
     private static HttpRequestMessage ApiRequest(string route, string accept, string? token)
     {
-        var request = new HttpRequestMessage(HttpMethod.Get, $"https://api.github.com/repos/{route}");
+        var request = new HttpRequestMessage(HttpMethod.Get, $"https://api.github.com/{route}");
         request.Headers.UserAgent.ParseAdd("AsciiBlazor/0.1");
         request.Headers.Accept.ParseAdd(accept);
         if (token is not null) request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);

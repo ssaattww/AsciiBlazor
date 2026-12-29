@@ -1,0 +1,24 @@
+@namespace AsciiBlazor.Components.Pages
+@using AsciiBlazor.Preview
+@using Microsoft.AspNetCore.Components
+@using Microsoft.AspNetCore.Components.Web
+@inject IEnumerable<QuotePlugin> Plugins
+
+@foreach (var plugin in Plugins)
+{
+    var component = Context is null ? plugin.Settings : plugin.Composer;
+    if (component is not null)
+    {
+        <ErrorBoundary @key="plugin">
+            <ChildContent><DynamicComponent Type="component" Parameters="parameters" /></ChildContent>
+            <ErrorContent><p role="alert">引用プラグインの画面を開けませんでした。</p></ErrorContent>
+        </ErrorBoundary>
+    }
+}
+
+@code {
+    [Parameter] public QuoteComposerContext? Context { get; set; }
+    private IDictionary<string, object>? parameters;
+    protected override void OnParametersSet() =>
+        parameters = Context is null ? null : new Dictionary<string, object> { ["Context"] = Context };
+}

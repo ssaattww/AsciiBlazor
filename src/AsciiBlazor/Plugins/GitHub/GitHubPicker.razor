@@ -1,0 +1,144 @@
+@inject GitHubQuotes GitHub
+
+<details>
+    <summary>一覧から引用元を選ぶ</summary>
+    <fieldset disabled="@(loading || Context.Busy)">
+        <legend>リポジトリ</legend>
+        <label>所有者または所有者/リポジトリ <input @bind="query" @bind:event="oninput" @bind:after="ResetQuery" /></label>
+        <button type="button" @onclick="() => FindRepos(1)">リポジトリを探す</button>
+        @if (repositories is { } repos && repository is null)
+        {
+            @foreach (var item in repos.Items)
+            {
+                <button type="button" @onclick="() => ChooseRepository(item)">リポジトリ: @item</button>
+            }
+            @if (repos.Items.Length == 0) { <p>このページにリポジトリはありません。</p> }
+            @if (repoPage > 1) { <button type="button" @onclick="() => FindRepos(repoPage - 1)">前のリポジトリ一覧</button> }
+            @if (repos.HasNext) { <button type="button" @onclick="() => FindRepos(repoPage + 1)">次のリポジトリ一覧</button> }
+        }
+        @if (repository is not null)
+        {
+            <p>選択したリポジトリ: @repository</p>
+            <button type="button" @onclick="() => FindRepos(repoPage)">リポジトリを選び直す</button>
+            <button type="button" @onclick="() => ShowRefs(false, 1)">ブランチ一覧</button>
+            <button type="button" @onclick="() => ShowRefs(true, 1)">タグ一覧</button>
+            <label>コミット SHA <input @bind="typedSha" @bind:event="oninput" @bind:after="ResetSha" /></label>
+            <button type="button" @onclick="() => ChooseRevision(typedSha)">SHA を選択</button>
+        }
+        @if (revisions is { } refs && sha is null)
+        {
+            @foreach (var item in refs.Items)
+            {
+                <button type="button" @onclick="() => ChooseRevision(item.Sha)">@(tags ? "タグ" : "ブランチ"): @item.Name</button>
+            }
+            @if (refs.Items.Length == 0) { <p>このページに版はありません。</p> }
+            @if (refPage > 1) { <button type="button" @onclick="() => ShowRefs(tags, refPage - 1)">前の版一覧</button> }
+            @if (refs.HasNext) { <button type="button" @onclick="() => ShowRefs(tags, refPage + 1)">次の版一覧</button> }
+        }
+        @if (sha is not null)
+        {
+            <p>選択した版: <code>@sha</code></p>
+            @if (folder is not null && file.Length == 0)
+            {
+                <p>フォルダ: /@directory</p>
+                @if (parents.Count > 0) { <button type="button" @onclick="Back">上のフォルダ</button> }
+                @foreach (var entry in folder.Entries.Skip(offset).Take(10))
+                {
+                    <button type="button" @onclick="() => ChooseEntry(entry)">@(entry.Directory ? "フォルダ" : "ファイル"): @entry.Name</button>
+                }
+                @if (offset > 0) { <button type="button" @onclick="() => offset -= 10">前のファイル一覧</button> }
+                @if (folder.Entries.Length > offset + 10) { <button type="button" @onclick="() => offset += 10">次のファイル一覧</button> }
+                @if (folder.Truncated) { <p>一覧は一部です。ファイルパスを直接指定できます。</p> }
+            }
+            @if (file.Length > 0) { <button type="button" @onclick="ClearFile">ファイルを選び直す</button> }
+            <label>引用するファイルパス <input @bind="file" @bind:event="oninput" @bind:after="Context.Changed" /></label>
+            <label>選択したファイルの範囲 <input @bind="range" @bind:event="oninput" @bind:after="Context.Changed" placeholder="lines=7..12 または tag=名前" /></label>
+            <button type="button" disabled="@(file.Length == 0 || range.Length == 0)" @onclick="Preview">選択した範囲をプレビュー</button>
+        }
+    </fieldset>
+    @if (status is not null) { <p role="status">@status</p> }
+</details>
+
+@code {
+    [Parameter, EditorRequired] public QuoteComposerContext Context { get; set; } = default!;
+    private string query = "", typedSha = "", file = "", range = "", directory = "";
+    private string? repository, sha, status;
+    private GitHubQuotes.Page<string>? repositories;
+    private GitHubQuotes.Page<GitHubQuotes.Revision>? revisions;
+    private GitHubQuotes.Folder? folder;
+    private readonly Stack<(string Directory, GitHubQuotes.Folder Folder, int Offset)> parents = new();
+    private int repoPage = 1, refPage = 1, offset;
+    private bool loading, tags;
+
+    private void ClearRevision()
+    {
+        sha = null;
+        folder = null;
+        parents.Clear();
+        file = directory = range = "";
+        offset = 0;
+    }
+
+    private async Task ResetQuery()
+    {
+        repository = null; repositories = null; revisions = null;
+        typedSha = ""; status = null; repoPage = 1; ClearRevision();
+        await Context.Changed();
+    }
+    private async Task ResetSha() { ClearRevision(); await Context.Changed(); }
+    private async Task ClearFile() { file = ""; await Context.Changed(); }
+
+    private async Task Browse(Func<Task> action)
+    {
+        if (loading || Context.Busy) return;
+        loading = true; status = null;
+        try { await Context.Changed(); await action(); }
+        catch (InvalidDataException ex) { status = ex.Message; }
+        catch (HttpRequestException) { status = "GitHub に接続できません。"; }
+        catch (OperationCanceledException) { status = "GitHub の取得がタイムアウトしました。"; }
+        finally { loading = false; }
+    }
+
+    private Task FindRepos(int page) => Browse(async () =>
+    {
+        repository = null; revisions = null; repositories = null; typedSha = ""; ClearRevision();
+        repositories = await GitHub.RepositoriesAsync(query, page); repoPage = page;
+    });
+
+    private Task ChooseRepository(string repo) => Browse(async () =>
+    {
+        repository = repo; ClearRevision(); revisions = null; tags = false; refPage = 1;
+        revisions = await GitHub.RevisionsAsync(repo, false, 1);
+    });
+
+    private Task ShowRefs(bool showTags, int page) => Browse(async () =>
+    {
+        ClearRevision(); revisions = null; typedSha = ""; tags = showTags; refPage = page;
+        revisions = await GitHub.RevisionsAsync(repository!, tags, page);
+    });
+
+    private Task ChooseRevision(string id) => Browse(async () =>
+    {
+        ClearRevision();
+        sha = GitHubQuotes.FullSha(id.Trim());
+        folder = await GitHub.FolderAsync(repository!, sha);
+    });
+
+    private Task ChooseEntry(GitHubQuotes.Entry entry) => Browse(async () =>
+    {
+        var path = directory.Length == 0 ? entry.Name : directory + "/" + entry.Name;
+        if (!entry.Directory) { file = path; return; }
+        var next = await GitHub.FolderAsync(repository!, entry.ObjectId);
+        parents.Push((directory, folder!, offset));
+        directory = path; folder = next; offset = 0;
+    });
+
+    private async Task Back()
+    {
+        (directory, folder, offset) = parents.Pop();
+        await Context.Changed();
+    }
+
+    private Task Preview() => Context.Preview(() => Task.FromResult(
+        GitHubQuotes.FromSelection(repository!, sha!, file, range.Trim())));
+}

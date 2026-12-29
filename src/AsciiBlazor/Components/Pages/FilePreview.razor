@@ -3,22 +3,18 @@
 @using System.Text
 @using AsciiBlazor.Preview
 @inject IJSRuntime JS
+@inject IEnumerable<QuotePlugin> Plugins
 
 <button type="button" @onclick="OpenAsync" disabled="@busy">文書を開く</button>
 @if (preview is not null)
 {
-    <details>
-        <summary>GitHub からコードを引用</summary>
-        <label>GitHub ファイル URL <input type="url" @bind="url" @bind:event="oninput" @bind:after="ClearDraft" disabled="@busy" /></label>
-        <label>引用範囲（URLに行指定があれば省略可） <input @bind="selector" @bind:event="oninput" @bind:after="ClearDraft" disabled="@busy" placeholder="lines=7 または tag=example" /></label>
-        <button type="button" @onclick="PinAsync" disabled="@busy">引用をプレビュー</button>
-        @if (draft is not null)
-        {
-            <p>固定した引用元：<code>@draft.Quote.Target</code>（@draft.Quote.Selector=@draft.Quote.Value）</p>
-            <pre aria-label="保存するコード">@draft.Excerpt</pre>
-            <button type="button" @onclick="SaveAsync" disabled="@busy">文書末尾に引用を保存</button>
-        }
-    </details>
+    <QuotePluginOutlet @key="documentGeneration" Context="ComposerContext()" />
+    @if (draft is not null)
+    {
+        <p>固定した引用元：<code>@draft.Quote.Target</code>（@draft.Quote.Selector=@draft.Quote.Value）</p>
+        <pre aria-label="保存するコード">@draft.Excerpt</pre>
+        <button type="button" @onclick="SaveAsync" disabled="@busy">文書末尾に引用を保存</button>
+    }
 }
 @if (notice is not null)
 {
@@ -33,15 +29,16 @@
 }
 
 @code {
-    private static readonly GitHubQuotes GitHub = GitHubQuotes.Create(GitHubCredential.LoadAsync);
     private bool busy;
     private int quoteCount;
-    private string path = "", source = "", url = "", selector = "";
+    private string path = "", source = "";
+    private int documentGeneration;
     private string? notice, preview;
     private sealed record Draft(QuoteRequest Quote, string Suffix, string Html, string Excerpt);
     private Draft? draft;
 
-    private void ClearDraft() => draft = null;
+    private QuoteComposerContext ComposerContext() =>
+        new(busy, () => InvokeAsync(() => { draft = null; StateHasChanged(); }), PreviewAsync);
 
     /// <summary>Windows のファイル選択画面から文書を読み、変換に成功した時点で表示を切り替えます。</summary>
     /// <returns>選択とプレビューの更新が完了するまでのタスク。</returns>
@@ -69,7 +66,8 @@
             var next = await reader.ReadToEndAsync();
             var rendered = await RenderAsync(picked.FullPath, next);
             (path, source, preview, quoteCount) = (picked.FullPath, next, rendered.Html, rendered.Count);
-            (url, selector, draft) = ("", "", null);
+            draft = null;
+            documentGeneration++;
         }
         catch (OperationCanceledException) { notice = "文書の選択を取り消しました。"; }
         catch (DecoderFallbackException) { notice = "文書を UTF-8 で読み取れませんでした。"; }
@@ -78,24 +76,26 @@
         finally { busy = false; }
     }
 
-    private async Task PinAsync()
+    private async Task PreviewAsync(Func<Task<QuoteRequest>> resolve)
     {
         if (busy || preview is null) return;
         busy = true;
         (draft, notice) = (null, null);
         try
         {
-            var quote = await GitHub.PinAsync(url, selector.Trim());
+            StateHasChanged();
+            var quote = await resolve();
             var suffix = DocumentAppend.Block(quote, source);
             var rendered = await RenderAsync(path, source + suffix, quote);
             draft = new(quote, suffix, rendered.Html, rendered.Excerpt!);
         }
         catch (InvalidDataException ex) { notice = ex.Message; }
         catch (DecoderFallbackException) { notice = "引用元は UTF-8 のテキストを指定してください。"; }
-        catch (HttpRequestException) { notice = "GitHub に接続できません。"; }
-        catch (OperationCanceledException) { notice = "GitHub の取得がタイムアウトしました。"; }
+        catch (HttpRequestException) { notice = "引用元に接続できません。"; }
+        catch (OperationCanceledException) { notice = "引用元の取得がタイムアウトしました。"; }
         catch (JSException) { notice = "引用を含む文書を変換できませんでした。"; }
-        finally { busy = false; }
+        catch (Exception) { notice = "引用をプレビューできませんでした。入力と引用元を確認してください。"; }
+        finally { busy = false; StateHasChanged(); }
     }
 
     private async Task SaveAsync()
@@ -108,7 +108,8 @@
             source += draft.Suffix;
             preview = draft.Html;
             quoteCount++;
-            (draft, url, selector, notice) = (null, "", "", "固定した引用を文書末尾に保存しました。");
+            (draft, notice) = (null, "固定した引用を文書末尾に保存しました。");
+            documentGeneration++;
         }
         catch (InvalidDataException ex) { notice = ex.Message; }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DecoderFallbackException)
@@ -124,14 +125,14 @@
         var images = new DocumentImages(filePath);
         var results = new List<string>();
         foreach (var target in targets) results.Add(await images.ReadAsync(target));
-        var quotes = new DocumentQuotes(filePath, GitHub);
+        var quotes = new DocumentQuotes(filePath, Plugins.Select(p => p.Source).ToArray());
         var requests = await document.InvokeAsync<QuoteRequest[]>("quoteTargets");
         if (addition is not null && (requests.Length != quoteCount + 1 || requests[^1] != addition))
             throw new InvalidDataException("文書末尾で引用を表示できません。引用の件数と文書の構文を確認してください。");
         var quoteResults = new List<string>();
         for (var i = 0; i < requests.Length; i++)
             quoteResults.Add(addition is not null && i == requests.Length - 1
-                ? await quotes.ReadGitHubAsync(requests[i]) : await quotes.ReadAsync(requests[i]));
+                ? await quotes.ReadExternalAsync(requests[i]) : await quotes.ReadAsync(requests[i]));
         return (await document.InvokeAsync<string>("render", results, quoteResults),
             addition is null ? null : quoteResults[^1], requests.Length);
     }

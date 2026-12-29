@@ -4,10 +4,8 @@ using System.Text.RegularExpressions;
 
 namespace AsciiBlazor.Preview;
 
-internal sealed record QuoteRequest(string Target, string Selector, string Value);
-
 /// <summary>選択した文書の近くにあるソースを読み、指定された行だけを表示用に返します。</summary>
-internal sealed partial class DocumentQuotes(string documentPath, GitHubQuotes? gitHub = null)
+internal sealed partial class DocumentQuotes(string documentPath, params IQuoteSource[] sources)
 {
     private const int MiB = 1024 * 1024;
     private int remaining = 4 * MiB;
@@ -19,8 +17,7 @@ internal sealed partial class DocumentQuotes(string documentPath, GitHubQuotes? 
         {
             if (request.Selector is not ("lines" or "tag" or "tags"))
                 return Error("lines、tag、tags のいずれか一つで引用範囲を指定してください。");
-            if (request.Target.StartsWith("https://raw.githubusercontent.com/", StringComparison.Ordinal))
-                return await ReadGitHubAsync(request);
+            if (request.Target.Contains("://", StringComparison.Ordinal)) return await ReadExternalAsync(request);
             var directory = Path.GetDirectoryName(documentPath);
             var relative = request.Target.Replace('\\', '/');
             var parts = relative.Split('/');
@@ -41,24 +38,41 @@ internal sealed partial class DocumentQuotes(string documentPath, GitHubQuotes? 
             var bytes = new byte[(int)stream.Length];
             remaining -= bytes.Length;
             await stream.ReadExactlyAsync(bytes);
-            var text = new UTF8Encoding(false, true).GetString(bytes).TrimStart('\uFEFF');
-            if (text.Contains('\0')) return Error("UTF-8 のテキストを指定してください。");
-            return Select(text, request);
+            return Decode(bytes, request);
         }
         catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
         { return Error("引用元が見つかりません。"); }
-        catch (HttpRequestException) { return Error("GitHub に接続できません。"); }
-        catch (OperationCanceledException) { return Error("GitHub の取得がタイムアウトしました。"); }
+        catch (HttpRequestException) { return Error("引用元に接続できません。"); }
+        catch (OperationCanceledException) { return Error("引用元の取得がタイムアウトしました。"); }
         catch (DecoderFallbackException) { return Error("UTF-8 のテキストを指定してください。"); }
         catch (InvalidDataException ex) { return Error(ex.Message); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         { return Error("ファイルの場所と読み取り権限を確認してください。"); }
     }
 
-    internal async Task<string> ReadGitHubAsync(QuoteRequest request)
+    internal async Task<string> ReadExternalAsync(QuoteRequest request)
     {
-        var bytes = await (gitHub ?? GitHubQuotes.Public).ReadPinnedAsync(request.Target, Math.Min(MiB, remaining));
+        if (!Uri.TryCreate(request.Target, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps ||
+            uri.UserInfo.Length != 0 || request.Selector is not ("lines" or "tag" or "tags"))
+            throw new InvalidDataException("引用元の HTTPS URL と範囲を確認してください。");
+        var limit = Math.Min(MiB, remaining);
+        byte[] bytes;
+        try
+        {
+            var source = sources.FirstOrDefault(s => s.Handles(uri))
+                ?? throw new InvalidDataException("この引用元に対応するプラグインを登録してください。");
+            bytes = await source.ReadPinnedAsync(request.Target, limit);
+        }
+        catch (Exception ex) when (ex is not (InvalidDataException or OperationCanceledException or HttpRequestException))
+        { throw new InvalidDataException("引用プラグインからファイルを取得できません。"); }
+        if (bytes is null || bytes.Length > limit)
+            throw new InvalidDataException("引用元は1ファイル1 MiB、1文書の合計4 MiBまでです。");
         remaining -= bytes.Length;
+        return Decode(bytes, request);
+    }
+
+    private static string Decode(byte[] bytes, QuoteRequest request)
+    {
         var text = new UTF8Encoding(false, true).GetString(bytes).TrimStart((char)0xFEFF);
         if (text.Contains((char)0)) throw new InvalidDataException("UTF-8 のテキストを指定してください。");
         return Select(text, request);

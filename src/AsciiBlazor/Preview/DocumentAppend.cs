@@ -6,6 +6,10 @@ internal static class DocumentAppend
 {
     internal static string Block(QuoteRequest quote, string document)
     {
+        if (quote.Target.Any(c => char.IsControl(c) || c is '[' or ']') ||
+            quote.Value.Any(c => char.IsControl(c) || c is '[' or ']') ||
+            quote.Selector is not ("lines" or "tag" or "tags"))
+            throw new InvalidDataException("この引用は include の1行に保存できません。");
         var nl = document.Contains("\r\n") ? "\r\n" : "\n";
         return string.Join(nl, "", "", "[source]", "----",
             $"include::{quote.Target}[{quote.Selector}={quote.Value}]", "----", "");
