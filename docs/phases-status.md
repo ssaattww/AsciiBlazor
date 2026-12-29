@@ -10,7 +10,7 @@
 | P04 | HTML 出力 | プレビューと同じ内容の HTML 保存 | [完了](../reports/issue-20-html-export.md) |
 | P05 | 視覚編集 | Typora 式直接編集、ソース切替、保存・未変更部の保持 | [完了](../reports/issue-27-table-quote-editing.md) |
 | P06 | フォルダ | 文書・画像一覧、複数ファイル操作、相対参照 | [完了](../reports/issue-29-folder-workspace.md) |
-| P07 | 初版検証 | Windows の実経路で初版の仕様を確認し、レビュー・公開準備 | 未着手（メニューの整理 [Issue #22](https://github.com/ssaattww/AsciiBlazor/issues/22) を含む） |
+| P07 | 初版検証 | Windows の実経路で初版の仕様を確認し、レビュー・公開準備 | [技術受入完了・初版配布判断待ち](../reports/issue-22-desktop-menu.md) |
 | P08 | 後続 | プラグイン、テキスト作図、C# 変換エンジン | 初版後 |
 
 閲覧・引用・HTML出力を先行して安定させ、直接編集範囲を拡大する。

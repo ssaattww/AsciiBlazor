@@ -16,7 +16,6 @@ public partial class FilePreview
 
     private async Task ChooseFolderAsync()
     {
-        CloseMenu();
         if (busy || confirmOpen) return;
         busy = true;
         try

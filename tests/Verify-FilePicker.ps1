@@ -487,6 +487,7 @@ try {
     $manifest += "image:mark.svg[赤い印] image:plan.dio.svg[縦長の図] image:tile.png[共通のタイル] image:photo.jpg[写真]`n`n"
     $manifest += "[source]`n----`ninclude::Example.cs[tag=example]`n----`n`n[source]`n----`ninclude::${historical}[lines=20]`n----`n"
     $manifest += "`n[source]`n----`ninclude::${historical}?token=fixture_redaction_canary[lines=20]`n----`n"
+    $manifest += ("`nスクロール確認の段落。`n" * 36) + "`nスクロール確認の末尾。`n"
     [IO.File]::WriteAllText($exportDoc, $manifest)
     $sourceHash = (Get-FileHash -LiteralPath $exportDoc).Hash
     $savedHtml = [IO.Path]::ChangeExtension($exportDoc, '.html')
@@ -494,6 +495,15 @@ try {
         $measured = Wait-Until -Description "Preview fills the client area: $Layout" -Condition {
             $process.Refresh()
             if ($process.MainWindowHandle -ne $AppHandle) { throw 'Unexpected app window before measuring.' }
+            if ($ExportEvidencePath) {
+                $foreground = [AppSmokeInput]::GetForegroundWindow()
+                if ($foreground -ne $AppHandle) {
+                    $requested = [AppSmokeInput]::SetForegroundWindow($AppHandle)
+                    $foreground = [AppSmokeInput]::GetForegroundWindow()
+                    Write-Host "$Layout evidence activation: expected=$AppHandle foreground=$foreground requested=$requested."
+                    if ($foreground -ne $AppHandle) { return }
+                }
+            }
             $frame = Find-VisibleName $FrameTitle
             if (!$frame -or $frame.Current.ControlType -ne [System.Windows.Automation.ControlType]::Document) { return }
             $client = [AppSmokeInput+RECT]::new()
@@ -516,21 +526,22 @@ try {
             if ($bounds.Width -ge 0.97 * ($width - $listWidth) -and $bounds.Height -ge 0.75 * $height -and
                 [Math]::Abs($left - $listWidth) -le 24 * $scale -and [Math]::Abs($right) -le 24 * $scale -and
                 $top -ge -4 * $scale -and $top -le 140 * $scale -and [Math]::Abs($bottom) -le 24 * $scale) {
+                if ($ExportEvidencePath -and [AppSmokeInput]::GetForegroundWindow() -ne $AppHandle) { return }
                 [pscustomobject]@{ Width = $width; Height = $height; Left = $point.X; Top = $point.Y }
             }
         }
         if ($ExportEvidencePath) {
             # This fixture contains only public and synthetic content. Capture only the
             # owned app's client area once the expected dimensions have been observed.
-            $null = [AppSmokeInput]::SetForegroundWindow($AppHandle)
-            if ([AppSmokeInput]::GetForegroundWindow() -ne $AppHandle) { throw 'Cannot foreground the app for the evidence image.' }
             Add-Type -AssemblyName System.Drawing
             $dir = [IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($ExportEvidencePath))
             $null = [IO.Directory]::CreateDirectory($dir)
             $bitmap = [Drawing.Bitmap]::new([int]$measured.Width, [int]$measured.Height)
             $graphics = [Drawing.Graphics]::FromImage($bitmap)
             try {
+                if ([AppSmokeInput]::GetForegroundWindow() -ne $AppHandle) { throw "${Layout}: evidence capture lost the app foreground before copying." }
                 $graphics.CopyFromScreen([int]$measured.Left, [int]$measured.Top, 0, 0, $bitmap.Size)
+                if ([AppSmokeInput]::GetForegroundWindow() -ne $AppHandle) { throw "${Layout}: evidence capture lost the app foreground during copying." }
                 $bitmap.Save((Join-Path $dir "$Layout.png"), [Drawing.Imaging.ImageFormat]::Png)
             } finally {
                 $graphics.Dispose()
@@ -567,6 +578,33 @@ try {
     $null = Wait-Until -Description "File menu closed after keyboard reopen" -Condition { -not (Find-VisibleName "文書を開く") }
     Assert-PreviewText @("保存した本文。", "SINGLE-TAG-VISIBLE", $oldLine) @("OMIT-")
     Write-Host "PASS: popup does not resize preview; Escape closes it and returns focus."
+    # At a width close to a snapped Windows app, prove the full menu remains reachable.
+    $compactWidth = [int][Math]::Min(440, $work.Width * 0.50)
+    if (![AppSmokeInput]::MoveWindow($AppHandle, $work.Left, $work.Top, $compactWidth, $shortHeight, $true)) { throw 'Cannot resize owned app to compact width.' }
+    $compact = Assert-PreviewFillsWindow 'compact'
+    if ($compact.Width -ge $normal.Width - 80) { throw 'Compact and normal windows have the same effective size.' }
+    Click-VisibleButton (Find-VisibleName '設定') -Pointer
+    Send-OwnedMenuKey '{DOWN}'
+    Send-OwnedMenuKey '{TAB}'
+    $null = Wait-Until -Description 'Tab left settings and dismissed its commands' -Condition { !(Find-VisibleName '引用元の設定') }
+    Send-OwnedMenuKey ' '
+    $helpItem = Wait-Until -Description 'Tab reached next heading: Help' -Condition { Find-VisibleName 'AsciiBlazor について' }
+    $itemBounds = $helpItem.Current.BoundingRectangle
+    if ($itemBounds.Left -lt $compact.Left -or $itemBounds.Right -gt $compact.Left + $compact.Width) { throw 'Help command clipped horizontally.' }
+    $null = Assert-PreviewFillsWindow 'compact-menu'
+    Send-OwnedMenuKey '{LEFT}'
+    $null = Wait-Until -Description 'Left switched directly from Help to Settings' -Condition { Find-VisibleName '引用元の設定' }
+    Send-OwnedMenuKey '{UP}'
+    Send-OwnedMenuKey '{ENTER}'
+    $null = Wait-Until -Description 'Selected settings command opens the registered provider' -Condition { Find-VisibleName 'GitHub 認証設定' }
+    Click-VisibleButton (Find-VisibleName 'パネルを閉じる')
+    $barBounds = (Find-VisibleName 'ファイル').Current.BoundingRectangle
+    $last = Wait-Until -Description 'Scroll to final paragraph inside the document' -Condition { Find-RevealedName 'スクロール確認の末尾。' -PreviewOnly $true }
+    $frameBounds = (Find-VisibleName '文書のプレビュー').Current.BoundingRectangle
+    if ($last.Current.BoundingRectangle.Bottom -gt $frameBounds.Bottom + 2 -or $last.Current.BoundingRectangle.Top -lt $frameBounds.Top - 2) { throw 'Document tail is not within the visible frame.' }
+    if ((Find-VisibleName 'ファイル').Current.BoundingRectangle -ne $barBounds) { throw 'Scrolling document moved its menu bar.' }
+    $null = Wait-Until -Description 'Return to top of document' -Condition { Find-RevealedName '保存した本文。' -PreviewOnly $true }
+    Write-Host 'PASS: compact menu stays in the client area, supports keyboard commands, and stays fixed when scrolling.'
     $null = [AppSmokeInput]::ShowWindow($AppHandle, 3)
     $null = Wait-Until -Description 'Owned app maximized' -Condition { [AppSmokeInput]::IsZoomed($AppHandle) }
     $maximized = Assert-PreviewFillsWindow 'maximized'

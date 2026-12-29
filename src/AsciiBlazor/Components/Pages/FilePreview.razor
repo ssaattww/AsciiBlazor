@@ -6,62 +6,44 @@
 @inject IEnumerable<QuotePlugin> Plugins
 @inject DocumentCloseGuard CloseGuard
 
-<nav class="app-menu" aria-label="メニューバー" @onkeydown="HandleMenuKeyAsync">
+<nav class="app-menu" aria-label="メニューバー">
     <div class="menu-group">
-        <button @ref="fileMenu" class="menu-title" type="button" disabled="@(busy || confirmOpen)" aria-expanded="@Expanded(Menu.File)" @onclick="() => ToggleMenu(Menu.File)">ファイル</button>
-        @if (menu == Menu.File)
-        {
-            <div class="menu-dropdown">
-                <button type="button" @onclick="OpenAsync" disabled="@busy">文書を開く</button>
-                <button type="button" @onclick="ChooseFolderAsync" disabled="@busy">フォルダを開く</button>
-                <button type="button" @onclick="SaveFromMenuAsync" disabled="@(busy || !Dirty)">文書を保存</button>
-                <button type="button" @onclick="BeginExport" disabled="@(busy || preview is null || editing || visual is not null)">HTML として保存</button>
-            </div>
-        }
+        <button class="menu-title" type="button" disabled="@(busy || confirmOpen)" aria-expanded="false">ファイル</button>
+        <div class="menu-dropdown">
+            <button type="button" @onclick="OpenAsync" disabled="@busy">文書を開く</button>
+            <button type="button" @onclick="ChooseFolderAsync" disabled="@busy">フォルダを開く</button>
+            <button type="button" @onclick="SaveFromMenuAsync" disabled="@(busy || !Dirty)">文書を保存</button>
+            <button type="button" @onclick="BeginExport" disabled="@(busy || preview is null || editing || visual is not null)">HTML として保存</button>
+        </div>
     </div>
     <div class="menu-group">
-        <button @ref="viewMenu" class="menu-title" type="button" disabled="@(busy || confirmOpen)" aria-expanded="@Expanded(Menu.View)" @onclick="() => ToggleMenu(Menu.View)">表示</button>
-        @if (menu == Menu.View)
-        {
-            <div class="menu-dropdown">
-                <button type="button" @onclick="EnterVisualAsync" disabled="@(busy || buffer is null || visual is not null)">文書を直接編集</button>
-                <button type="button" @onclick="EnterSource" disabled="@(busy || buffer is null || editing)">ソース表示</button>
-                <button type="button" @onclick="ShowPreviewAsync" disabled="@(busy || (!editing && visual is null))">文書のプレビュー</button>
-            </div>
-        }
+        <button class="menu-title" type="button" disabled="@(busy || confirmOpen)" aria-expanded="false">表示</button>
+        <div class="menu-dropdown">
+            <button type="button" @onclick="EnterVisualAsync" disabled="@(busy || buffer is null || visual is not null)">文書を直接編集</button>
+            <button type="button" @onclick="EnterSource" disabled="@(busy || buffer is null || editing)">ソース表示</button>
+            <button type="button" @onclick="ShowPreviewAsync" disabled="@(busy || (!editing && visual is null))">文書のプレビュー</button>
+        </div>
     </div>
     <div class="menu-group">
-        <button @ref="insertMenu" class="menu-title" type="button" disabled="@(busy || confirmOpen)" aria-expanded="@Expanded(Menu.Insert)" @onclick="() => ToggleMenu(Menu.Insert)">挿入</button>
-        @if (menu == Menu.Insert)
-        {
-            <div class="menu-dropdown">
-                <button type="button" @onclick="() => ShowPanel(Panel.Quote)" disabled="@(busy || buffer is null || editing || visual is not null || Dirty)">コード引用</button>
-            </div>
-        }
+        <button class="menu-title" type="button" disabled="@(busy || confirmOpen)" aria-expanded="false">挿入</button>
+        <div class="menu-dropdown">
+            <button type="button" @onclick="() => ShowPanel(Panel.Quote)" disabled="@(busy || buffer is null || editing || visual is not null || Dirty)">コード引用</button>
+        </div>
     </div>
     <div class="menu-group">
-        <button @ref="settingsMenu" class="menu-title" type="button" disabled="@(busy || confirmOpen)" aria-expanded="@Expanded(Menu.Settings)" @onclick="() => ToggleMenu(Menu.Settings)">設定</button>
-        @if (menu == Menu.Settings)
-        {
-            <div class="menu-dropdown"><button type="button" disabled="@busy" @onclick="() => ShowPanel(Panel.Settings)">引用元の設定</button></div>
-        }
+        <button class="menu-title" type="button" disabled="@(busy || confirmOpen)" aria-expanded="false">設定</button>
+        <div class="menu-dropdown"><button type="button" disabled="@busy" @onclick="() => ShowPanel(Panel.Settings)">引用元の設定</button></div>
     </div>
     <div class="menu-group">
-        <button @ref="helpMenu" class="menu-title" type="button" disabled="@(busy || confirmOpen)" aria-expanded="@Expanded(Menu.Help)" @onclick="() => ToggleMenu(Menu.Help)">ヘルプ</button>
-        @if (menu == Menu.Help)
-        {
-            <div class="menu-dropdown"><button type="button" disabled="@busy" @onclick="() => ShowPanel(Panel.About)">AsciiBlazor について</button></div>
-        }
+        <button class="menu-title" type="button" disabled="@(busy || confirmOpen)" aria-expanded="false">ヘルプ</button>
+        <div class="menu-dropdown"><button type="button" disabled="@busy" @onclick="() => ShowPanel(Panel.About)">AsciiBlazor について</button></div>
     </div>
     @if (buffer is not null || standaloneImage is not null)
     {
         <strong class="document-name" title="@path">@(openedEntry ?? Path.GetFileName(path))@(Dirty ? " *" : "")</strong>
     }
 </nav>
-@if (menu != Menu.None)
-{
-    <div class="menu-backdrop" @onclick="CloseMenu" aria-hidden="true"></div>
-}
+<div class="menu-backdrop" aria-hidden="true"></div>
 <div class="workspace-body">
 @if (folder is not null)
 {
@@ -162,11 +144,8 @@ else if (preview is not null)
 </div>
 
 @code {
-    private enum Menu { None, File, View, Insert, Settings, Help }
     private enum Panel { None, Quote, Settings, About }
-    private Menu menu;
     private Panel panel;
-    private ElementReference fileMenu, viewMenu, insertMenu, settingsMenu, helpMenu;
     private HtmlExport? export;
     private bool busy { get => CloseGuard.IsBusy; set => CloseGuard.IsBusy = value; }
     private bool requiresExportWarning, editing, confirmOpen;
@@ -179,20 +158,9 @@ else if (preview is not null)
     private sealed record Draft(QuoteRequest Quote, string Suffix, string Html, string Excerpt, bool RequiresWarning);
     private Draft? draft;
 
-    private string Expanded(Menu target) => (menu == target).ToString().ToLowerInvariant();
-    private void ToggleMenu(Menu target) { if (!busy) menu = menu == target ? Menu.None : target; }
-    private void CloseMenu() => menu = Menu.None;
-    private async Task HandleMenuKeyAsync(KeyboardEventArgs args)
-    {
-        if (args.Key != "Escape" || menu == Menu.None) return;
-        var button = menu switch { Menu.File => fileMenu, Menu.View => viewMenu, Menu.Insert => insertMenu, Menu.Settings => settingsMenu, _ => helpMenu };
-        CloseMenu();
-        await button.FocusAsync();
-    }
     private void ShowPanel(Panel target)
     {
         if (busy) return;
-        CloseMenu();
         if (panel == target) ClosePanel();
         else { panel = target; draft = null; }
     }
@@ -201,7 +169,6 @@ else if (preview is not null)
     private void BeginExport()
     {
         if (busy) return;
-        CloseMenu();
         ClosePanel();
         export?.Begin();
     }
@@ -213,7 +180,6 @@ else if (preview is not null)
 
     private async Task RequestOpenAsync(FolderTarget? target)
     {
-        CloseMenu();
         if (busy || confirmOpen || !await ReadVisualAsync()) return;
         if (buffer?.IsDirty == true) { pendingEntry = target; confirmOpen = true; return; }
         await OpenFileAsync(target);
@@ -287,7 +253,6 @@ else if (preview is not null)
 
     private async Task EnterSource()
     {
-        CloseMenu();
         if (busy || buffer is null || !await ReadVisualAsync()) return;
         await LeaveVisualAsync();
         editing = true;
@@ -304,7 +269,6 @@ else if (preview is not null)
 
     private async Task ShowPreviewAsync()
     {
-        CloseMenu();
         if (busy || buffer is null || (!editing && visual is null) || !await ReadVisualAsync()) return;
         busy = true;
         try
@@ -321,7 +285,6 @@ else if (preview is not null)
 
     private async Task SaveFromMenuAsync()
     {
-        CloseMenu();
         await SaveDocumentAsync();
     }
 
