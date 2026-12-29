@@ -21,4 +21,33 @@
 | .NET 共有テストで隣接セルに異なる長さの文章を逆順で入力し、引用本文と合わせて原文に反映 | 期待したソースと全文一致。BOM、混在改行、区切り、空白、第三のセルを保持。セルの区切り追加・引用の include 記法を拒否 |
 | 既存機能の回帰 | DocumentImageChecks、DocumentQuoteChecks、QuoteHostChecks、およびブラウザの直接編集・ファイル表示・画像・引用の4検証文書が成功 |
 
-Windows CI の実操作は [Verify-FilePicker.ps1](../tests/Verify-FilePicker.ps1) に追加した。中央セルの編集、左右の同文セルの保持、引用本文・セルの取消、記法の拒否、保存ファイル全体のバイト一致と再読込を検証する。実アプリの確認画像は CI の `document-table-quote-edit.png`。実行結果は CI 完了後に記録する。
+### Windows 実アプリ
+
+対象版 [698c704efc3c8034288d29cfbcce693381aef929](https://github.com/ssaattww/AsciiBlazor/commit/698c704efc3c8034288d29cfbcce693381aef929)、ツリー `f8214d13108581856000d8f0e3e08c1a29c1488d`。通常レビューと独立レビューは必須指摘0件。[Windows CI 52532542596](https://github.com/ssaattww/AsciiBlazor/actions/runs/52532542596) の [ジョブ 162529444280](https://github.com/ssaattww/AsciiBlazor/actions/runs/52532542596/job/162529444280) は全ステップ成功した。
+
+[Verify-FilePicker.ps1](../tests/Verify-FilePicker.ps1) で公開用の架空文書をネイティブファイル選択画面から開き、表のセルと引用本文の位置をクリックして入力した。
+
+| 操作 | 確認結果 |
+| --- | --- |
+| 左のセルを編集して Esc、中央セルを編集 | 左のセルは元の値に戻り、中央セルに変更が残った |
+| 引用本文を編集して Esc、再編集 | 最初の入力を取り消し、更新後の引用本文が残った |
+| 第三のセルに装飾記法を入力して保存 | 入力内容の修正を案内し、元ファイルは変更せず、直接編集中の画面を保持。対象セルの Esc で正常に保存できた |
+| 保存、ファイル選択による再読込 | BOM、CRLF/LF、セル区切り、前後空白、引用属性と区切り行を含む全バイトが期待値と一致。再読込時の表のセルは順に「Same」「Updated cell」「Same」。引用本文「Updated quote」と著者「— Author」を表示 |
+| 既存機能 | 見出し・繰り返す段落、未保存時の終了と取消、ソース切替、保存競合と文書を開く操作の取消を確認。共有テスト3組、Edge の4検証用文書と実アプリが出力した export.html の確認も成功 |
+
+[Windows ビルド成果物](https://github.com/ssaattww/AsciiBlazor/actions/runs/52532542596/artifacts/18148683340) / [実画面・HTML 出力の検証証拠](https://github.com/ssaattww/AsciiBlazor/actions/runs/52532542596/artifacts/18148768005)（`document-table-quote-edit.png`、証拠アーカイブ SHA-256 `4af1ea6ee33cb89c40a1b35dbf771e969b0daead82d0f5a3b5ccf09dd29ac7d6`）。
+
+### Windows 試験の修正経緯
+
+製品コードはクラウドで検証した版から変更せず、Windows の試験で利用する表示要素の認識を2点修正した。
+
+| 旧版の CI | 確認した原因と修正 |
+| --- | --- |
+| [52530037387](https://github.com/ssaattww/AsciiBlazor/actions/runs/52530037387)、[52530547285](https://github.com/ssaattww/AsciiBlazor/actions/runs/52530547285) | 保存ファイルのバイト一致後に再読込した実画面で、表の3セルと引用本文・著者は表示済みだった。表のセルが UIA の DataItem として公開される一方、旧試験は Text のみを調べていた。修正版は一つの表内のセルを順序・件数・値で照合する。 |
+| [52531562084](https://github.com/ssaattww/AsciiBlazor/actions/runs/52531562084) | 最初のファイル選択画面でファイル名欄の識別に失敗した。UIA のクラスが ComboBox で、旧試験は ComboBoxEx32 に限定していた。ファイル名の識別子1148と Edit のクラス、所有者・可視性を確認する条件を維持したうえで、コンボボックス2形状を検索するよう修正した。最終成功版の CI は ComboBoxEx32 を経由した。修正後の ComboBox 経由の実操作は未確認。 |
+
+## 未検証・後続
+
+- Windows OS の実際の日本語 IME を利用した変換入力（既存の模擬 IME 試験とは別）。
+- FA780 での手操作、実利用者の非公開リポジトリを使った確認。
+- 対応範囲外の記法はソース表示で編集できる。続く TASK-014（フォルダ内の文書・画像一覧）は別作業で扱う。
