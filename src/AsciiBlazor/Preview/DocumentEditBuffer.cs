@@ -48,7 +48,7 @@ internal sealed class DocumentEditBuffer(string original)
             using var reader = new StreamReader(input, encoding, detectEncodingFromByteOrderMarks: false, leaveOpen: true);
             if (await reader.ReadToEndAsync() != Original)
                 throw new InvalidDataException("文書が外部で変更されました。編集内容を保持しています。別途内容を確認してください。");
-            File.Move(temp, path, overwrite: true);
+            File.Replace(temp, path, destinationBackupFileName: null);
             Original = Current;
         }
         finally
