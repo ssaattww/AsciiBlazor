@@ -18,3 +18,5 @@ dotnet run --project src/AsciiBlazor/AsciiBlazor.csproj -f net10.0-windows10.0.1
 ```
 
 ホームで「サンプルを表示」を押すと、同梱の AsciiDoc をその場で変換して表示します。見出し・属性を使った強調・リスト・表・C# コードを確認できます。変換にインターネット接続や Node.js のインストールは不要です。
+
+「文書を開く」でローカルの `.adoc` を選ぶと、文書と同じフォルダや、その配下に置いた SVG（.dio.svg を含む）・PNG・JPEG も表示します。[画像付きの文書例](tests/fixtures/local-images/first/images.adoc)は、隣の `figures/` と一緒に開いてください。

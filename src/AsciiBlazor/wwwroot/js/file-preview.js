@@ -83,8 +83,8 @@ export async function prepareDocument(source) {
                 image.placeholder.textContent = '［' + label + ': ' + reason + '］';
             }
             return '<!doctype html><html lang="ja"><head><meta charset="utf-8">' +
-        '<meta http-equiv="Content-Security-Policy" content="' + policy + '"><style>' + css +
-        '</style></head><body>' + clean.innerHTML + '</body></html>';
+                '<meta http-equiv="Content-Security-Policy" content="' + policy + '"><style>' + css +
+                '</style></head><body>' + clean.innerHTML + '</body></html>';
         }
     };
 }
