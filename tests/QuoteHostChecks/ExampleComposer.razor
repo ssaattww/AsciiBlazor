@@ -1,0 +1,10 @@
+@using AsciiBlazor.Preview
+@using Microsoft.AspNetCore.Components
+
+<p>Example composer</p>
+
+@code {
+    [Parameter] public QuoteComposerContext Context { get; set; } = default!;
+    protected override Task OnInitializedAsync() =>
+        Context.Preview(() => Task.FromResult(new QuoteRequest("https://example.test/rev-1/source", "lines", "1")));
+}

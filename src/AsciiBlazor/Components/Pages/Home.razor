@@ -1,20 +1,12 @@
 @page "/"
 @inject IJSRuntime JS
-@using AsciiBlazor.Preview
-@inject IEnumerable<QuotePlugin> Plugins
 
 <main class="welcome">
     <h1>AsciiBlazor</h1>
     <p>AsciiDoc の編集・閲覧用アプリケーション</p>
     <button type="button" @onclick="ToggleAbout" aria-expanded="@showAbout.ToString().ToLowerInvariant()">AsciiBlazor について</button>
     <button type="button" @onclick="ShowSampleAsync" disabled="@loadingSample">サンプルを表示</button>
-    @foreach (var plugin in Plugins)
-    {
-        if (plugin.Settings is { } settings)
-        {
-            <DynamicComponent @key="plugin" Type="settings" />
-        }
-    }
+    <QuotePluginOutlet />
     <FilePreview />
     @if (showAbout)
     {

@@ -8,10 +8,7 @@
 <button type="button" @onclick="OpenAsync" disabled="@busy">文書を開く</button>
 @if (preview is not null)
 {
-    @foreach (var plugin in Plugins)
-    {
-        <DynamicComponent @key="(plugin, documentGeneration)" Type="plugin.Composer" Parameters="ComposerParameters()" />
-    }
+    <QuotePluginOutlet @key="documentGeneration" Context="ComposerContext()" />
     @if (draft is not null)
     {
         <p>固定した引用元：<code>@draft.Quote.Target</code>（@draft.Quote.Selector=@draft.Quote.Value）</p>
@@ -40,10 +37,8 @@
     private sealed record Draft(QuoteRequest Quote, string Suffix, string Html, string Excerpt);
     private Draft? draft;
 
-    private IDictionary<string, object> ComposerParameters() => new Dictionary<string, object>
-    {
-        ["Context"] = new QuoteComposerContext(busy, () => InvokeAsync(() => { draft = null; StateHasChanged(); }), PreviewAsync)
-    };
+    private QuoteComposerContext ComposerContext() =>
+        new(busy, () => InvokeAsync(() => { draft = null; StateHasChanged(); }), PreviewAsync);
 
     /// <summary>Windows のファイル選択画面から文書を読み、変換に成功した時点で表示を切り替えます。</summary>
     /// <returns>選択とプレビューの更新が完了するまでのタスク。</returns>

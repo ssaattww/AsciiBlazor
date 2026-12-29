@@ -20,6 +20,8 @@ jobs:
         run: dotnet run --project tests/DocumentImageChecks -c Release
       - name: Verify local, public and authenticated GitHub source ranges
         run: dotnet run --project tests/DocumentQuoteChecks -c Release
+      - name: Exercise the actual quote plugin outlet with an optional second module
+        run: dotnet run --project tests/QuoteHostChecks -c Release
       - name: Install MAUI Windows workload
         run: dotnet workload install maui-windows --skip-manifest-update
       - name: Publish unpackaged Windows app
