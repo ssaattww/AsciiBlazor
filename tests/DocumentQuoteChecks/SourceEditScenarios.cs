@@ -45,7 +45,8 @@ internal static class SourceEditScenarios
                     // The other editor saves by rename after the initial check.
                     string other = Path.Combine(folder.FullName, "other.tmp");
                     File.WriteAllText(other, external);
-                    File.Move(other, target, overwrite: true);
+                    var displaced = Path.Combine(folder.FullName, $"other-{Guid.NewGuid():N}.bak");
+                    File.Replace(other, target, displaced);
                     File.Replace(temp, target, backup);
                     recovery = backup;
                 });
@@ -66,7 +67,10 @@ internal static class SourceEditScenarios
                     await buffer.SaveAsync(path, (_, target, backup) =>
                     {
                         // Mimic a replacement failure after moving the original; preserve later writes.
-                        File.Move(target, backup);
+                        var placeholder = Path.Combine(folder.FullName, $"interrupted-{Guid.NewGuid():N}.tmp");
+                        File.WriteAllText(placeholder, "");
+                        File.Replace(placeholder, target, backup);
+                        File.Delete(target);
                         backupPath = backup;
                         if (newerFileAppears) File.WriteAllText(target, external);
                         throw new IOException("replacement interrupted");
