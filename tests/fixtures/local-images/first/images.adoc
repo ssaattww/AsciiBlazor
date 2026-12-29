@@ -1,0 +1,6 @@
+= 画像を含む文書
+:imagesdir: figures
+
+image:mark.svg[赤い印] image:plan.dio.svg[縦長の図] image:tile.png[共通のタイル] image:photo.jpg[写真]
+
+image::missing.png[欠けた図]

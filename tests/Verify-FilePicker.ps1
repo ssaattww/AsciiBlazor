@@ -131,6 +131,34 @@ try {
     $null = Wait-Until -Description 'Invalid UTF-8 reported' -Condition { Find-VisibleName '文書を UTF-8 で読み取れませんでした。' }
     if (!(Find-VisibleName '次の文書') -or !(Find-VisibleName 'second.adoc')) { throw 'Read error lost previous preview.' }
     Write-Host 'PASS: native picker opened two actual files, switched documents, and preserved preview on cancel and invalid input.'
+
+    # The image macro has no width or height attributes. The decoded local file must
+    # provide its own aspect ratio; a broken-image alt label is not sufficient.
+    function Assert-PaintedImage([string]$Name, [int]$Width, [int]$Height) {
+        $image = Wait-Until -Description "Decoded image: $Name ($Width x $Height)" -Condition {
+            $item = Find-VisibleName $Name
+            if ($item -and $item.Current.ControlType -eq [System.Windows.Automation.ControlType]::Image) {
+                $bounds = $item.Current.BoundingRectangle
+                if ($bounds.Width -gt 0 -and $bounds.Height -gt 0 -and
+                    [Math]::Abs($bounds.Width / $bounds.Height - $Width / $Height) -lt 0.15) { $item }
+            }
+        }
+        Write-Host "PASS: $Name image bounds $($image.Current.BoundingRectangle.Width) x $($image.Current.BoundingRectangle.Height)."
+    }
+    $images = Join-Path $PSScriptRoot 'fixtures/local-images'
+    Use-FilePicker (Join-Path $images 'first/images.adoc')
+    Assert-PaintedImage '赤い印' 30 10
+    Assert-PaintedImage '縦長の図' 14 28
+    Assert-PaintedImage '共通のタイル' 24 12
+    Assert-PaintedImage '写真' 21 14
+    $null = Wait-Until -Description 'Missing image reported at its reference' -Condition {
+        Find-VisibleName '［欠けた図（figures/missing.png）: 画像ファイルが見つかりません。］'
+    }
+    Use-FilePicker (Join-Path $images 'second/images.adoc')
+    $null = Wait-Until -Description 'Second image document title' -Condition { Find-VisibleName '別のフォルダの文書' }
+    Assert-PaintedImage '共通のタイル' 10 25
+    if (Find-VisibleName '赤い印') { throw 'Previous document image still visible after switching.' }
+
 }
 finally {
     [IO.Directory]::Delete($fixtures.FullName, $true)

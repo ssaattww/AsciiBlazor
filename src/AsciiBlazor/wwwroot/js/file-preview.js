@@ -78,7 +78,9 @@ export async function prepareDocument(source) {
                         continue;
                     } catch { reason = '画像の内容を表示できません。'; }
                 }
-                image.placeholder.textContent = '［' + image.alt + ': ' + reason + '］';
+                const label = !/^(?:[a-z][a-z0-9+.\-]*:|[\/\\])/i.test(image.target) && image.target
+                    ? image.alt + '（' + image.target + '）' : image.alt;
+                image.placeholder.textContent = '［' + label + ': ' + reason + '］';
             }
             return '<!doctype html><html lang="ja"><head><meta charset="utf-8">' +
         '<meta http-equiv="Content-Security-Policy" content="' + policy + '"><style>' + css +
