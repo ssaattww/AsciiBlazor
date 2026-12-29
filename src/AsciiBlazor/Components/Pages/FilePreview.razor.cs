@@ -32,7 +32,7 @@ public partial class FilePreview : IAsyncDisposable
             visualDirty = editing = false;
             ResetPanel();
             notice = visual.Slots.Length == 0 ? "この文書はソース表示で編集できます。" :
-                "見出し・段落をクリックして入力できます。Esc でその行を元に戻せます。";
+                "見出し、段落、表のセル、引用本文をクリックして入力できます。Esc でその箇所を元に戻せます。";
         }
         catch (Exception) { notice = "直接編集の表示を準備できませんでした。"; }
         finally { busy = false; }

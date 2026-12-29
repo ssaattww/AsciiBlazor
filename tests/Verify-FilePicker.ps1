@@ -629,6 +629,32 @@ try {
         Send-OwnedMenuKey '^a'
         Send-OwnedMenuKey $Keys
     }
+    $structuredPath = Join-Path $fixtures.FullName 'visual-table-quote.adoc'
+    $structured = "= Direct edit`r`n`r`n[cols=`"1,1,1`"]`n|===`n| Same  | Same | Same`r`n|===`r`n`r`n[quote,Author]`n____`nOriginal quote`n____`r`n"
+    [IO.File]::WriteAllText($structuredPath, $structured, $withBom)
+    Use-FilePicker $structuredPath
+    Open-MenuCommand '表示' '文書を直接編集'
+    Edit-RenderedLine '表のセル 5 行目 1 番目' 'Canceled cell'
+    Send-OwnedMenuKey '{ESC}'
+    Edit-RenderedLine '表のセル 5 行目 2 番目' 'Updated cell'
+    Edit-RenderedLine '引用本文 10 行目' 'Canceled quote'
+    Send-OwnedMenuKey '{ESC}'
+    Edit-RenderedLine '引用本文 10 行目' 'Updated quote'
+    Edit-RenderedLine '表のセル 5 行目 3 番目' '*format*'
+    Open-MenuCommand 'ファイル' '文書を保存'
+    $null = Wait-Until -Description 'Unsupported cell content keeps editor open' -Condition { Find-RevealedName '5 行目は一行の通常の文章を入力してください。記法や改行はソース表示で編集できます。' }
+    if ([IO.File]::ReadAllText($structuredPath) -cne $structured) { throw 'Invalid cell content changed the file.' }
+    Click-VisibleButton (Wait-Until -Description 'Return to invalid cell' -Condition { Get-PickerItem '表のセル 5 行目 3 番目' $true }) -Pointer
+    Send-OwnedMenuKey '{ESC}'
+    $null = Assert-PreviewFillsWindow 'document-table-quote-edit' '文書の直接編集'
+    Open-MenuCommand 'ファイル' '文書を保存'
+    $null = Wait-Until -Description 'Cell and quote saved' -Condition { Find-RevealedName '文書を保存しました。' }
+    $expectedStructured = $structured.Replace('| Same  | Same | Same', '| Same  | Updated cell | Same').Replace('Original quote','Updated quote')
+    $bytes = [byte[]]($withBom.GetPreamble() + $withBom.GetBytes($expectedStructured))
+    if ([Convert]::ToBase64String([IO.File]::ReadAllBytes($structuredPath)) -cne [Convert]::ToBase64String($bytes)) { throw 'Table or quote changed untouched source bytes.' }
+    Use-FilePicker $structuredPath
+    Assert-PreviewText @('Updated cell','Updated quote','Same') @('Canceled cell','Canceled quote','*format*')
+    Write-Host 'PASS: direct cell and quoted paragraph, Escape, refused markup, untouched adjacent cells, byte-exact save and reopen.'
     $visualDoc = Join-Path $fixtures.FullName 'visual-edit.adoc'
     $original = "= Heading`r`n`r`nSame text`n`nSame text`r`n`r`n== Section`n`n[source]`n----`nSame text`n----`n"
     [IO.File]::WriteAllText($visualDoc,$original,$withBom)
