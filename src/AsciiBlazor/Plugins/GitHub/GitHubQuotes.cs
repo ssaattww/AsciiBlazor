@@ -67,7 +67,7 @@ internal sealed partial class GitHubQuotes(HttpClient client, Func<Task<string?>
         if (!Uri.TryCreate(target, UriKind.Absolute, out var url) || !OnHost(url, "raw.githubusercontent.com") ||
             url.Query.Length != 0 || url.Fragment.Length != 0 || !TryParts(url, out var parts) ||
             parts.Length < 4 || !Sha().IsMatch(parts[2]))
-            throw new InvalidDataException("GitHub の完全なコミット SHA を含む固定 URL を指定してください。");
+            throw QuoteReadDiagnostic.Create("GitHub の完全なコミット SHA を含む固定 URL を指定してください。");
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         var token = readToken is null ? null : await readToken();
         if (token is not null)
@@ -84,7 +84,7 @@ internal sealed partial class GitHubQuotes(HttpClient client, Func<Task<string?>
                 using var json = JsonDocument.Parse(body);
                 var root = json.RootElement;
                 if (root.GetProperty("type").GetString() != "file" || root.TryGetProperty("submodule_git_url", out _))
-                    throw new InvalidDataException("引用元には単一のファイルを指定してください。");
+                    throw QuoteReadDiagnostic.Create("引用元には単一のファイルを指定してください。");
                 var size = root.GetProperty("size").GetInt64();
                 if (size < 0 || size > limit) throw TooLarge();
                 if (root.GetProperty("encoding").GetString() != "base64") throw InvalidContent();
@@ -125,8 +125,8 @@ internal sealed partial class GitHubQuotes(HttpClient client, Func<Task<string?>
         return request;
     }
 
-    private static InvalidDataException InvalidContent() => new("GitHub の応答からファイルを読み取れません。");
-    private static InvalidDataException TooLarge() => new("GitHub の応答が読み取り上限を超えています。");
+    private static InvalidDataException InvalidContent() => QuoteReadDiagnostic.Create("GitHub の応答からファイルを読み取れません。");
+    private static InvalidDataException TooLarge() => QuoteReadDiagnostic.Create("GitHub の応答が読み取り上限を超えています。");
     private static void Check(HttpResponseMessage response)
     {
         if (response.StatusCode == HttpStatusCode.OK) return;
@@ -137,7 +137,7 @@ internal sealed partial class GitHubQuotes(HttpClient client, Func<Task<string?>
             HttpStatusCode.Forbidden or HttpStatusCode.TooManyRequests => "GitHub の閲覧権限または取得回数の制限を確認してください。",
             _ => $"GitHub から取得できません（HTTP {(int)response.StatusCode}）。"
         };
-        throw new InvalidDataException(message);
+        throw QuoteReadDiagnostic.Create(message);
     }
 
     private static bool OnHost(Uri url, string host) =>

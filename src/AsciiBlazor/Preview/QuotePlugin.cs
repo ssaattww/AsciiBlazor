@@ -22,3 +22,10 @@ public sealed record QuotePlugin(IQuoteSource Source, Type Composer, Type? Setti
 
 /// <summary>入力変更時に下書きを破棄し、確定した引用を本体のプレビューに渡します。</summary>
 public sealed record QuoteComposerContext(bool Busy, Func<Task> Changed, Func<Func<Task<QuoteRequest>>, Task> Preview);
+
+// Only controlled messages from a built-in source may cross the reader boundary.
+// Keep InvalidDataException for the existing URL and picker callers.
+internal sealed class QuoteReadDiagnostic(string safeMessage) : Exception(safeMessage)
+{
+    internal static InvalidDataException Create(string safeMessage) => new(safeMessage, new QuoteReadDiagnostic(safeMessage));
+}

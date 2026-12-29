@@ -24,6 +24,8 @@ internal static class PrivateGitHubScenarios
         Require(await view.ReadAsync(await api.PinAsync(Link, "tag=private")) == "<sample>");
         Require(!DocumentAppend.Block(quote, "").Contains(Active));
 
+        foreach (var unsafeTarget in new[] { quote.Target + "?token=" + Active, quote.Target.Replace("https://", "https://" + Active + "@") })
+            CheckSafe(await view.ReadAsync(quote with { Target = unsafeTarget }), "外部引用");
         saved = Revoked;
         CheckSafe(await view.ReadAsync(quote), "認証に失敗");
         try { await api.PinAsync(Link, ""); throw new Exception("A revoked token resolved a private ref."); }

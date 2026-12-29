@@ -16,6 +16,11 @@ internal static class PluginScenarios
         if (!(await empty.ReadAsync(quote with { Target = "https://raw.githubusercontent.com/o/r/main/x" })).Contains("プラグインを登録") ||
             await empty.ReadAsync(new(".editorconfig", "lines", "1")) != "root = true")
             throw new Exception("Local quotes must still work without external modules.");
+        provider.Fail = true;
+        var error = await document.ReadAsync(quote);
+        if (!error.Contains("ファイルを取得できません") || error.Contains("fixture_secret"))
+            throw new Exception("Provider error text crossed the preview boundary.");
+        provider.Fail = false;
         provider.Bytes = [0xff];
         if (!(await document.ReadAsync(quote)).Contains("UTF-8")) throw new Exception("Invalid UTF-8 accepted.");
         provider.Bytes = new byte[1024 * 1024 + 1];
@@ -30,8 +35,10 @@ internal static class PluginScenarios
 
     private sealed class ExampleSource : IQuoteSource
     {
+        public bool Fail;
         public byte[] Bytes = Encoding.UTF8.GetBytes("// tag::sample[]\n<b>source</b>\n// end::sample[]");
         public bool Handles(Uri target) => target.Host == "example.test";
-        public Task<byte[]> ReadPinnedAsync(string target, int limit) => Task.FromResult(Bytes);
+        public Task<byte[]> ReadPinnedAsync(string target, int limit) =>
+            Fail ? throw new InvalidDataException("fixture_secret") : Task.FromResult(Bytes);
     }
 }
