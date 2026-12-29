@@ -20,6 +20,7 @@ internal static class PrivateGitHubScenarios
         var quote = await api.PinAsync(Link, "");
         Require(quote.Target == $"https://raw.githubusercontent.com/example/limited/{A}/folder/source.cs");
         Require(await view.ReadAsync(quote) == "<sample>");
+        Require(view.RequiresExportWarning);
         Require(await view.ReadAsync(await api.PinAsync(Link, "tag=private")) == "<sample>");
         Require(!DocumentAppend.Block(quote, "").Contains(Active));
 

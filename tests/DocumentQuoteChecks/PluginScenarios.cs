@@ -9,6 +9,7 @@ internal static class PluginScenarios
         var quote = new QuoteRequest("https://example.test/sample.cs", "tag", "sample");
         var document = new DocumentQuotes(path, provider);
         if (await document.ReadAsync(quote) != "<b>source</b>") throw new Exception("Second provider quote missing.");
+        if (!document.RequiresExportWarning) throw new Exception("Unclassified plugin content must show the sharing warning.");
         if (!(await document.ReadAsync(quote with { Target = "https://other.test/file" })).Contains("プラグインを登録"))
             throw new Exception("Unknown URL should have no reader.");
         var empty = new DocumentQuotes(path);

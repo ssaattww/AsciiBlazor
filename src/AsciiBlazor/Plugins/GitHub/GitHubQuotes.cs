@@ -59,7 +59,10 @@ internal sealed partial class GitHubQuotes(HttpClient client, Func<Task<string?>
         throw new InvalidDataException("指定した版が見つかりません。版名とリポジトリの閲覧権限を確認してください。");
     }
 
-    public async Task<byte[]> ReadPinnedAsync(string target, int limit)
+    public async Task<byte[]> ReadPinnedAsync(string target, int limit) =>
+        (await ReadForPreviewAsync(target, limit)).Bytes;
+
+    public async Task<QuoteContent> ReadForPreviewAsync(string target, int limit)
     {
         if (!Uri.TryCreate(target, UriKind.Absolute, out var url) || !OnHost(url, "raw.githubusercontent.com") ||
             url.Query.Length != 0 || url.Fragment.Length != 0 || !TryParts(url, out var parts) ||
@@ -87,7 +90,7 @@ internal sealed partial class GitHubQuotes(HttpClient client, Func<Task<string?>
                 if (root.GetProperty("encoding").GetString() != "base64") throw InvalidContent();
                 var bytes = Convert.FromBase64String(root.GetProperty("content").GetString() ?? throw InvalidContent());
                 if (bytes.Length != size) throw InvalidContent();
-                return bytes;
+                return new(bytes, RequiresExportWarning: true);
             }
             catch (Exception ex) when (ex is JsonException or InvalidOperationException or KeyNotFoundException or FormatException)
             { throw InvalidContent(); }
@@ -95,7 +98,7 @@ internal sealed partial class GitHubQuotes(HttpClient client, Func<Task<string?>
 
         using var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
         Check(response);
-        return await LimitedAsync(response, limit, timeout.Token);
+        return new(await LimitedAsync(response, limit, timeout.Token), RequiresExportWarning: false);
     }
 
     private static async Task<byte[]> LimitedAsync(HttpResponseMessage response, int limit, CancellationToken cancel)

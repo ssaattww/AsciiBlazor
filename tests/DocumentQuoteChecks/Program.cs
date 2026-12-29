@@ -43,3 +43,26 @@ await GitHubScenarios.RunAsync();
 await PluginScenarios.RunAsync(Path.Combine(fixtures, "a/docs/sample.adoc"));
 
 await BrowserScenarios.RunAsync();
+
+var exportDirectory = Directory.CreateTempSubdirectory("AsciiBlazor-Html-");
+try
+{
+    var source = Path.Combine(exportDirectory.FullName, "design.adoc");
+    var dest = Path.ChangeExtension(source, ".html");
+    await File.WriteAllTextAsync(source, "= 原文");
+    const string rendered = "<!doctype html><html lang='ja'><body>表示中の引用</body></html>";
+    await DocumentExport.SaveAsync(source, dest, rendered, false);
+    if (await File.ReadAllTextAsync(dest) != rendered) throw new Exception("Export changed the rendered snapshot.");
+    foreach (var invalid in new[] { dest, source, "relative.html" })
+    {
+        try { await DocumentExport.SaveAsync(source, invalid, "unexpected", false); throw new Exception("Invalid export succeeded."); }
+        catch (InvalidDataException) { }
+    }
+    if (await File.ReadAllTextAsync(dest) != rendered || await File.ReadAllTextAsync(source) != "= 原文")
+        throw new Exception("Rejected save changed an existing document.");
+    await DocumentExport.SaveAsync(source, dest, rendered + "\n", true);
+    if (await File.ReadAllTextAsync(dest) != rendered + "\n" || Directory.GetFiles(exportDirectory.FullName).Length != 2)
+        throw new Exception("Replacement failed or temporary files remain.");
+    Console.WriteLine("PASS: HTML snapshot save, overwrite opt-in, source preservation and destination validation.");
+}
+finally { exportDirectory.Delete(true); }

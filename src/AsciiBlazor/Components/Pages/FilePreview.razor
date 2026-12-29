@@ -8,6 +8,7 @@
 <button type="button" @onclick="OpenAsync" disabled="@busy">文書を開く</button>
 @if (preview is not null)
 {
+    <HtmlExport @key="(documentGeneration, path)" DocumentPath="@path" Html="@preview" RequiresWarning="@requiresExportWarning" Disabled="@busy" />
     <QuotePluginOutlet @key="documentGeneration" Context="ComposerContext()" />
     @if (draft is not null)
     {
@@ -29,12 +30,12 @@
 }
 
 @code {
-    private bool busy;
+    private bool busy, requiresExportWarning;
     private int quoteCount;
     private string path = "", source = "";
     private int documentGeneration;
     private string? notice, preview;
-    private sealed record Draft(QuoteRequest Quote, string Suffix, string Html, string Excerpt);
+    private sealed record Draft(QuoteRequest Quote, string Suffix, string Html, string Excerpt, bool RequiresWarning);
     private Draft? draft;
 
     private QuoteComposerContext ComposerContext() =>
@@ -65,7 +66,7 @@
             using var reader = new StreamReader(stream, new UTF8Encoding(false, true), detectEncodingFromByteOrderMarks: false);
             var next = await reader.ReadToEndAsync();
             var rendered = await RenderAsync(picked.FullPath, next);
-            (path, source, preview, quoteCount) = (picked.FullPath, next, rendered.Html, rendered.Count);
+            (path, source, preview, quoteCount, requiresExportWarning) = (picked.FullPath, next, rendered.Html, rendered.Count, rendered.RequiresWarning);
             draft = null;
             documentGeneration++;
         }
@@ -87,7 +88,7 @@
             var quote = await resolve();
             var suffix = DocumentAppend.Block(quote, source);
             var rendered = await RenderAsync(path, source + suffix, quote);
-            draft = new(quote, suffix, rendered.Html, rendered.Excerpt!);
+            draft = new(quote, suffix, rendered.Html, rendered.Excerpt!, rendered.RequiresWarning);
         }
         catch (InvalidDataException ex) { notice = ex.Message; }
         catch (DecoderFallbackException) { notice = "引用元は UTF-8 のテキストを指定してください。"; }
@@ -107,6 +108,7 @@
             await DocumentAppend.SaveAsync(path, source, draft.Suffix);
             source += draft.Suffix;
             preview = draft.Html;
+            requiresExportWarning = draft.RequiresWarning;
             quoteCount++;
             (draft, notice) = (null, "固定した引用を文書末尾に保存しました。");
             documentGeneration++;
@@ -117,7 +119,7 @@
         finally { busy = false; }
     }
 
-    private async Task<(string Html, string? Excerpt, int Count)> RenderAsync(string filePath, string text, QuoteRequest? addition = null)
+    private async Task<(string Html, string? Excerpt, int Count, bool RequiresWarning)> RenderAsync(string filePath, string text, QuoteRequest? addition = null)
     {
         await using var module = await JS.InvokeAsync<IJSObjectReference>("import", "./js/file-preview.js");
         await using var document = await module.InvokeAsync<IJSObjectReference>("prepareDocument", text.TrimStart('\uFEFF'));
@@ -134,6 +136,6 @@
             quoteResults.Add(addition is not null && i == requests.Length - 1
                 ? await quotes.ReadExternalAsync(requests[i]) : await quotes.ReadAsync(requests[i]));
         return (await document.InvokeAsync<string>("render", results, quoteResults),
-            addition is null ? null : quoteResults[^1], requests.Length);
+            addition is null ? null : quoteResults[^1], requests.Length, quotes.RequiresExportWarning);
     }
 }

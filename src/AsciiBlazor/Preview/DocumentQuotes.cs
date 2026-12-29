@@ -9,6 +9,7 @@ internal sealed partial class DocumentQuotes(string documentPath, params IQuoteS
 {
     private const int MiB = 1024 * 1024;
     private int remaining = 4 * MiB;
+    internal bool RequiresExportWarning { get; private set; }
 
     internal async Task<string> ReadAsync(QuoteRequest request)
     {
@@ -56,19 +57,21 @@ internal sealed partial class DocumentQuotes(string documentPath, params IQuoteS
             uri.UserInfo.Length != 0 || request.Selector is not ("lines" or "tag" or "tags"))
             throw new InvalidDataException("引用元の HTTPS URL と範囲を確認してください。");
         var limit = Math.Min(MiB, remaining);
-        byte[] bytes;
+        QuoteContent content;
         try
         {
             var source = sources.FirstOrDefault(s => s.Handles(uri))
                 ?? throw new InvalidDataException("この引用元に対応するプラグインを登録してください。");
-            bytes = await source.ReadPinnedAsync(request.Target, limit);
+            content = await source.ReadForPreviewAsync(request.Target, limit);
         }
         catch (Exception ex) when (ex is not (InvalidDataException or OperationCanceledException or HttpRequestException))
         { throw new InvalidDataException("引用プラグインからファイルを取得できません。"); }
-        if (bytes is null || bytes.Length > limit)
+        if (content?.Bytes is not { } bytes || bytes.Length > limit)
             throw new InvalidDataException("引用元は1ファイル1 MiB、1文書の合計4 MiBまでです。");
         remaining -= bytes.Length;
-        return Decode(bytes, request);
+        var excerpt = Decode(bytes, request);
+        RequiresExportWarning |= content.RequiresExportWarning;
+        return excerpt;
     }
 
     private static string Decode(byte[] bytes, QuoteRequest request)
