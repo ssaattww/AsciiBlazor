@@ -7,7 +7,7 @@ namespace AsciiBlazor.Preview;
 internal sealed record QuoteRequest(string Target, string Selector, string Value);
 
 /// <summary>選択した文書の近くにあるソースを読み、指定された行だけを表示用に返します。</summary>
-internal sealed partial class DocumentQuotes(string documentPath)
+internal sealed partial class DocumentQuotes(string documentPath, GitHubQuotes? gitHub = null)
 {
     private const int MiB = 1024 * 1024;
     private int remaining = 4 * MiB;
@@ -19,6 +19,8 @@ internal sealed partial class DocumentQuotes(string documentPath)
         {
             if (request.Selector is not ("lines" or "tag" or "tags"))
                 return Error("lines、tag、tags のいずれか一つで引用範囲を指定してください。");
+            if (request.Target.StartsWith("https://raw.githubusercontent.com/", StringComparison.Ordinal))
+                return await ReadGitHubAsync(request);
             var directory = Path.GetDirectoryName(documentPath);
             var relative = request.Target.Replace('\\', '/');
             var parts = relative.Split('/');
@@ -45,10 +47,21 @@ internal sealed partial class DocumentQuotes(string documentPath)
         }
         catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
         { return Error("引用元が見つかりません。"); }
+        catch (HttpRequestException) { return Error("GitHub に接続できません。"); }
+        catch (OperationCanceledException) { return Error("GitHub の取得がタイムアウトしました。"); }
         catch (DecoderFallbackException) { return Error("UTF-8 のテキストを指定してください。"); }
         catch (InvalidDataException ex) { return Error(ex.Message); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         { return Error("ファイルの場所と読み取り権限を確認してください。"); }
+    }
+
+    internal async Task<string> ReadGitHubAsync(QuoteRequest request)
+    {
+        var bytes = await (gitHub ?? GitHubQuotes.Public).ReadPinnedAsync(request.Target, Math.Min(MiB, remaining));
+        remaining -= bytes.Length;
+        var text = new UTF8Encoding(false, true).GetString(bytes).TrimStart((char)0xFEFF);
+        if (text.Contains((char)0)) throw new InvalidDataException("UTF-8 のテキストを指定してください。");
+        return Select(text, request);
     }
 
     // 文書フォルダの外への移動は、親にある src への移動を一度だけ許可する。
