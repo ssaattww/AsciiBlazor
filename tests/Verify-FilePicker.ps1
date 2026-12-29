@@ -216,12 +216,43 @@ try {
     }
     $link = 'https://github.com/ssaattww/AsciiBlazor/blob/main/src/AsciiBlazor/MainPage.xaml.cs#L7'
     Add-Type -AssemblyName System.Windows.Forms
-    $edit.SetFocus()
-    if (![System.Windows.Automation.Automation]::Compare($edit, [System.Windows.Automation.AutomationElement]::FocusedElement) -or
-        [AppSmokeInput]::GetForegroundWindow() -ne $AppHandle) { throw 'GitHub URL entry is not focused in the owned test app.' }
-    [System.Windows.Forms.Clipboard]::SetText($link)
-    [System.Windows.Forms.SendKeys]::SendWait('^v')
-    $null = Wait-Until -Description 'Pasted URL present' -Condition {
+    # The WebView2 edit has HWND=0 and appears in two UIA trees on Windows CI.
+    # Activate/click only the scoped field using the same native ownership checks
+    # as the other controls. WebView focus is asynchronous; verify it before Ctrl+V.
+    Click-VisibleButton $edit
+    function Test-OwnedUrlFocus {
+        $focused = [System.Windows.Automation.AutomationElement]::FocusedElement
+        if (!$focused -or [AppSmokeInput]::GetForegroundWindow() -ne $AppHandle) { return $false }
+        if ([System.Windows.Automation.Automation]::Compare($edit, $focused)) { return $true }
+        # Chromium can expose the same field through separate provider roots.
+        return ($focused.Current.ControlType -eq [System.Windows.Automation.ControlType]::Edit -and
+            $focused.Current.Name -ceq $edit.Current.Name -and
+            $focused.Current.ProcessId -eq $edit.Current.ProcessId -and
+            $focused.Current.BoundingRectangle -eq $edit.Current.BoundingRectangle -and
+            $focused.Current.HasKeyboardFocus)
+    }
+    $focusedForPaste = $false
+    try {
+        $focusedForPaste = Wait-Until -Seconds 8 -Description 'Owned focused URL edit' -Condition { Test-OwnedUrlFocus }
+    } catch {
+        $focused = [System.Windows.Automation.AutomationElement]::FocusedElement
+        Write-Host "Clipboard focus unavailable: foreground=$([AppSmokeInput]::GetForegroundWindow()) expected=$AppHandle focused=$($focused.Current.Name) pid=$($focused.Current.ProcessId) targetPid=$($edit.Current.ProcessId)"
+    }
+    if ($focusedForPaste -and (Test-OwnedUrlFocus)) {
+        [System.Windows.Forms.Clipboard]::SetText($link)
+        if (!(Test-OwnedUrlFocus)) { throw 'URL field lost focus before paste.' }
+        [System.Windows.Forms.SendKeys]::SendWait('^v')
+        Write-Host 'Entered GitHub link via clipboard in the owned WebView2 edit.'
+    } else {
+        # UIA provider operation addresses only the original edit in the app.
+        # It cannot type into another application when native focus is unavailable.
+        $pattern = $null
+        if (!$edit.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$pattern) -or
+            $pattern.Current.IsReadOnly) { throw 'Owned URL edit has no writable ValuePattern.' }
+        $pattern.SetValue($link)
+        Write-Host 'Entered GitHub link via scoped UIA ValuePattern.'
+    }
+    $null = Wait-Until -Description 'Entered URL present' -Condition {
         $p = $edit.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
         $p.Current.Value -eq $link
     }
@@ -239,7 +270,7 @@ try {
     Assert-PreviewText @('二件目の段落。') @('public MainPage()')
     Use-FilePicker $githubDoc
     Assert-PreviewText @('public MainPage()', $oldLine) @('同梱の AsciiDoc をその場で変換')
-    Write-Host 'PASS: actual app pasted the main#L7 link, previewed, saved a pinned SHA and reopened both fixed references.'
+    Write-Host 'PASS: actual app entered the main#L7 link, previewed, saved a pinned SHA and reopened both fixed references.'
 
 }
 finally {
