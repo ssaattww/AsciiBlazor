@@ -14,7 +14,9 @@ Windows のホームで「サンプルを表示」を押すと、同梱の固定
 
 - Linux: npm 公式配布物の SHA-512 を照合し、同梱のブラウザー用 ES モジュールと製品のサンプル変換を直接実行した。出力 HTML の見出し・強調・リスト・表・コードを HTML パーサーで照合し、8項目すべて合格。強調タグを取り除くと、その項目だけが不合格になることも確認した。
 - Linux: .NET 10.0.401 の一時 Blazor ホストで製品の Home コンポーネントをコンパイルした（エラー0）。Windows の MAUI 実行とは別の確認。
-- Windows: CI の「Exercise actual Windows app」で製品を起動し、About を開閉後、「サンプルを表示」を押して変換後の文書名と節名が表示されることを確認する。「Verify representative HTML structure in Edge」は、製品と同じモジュールが出力する DOM を上表の内容と照合する。Windows での結果はこの候補の CI で確定する。
+- Windows: 対象コミット `0c7ff10f3f9cc6c2317bef933cd8de47ccb6a0a1` の [CI run 52470850650](https://github.com/ssaattww/AsciiBlazor/actions/runs/52470850650) が成功した。.NET 10、Windows runner で Release アプリを直接起動し、従来の About の表示・非表示、サンプルボタンの操作、変換後の日本語文書名と節名の表示を確認した。Edge で製品と同じモジュールから生成した HTML の DOM も8項目合格。
+- オフライン相当の確認: 別担当が Linux で製品モジュールを再実行し、通信 API を拒否した条件で通信試行0回、8項目合格、負対照1項目検出。Windows の実操作試験はネットワークを物理切断していないため、通信の完全遮断下での Windows 実アプリ起動は未確認。変換モジュールとサンプルは同梱し、実行時に Node/npm や CDN を使用しない。
+- 通常レビュー: 対象14ファイルと配布物の整合性・MITライセンスを確認し、製品コードの必須修正0件。FA780 での個別 GUI 操作は未実施。
 
 [配布元と固定版の照合値](../src/AsciiBlazor/wwwroot/vendor/asciidoctor-4.4.0/NOTICE.txt)。
 今回の入力はアプリ同梱のサンプルに限定する。利用者が指定したファイルの読み込みは TASK-004 で扱う。
