@@ -18,6 +18,17 @@ public static class AppSmokeInput
     public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
     [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr window, out RECT rect);
     [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr window, ref POINT point);
+    [StructLayout(LayoutKind.Sequential)]
+    public struct GUITHREADINFO {
+        public uint cbSize, flags;
+        public IntPtr hwndActive, hwndFocus, hwndCapture, hwndMenuOwner, hwndMoveSize, hwndCaret;
+        public RECT rcCaret;
+    }
+    [DllImport("user32.dll")] private static extern bool GetGUIThreadInfo(uint thread, ref GUITHREADINFO info);
+    public static IntPtr ForegroundFocus() {
+        var info = new GUITHREADINFO { cbSize = (uint)Marshal.SizeOf<GUITHREADINFO>() };
+        return GetGUIThreadInfo(0, ref info) ? info.hwndFocus : IntPtr.Zero;
+    }
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr window, uint command);
     [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr window, uint flags);
@@ -85,9 +96,9 @@ function Find-VisibleName {
 }
 
 function Click-VisibleButton {
-    param([System.Windows.Automation.AutomationElement]$Button)
+    param([System.Windows.Automation.AutomationElement]$Button, [switch]$Pointer)
     $pattern = $null
-    if ($Button.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) {
+    if (-not $Pointer -and $Button.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) {
         Write-Host "Invoking owned UIA button: $($Button.Current.Name)."
         $pattern.Invoke()
         return
@@ -111,6 +122,16 @@ function Click-VisibleButton {
     [AppSmokeInput]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
     [AppSmokeInput]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
     Write-Host "Clicked owned native button at $($point.X),$($point.Y)."
+}
+
+function Open-MenuCommand([string]$Menu, [string]$Command) {
+    $menuButton = Wait-Until -Description "Menu: $Menu" -Condition { Find-VisibleName $Menu }
+    Click-VisibleButton $menuButton
+    $item = Wait-Until -Description "Menu item: $Command" -Condition {
+        $candidate = Find-VisibleName $Command
+        if ($candidate -and $candidate.Current.IsEnabled) { $candidate }
+    }
+    Click-VisibleButton $item
 }
 
 $path = (Resolve-Path -LiteralPath $ExePath).Path
@@ -142,15 +163,17 @@ try {
     }
     if ($window.Current.Name -ne 'AsciiBlazor') { throw "Unexpected window title: $($window.Current.Name)" }
     Write-Host 'PASS: native AsciiBlazor window opened.'
-    $button = Wait-Until -Description 'Blazor About button rendered' -Condition { Find-VisibleName 'AsciiBlazor について' }
-    if ($button.Current.ControlType -ne [System.Windows.Automation.ControlType]::Button) { throw 'About control is not a button.' }
-    Write-Host 'PASS: actual Blazor button is visible.'
+    foreach ($label in @('ファイル', '表示', '挿入', '設定', 'ヘルプ')) {
+        $null = Wait-Until -Description "Visible menu: $label" -Condition { Find-VisibleName $label }
+    }
+    if (Find-VisibleName 'GitHub 認証設定') { throw 'GitHub settings must be inside the menu.' }
+    if (Find-VisibleName '文書を開く') { throw 'File command must be inside the menu.' }
+    Write-Host 'PASS: five menu headings are visible, commands are contained in the menus.'
     if (Find-VisibleName 'アプリケーション情報') { throw 'About content was initially visible.' }
-    Click-VisibleButton $button
+    Open-MenuCommand 'ヘルプ' 'AsciiBlazor について'
     $null = Wait-Until -Description 'About information visible' -Condition { Find-VisibleName 'アプリケーション情報' }
     Write-Host 'PASS: Clicking About displayed application information.'
-    $button = Find-VisibleName 'AsciiBlazor について'
-    Click-VisibleButton $button
+    Open-MenuCommand 'ヘルプ' 'AsciiBlazor について'
     $null = Wait-Until -Description 'About information hidden' -Condition { -not (Find-VisibleName 'アプリケーション情報') }
     Write-Host 'PASS: Clicking About again hid application information.'
 

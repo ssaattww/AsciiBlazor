@@ -75,3 +75,62 @@ section h2 { margin: 0 0 .25rem; font-size: 1rem; }
     padding: .6rem;
     box-sizing: border-box;
 }
+
+.app-menu {
+    display: flex;
+    flex: 0 0 auto;
+    align-items: center;
+    gap: .125rem;
+    background: #eef1f5;
+    border-bottom: 1px solid #d6deea;
+    margin: -.25rem -.25rem 0;
+    padding: 0 .25rem;
+    min-width: 0;
+    position: relative;
+    z-index: 3;
+}
+.app-menu .document-name {
+    margin-inline-start: auto;
+    font-size: .9rem;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
+}
+.menu-group { position: relative; flex: 0 0 auto; }
+.app-menu button {
+    background: transparent;
+    color: inherit;
+    border-radius: 0;
+    padding: .3rem .55rem;
+}
+.app-menu button:hover, .app-menu button[aria-expanded="true"] { background: #dce5f0; }
+.app-menu button:disabled { color: #9299a2; }
+.menu-dropdown {
+    position: absolute;
+    inset-block-start: 100%;
+    inset-inline-start: 0;
+    min-width: 10rem;
+    max-width: calc(100vw - .5rem);
+    background: white;
+    border: 1px solid #c4cfdb;
+    box-shadow: 0 .25rem .65rem #23334733;
+    padding: .15rem 0;
+}
+.menu-dropdown button { text-align: start; display: block; width: 100%; white-space: nowrap; }
+.menu-backdrop { position: fixed; inset: 0; z-index: 2; }
+.document-toolbar:empty { display: none; }
+.source-editor {
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    box-sizing: border-box;
+    resize: none;
+    border: 1px solid #d6deea;
+    padding: .6rem;
+    background: white;
+    color: inherit;
+    font: 1rem/1.5 Consolas, "Yu Gothic UI", monospace;
+    tab-size: 4;
+}
+.menu-group:nth-last-of-type(-n+2) .menu-dropdown { inset-inline-start: auto; inset-inline-end: 0; }

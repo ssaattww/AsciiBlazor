@@ -4,28 +4,114 @@
 @using AsciiBlazor.Preview
 @inject IJSRuntime JS
 @inject IEnumerable<QuotePlugin> Plugins
+@inject DocumentCloseGuard CloseGuard
 
-<div class="document-toolbar">
-    <button type="button" @onclick="OpenAsync" disabled="@busy">文書を開く</button>
-    @if (preview is not null)
+<nav class="app-menu" aria-label="メニューバー" @onkeydown="HandleMenuKeyAsync">
+    <div class="menu-group">
+        <button @ref="fileMenu" class="menu-title" type="button" disabled="@busy" aria-expanded="@Expanded(Menu.File)" @onclick="() => ToggleMenu(Menu.File)">ファイル</button>
+        @if (menu == Menu.File)
+        {
+            <div class="menu-dropdown">
+                <button type="button" @onclick="OpenAsync" disabled="@busy">文書を開く</button>
+                <button type="button" @onclick="SaveFromMenuAsync" disabled="@(busy || !Dirty)">文書を保存</button>
+                <button type="button" @onclick="BeginExport" disabled="@(busy || preview is null || editing)">HTML として保存</button>
+            </div>
+        }
+    </div>
+    <div class="menu-group">
+        <button @ref="viewMenu" class="menu-title" type="button" disabled="@busy" aria-expanded="@Expanded(Menu.View)" @onclick="() => ToggleMenu(Menu.View)">表示</button>
+        @if (menu == Menu.View)
+        {
+            <div class="menu-dropdown">
+                <button type="button" @onclick="EnterSource" disabled="@(busy || buffer is null || editing)">ソース表示</button>
+                <button type="button" @onclick="ShowPreviewAsync" disabled="@(busy || !editing)">文書のプレビュー</button>
+            </div>
+        }
+    </div>
+    <div class="menu-group">
+        <button @ref="insertMenu" class="menu-title" type="button" disabled="@busy" aria-expanded="@Expanded(Menu.Insert)" @onclick="() => ToggleMenu(Menu.Insert)">挿入</button>
+        @if (menu == Menu.Insert)
+        {
+            <div class="menu-dropdown">
+                <button type="button" @onclick="() => ShowPanel(Panel.Quote)" disabled="@(busy || buffer is null || editing || Dirty)">コード引用</button>
+            </div>
+        }
+    </div>
+    <div class="menu-group">
+        <button @ref="settingsMenu" class="menu-title" type="button" disabled="@busy" aria-expanded="@Expanded(Menu.Settings)" @onclick="() => ToggleMenu(Menu.Settings)">設定</button>
+        @if (menu == Menu.Settings)
+        {
+            <div class="menu-dropdown"><button type="button" disabled="@busy" @onclick="() => ShowPanel(Panel.Settings)">引用元の設定</button></div>
+        }
+    </div>
+    <div class="menu-group">
+        <button @ref="helpMenu" class="menu-title" type="button" disabled="@busy" aria-expanded="@Expanded(Menu.Help)" @onclick="() => ToggleMenu(Menu.Help)">ヘルプ</button>
+        @if (menu == Menu.Help)
+        {
+            <div class="menu-dropdown"><button type="button" disabled="@busy" @onclick="() => ShowPanel(Panel.About)">AsciiBlazor について</button></div>
+        }
+    </div>
+    @if (buffer is not null)
     {
-        <strong class="document-name">@Path.GetFileName(path)</strong>
-        <HtmlExport @key="(documentGeneration, path)" DocumentPath="@path" Html="@preview" RequiresWarning="@requiresExportWarning" Disabled="@busy" />
+        <strong class="document-name">@Path.GetFileName(path)@(Dirty ? " *" : "")</strong>
+    }
+</nav>
+@if (menu != Menu.None)
+{
+    <div class="menu-backdrop" @onclick="CloseMenu" aria-hidden="true"></div>
+}
+<div class="document-toolbar">
+    @if (!editing && preview is not null)
+    {
+        <HtmlExport @ref="export" @key="(documentGeneration, path)" DocumentPath="@path" Html="@preview" RequiresWarning="@requiresExportWarning" Disabled="@busy" ShowLauncher="false" />
+    }
+    @if (panel == Panel.Quote)
+    {
         <QuotePluginOutlet @key="documentGeneration" Context="ComposerContext()" />
     }
-    @Tools
+    @if (panel == Panel.Settings)
+    {
+        <QuotePluginOutlet />
+    }
+    @if (panel == Panel.About)
+    {
+        <section aria-label="アプリケーション情報">
+            <h2>アプリケーション情報</h2>
+            <p>.NET MAUI / Blazor Hybrid</p>
+            <p>「ファイル → 文書を開く」から AsciiDoc 文書を選択できます。</p>
+        </section>
+    }
+    @if (panel != Panel.None)
+    {
+        <button type="button" disabled="@busy" @onclick="ClosePanel">パネルを閉じる</button>
+    }
     @if (draft is not null)
     {
         <p>固定した引用元：<code>@draft.Quote.Target</code>（@draft.Quote.Selector=@draft.Quote.Value）</p>
         <pre aria-label="保存するコード">@draft.Excerpt</pre>
-        <button type="button" @onclick="SaveAsync" disabled="@busy">文書末尾に引用を保存</button>
+        <button type="button" @onclick="SaveQuoteAsync" disabled="@busy">文書末尾に引用を保存</button>
+    }
+    @if (confirmOpen)
+    {
+        <section aria-label="未保存の変更">
+            <p>未保存の変更があります。別の文書を開く前に選択してください。</p>
+            <button type="button" @onclick="() => OpenConfirmedAsync(true)" disabled="@busy">保存して開く</button>
+            <button type="button" @onclick="() => OpenConfirmedAsync(false)" disabled="@busy">変更を破棄して開く</button>
+            <button type="button" @onclick="() => confirmOpen = false" disabled="@busy">開くのを取り消す</button>
+        </section>
     }
     @if (notice is not null)
     {
         <p role="status">@notice</p>
     }
 </div>
-@if (preview is not null)
+@if (editing && buffer is not null)
+{
+    <article class="document-panel" aria-label="選択した文書">
+        <textarea class="source-editor" aria-label="AsciiDoc ソース" spellcheck="false" value="@buffer.Text" @oninput="UpdateSource" disabled="@busy"></textarea>
+    </article>
+}
+else if (preview is not null)
 {
     <article class="document-panel" aria-label="選択した文書">
         <iframe class="document-frame" title="文書のプレビュー" sandbox="" referrerpolicy="no-referrer" srcdoc="@preview"></iframe>
@@ -33,24 +119,71 @@
 }
 
 @code {
-    [Parameter] public RenderFragment? Tools { get; set; }
-
-    private bool busy, requiresExportWarning;
+    private enum Menu { None, File, View, Insert, Settings, Help }
+    private enum Panel { None, Quote, Settings, About }
+    private Menu menu;
+    private Panel panel;
+    private ElementReference fileMenu, viewMenu, insertMenu, settingsMenu, helpMenu;
+    private HtmlExport? export;
+    private bool busy { get => CloseGuard.IsBusy; set => CloseGuard.IsBusy = value; }
+    private bool requiresExportWarning, editing, confirmOpen;
+    private bool Dirty => buffer?.IsDirty == true;
+    private DocumentEditBuffer? buffer;
     private int quoteCount;
-    private string path = "", source = "";
+    private string path = "";
     private int documentGeneration;
     private string? notice, preview;
     private sealed record Draft(QuoteRequest Quote, string Suffix, string Html, string Excerpt, bool RequiresWarning);
     private Draft? draft;
 
-    private QuoteComposerContext ComposerContext() =>
-        new(busy, () => InvokeAsync(() => { draft = null; StateHasChanged(); }), PreviewAsync);
-
-    /// <summary>Windows のファイル選択画面から文書を読み、変換に成功した時点で表示を切り替えます。</summary>
-    /// <returns>選択とプレビューの更新が完了するまでのタスク。</returns>
-    private async Task OpenAsync()
+    private string Expanded(Menu target) => (menu == target).ToString().ToLowerInvariant();
+    private void ToggleMenu(Menu target) { if (!busy) menu = menu == target ? Menu.None : target; }
+    private void CloseMenu() => menu = Menu.None;
+    private async Task HandleMenuKeyAsync(KeyboardEventArgs args)
+    {
+        if (args.Key != "Escape" || menu == Menu.None) return;
+        var button = menu switch { Menu.File => fileMenu, Menu.View => viewMenu, Menu.Insert => insertMenu, Menu.Settings => settingsMenu, _ => helpMenu };
+        CloseMenu();
+        await button.FocusAsync();
+    }
+    private void ShowPanel(Panel target)
     {
         if (busy) return;
+        CloseMenu();
+        if (panel == target) ClosePanel();
+        else { panel = target; draft = null; }
+    }
+    private void ClosePanel() { if (!busy) ResetPanel(); }
+    private void ResetPanel() { panel = Panel.None; draft = null; }
+    private void BeginExport()
+    {
+        if (busy) return;
+        CloseMenu();
+        ClosePanel();
+        export?.Begin();
+    }
+
+    private QuoteComposerContext ComposerContext() =>
+        new(busy || Dirty || editing, () => InvokeAsync(() => { if (!busy) { draft = null; StateHasChanged(); } }), PreviewAsync);
+
+    private async Task OpenAsync()
+    {
+        CloseMenu();
+        if (busy) return;
+        if (Dirty) { confirmOpen = true; return; }
+        await OpenFileAsync();
+    }
+
+    private async Task OpenConfirmedAsync(bool save)
+    {
+        if (busy) return;
+        if (save && !await SaveDocumentAsync()) return;
+        confirmOpen = false;
+        await OpenFileAsync();
+    }
+
+    private async Task OpenFileAsync()
+    {
         busy = true;
         notice = null;
         try
@@ -71,8 +204,10 @@
             using var reader = new StreamReader(stream, new UTF8Encoding(false, true), detectEncodingFromByteOrderMarks: false);
             var next = await reader.ReadToEndAsync();
             var rendered = await RenderAsync(picked.FullPath, next);
-            (path, source, preview, quoteCount, requiresExportWarning) = (picked.FullPath, next, rendered.Html, rendered.Count, rendered.RequiresWarning);
-            draft = null;
+            (path, buffer, preview, quoteCount, requiresExportWarning) = (picked.FullPath, new(next), rendered.Html, rendered.Count, rendered.RequiresWarning);
+            editing = false;
+            CloseGuard.IsDirty = false;
+            ResetPanel();
             documentGeneration++;
         }
         catch (OperationCanceledException) { notice = "文書の選択を取り消しました。"; }
@@ -82,17 +217,76 @@
         finally { busy = false; }
     }
 
+    private void EnterSource()
+    {
+        CloseMenu();
+        if (busy || buffer is null) return;
+        editing = true;
+        ClosePanel();
+        notice = null;
+    }
+
+    private void UpdateSource(ChangeEventArgs args)
+    {
+        if (busy || !editing || buffer is null) return;
+        buffer.Update(args.Value?.ToString() ?? "");
+        CloseGuard.IsDirty = buffer.IsDirty;
+    }
+
+    private async Task ShowPreviewAsync()
+    {
+        CloseMenu();
+        if (busy || buffer is null || !editing) return;
+        busy = true;
+        try
+        {
+            var rendered = await RenderAsync(path, buffer.Current);
+            (preview, quoteCount, requiresExportWarning) = (rendered.Html, rendered.Count, rendered.RequiresWarning);
+            (editing, notice) = (false, null);
+            documentGeneration++;
+        }
+        catch (Exception) { notice = "AsciiDoc の変換に失敗しました。編集内容を保持しています。"; }
+        finally { busy = false; }
+    }
+
+    private async Task SaveFromMenuAsync()
+    {
+        CloseMenu();
+        await SaveDocumentAsync();
+    }
+
+    private async Task<bool> SaveDocumentAsync()
+    {
+        if (busy || buffer is null) return false;
+        if (!buffer.IsDirty) return true;
+        busy = true;
+        try
+        {
+            var rendered = await RenderAsync(path, buffer.Current);
+            await buffer.SaveAsync(path);
+            (preview, quoteCount, requiresExportWarning) = (rendered.Html, rendered.Count, rendered.RequiresWarning);
+            CloseGuard.IsDirty = false;
+            notice = "文書を保存しました。";
+            documentGeneration++;
+            return true;
+        }
+        catch (InvalidDataException ex) { notice = ex.Message; }
+        catch (Exception) { notice = "文書を保存できませんでした。編集内容を保持しています。"; }
+        finally { busy = false; }
+        return false;
+    }
+
     private async Task PreviewAsync(Func<Task<QuoteRequest>> resolve)
     {
-        if (busy || preview is null) return;
+        if (busy || buffer is null || preview is null || editing || Dirty) return;
         busy = true;
         (draft, notice) = (null, null);
         try
         {
             StateHasChanged();
             var quote = await resolve();
-            var suffix = DocumentAppend.Block(quote, source);
-            var rendered = await RenderAsync(path, source + suffix, quote);
+            var suffix = DocumentAppend.Block(quote, buffer.Current);
+            var rendered = await RenderAsync(path, buffer.Current + suffix, quote);
             draft = new(quote, suffix, rendered.Html, rendered.Excerpt!, rendered.RequiresWarning);
         }
         catch (InvalidDataException ex) { notice = ex.Message; }
@@ -104,16 +298,16 @@
         finally { busy = false; StateHasChanged(); }
     }
 
-    private async Task SaveAsync()
+    private async Task SaveQuoteAsync()
     {
-        if (busy || draft is null) return;
+        if (busy || draft is not { } savedDraft || buffer is not { } savedBuffer || editing || Dirty) return;
         busy = true;
         try
         {
-            await DocumentAppend.SaveAsync(path, source, draft.Suffix);
-            source += draft.Suffix;
-            preview = draft.Html;
-            requiresExportWarning = draft.RequiresWarning;
+            await DocumentAppend.SaveAsync(path, savedBuffer.Original, savedDraft.Suffix);
+            buffer = new(savedBuffer.Original + savedDraft.Suffix);
+            preview = savedDraft.Html;
+            requiresExportWarning = savedDraft.RequiresWarning;
             quoteCount++;
             (draft, notice) = (null, "固定した引用を文書末尾に保存しました。");
             documentGeneration++;
