@@ -7,10 +7,10 @@ const elements = new Set(('h1 h2 h3 h4 h5 h6 p div span strong b em i del mark s
 const discarded = new Set('script style template head base meta link noscript'.split(' '));
 const css = 'body{font:1rem/1.5 system-ui,sans-serif;color:#233347;overflow-wrap:anywhere}' +
     'pre{background:#f1f4f8;padding:.6rem;overflow:auto}table{border-collapse:collapse}' +
-    'th,td{border:1px solid #aab7c7;padding:.25rem .6rem}li p,td p{margin:0}';
-const policy = "default-src 'none'; base-uri 'none'; form-action 'none'; style-src 'unsafe-inline'";
+    'th,td{border:1px solid #aab7c7;padding:.25rem .6rem}li p,td p{margin:0}img{max-width:100%}';
+const policy = "default-src 'none'; base-uri 'none'; form-action 'none'; style-src 'unsafe-inline'; img-src data:";
 
-function copyStructure(input, output) {
+function copyStructure(input, output, images) {
     for (const node of input.childNodes) {
         if (node.nodeType === Node.TEXT_NODE) {
             output.append(document.createTextNode(node.data));
@@ -20,9 +20,17 @@ function copyStructure(input, output) {
         const tag = node.localName;
         if (node.namespaceURI !== 'http://www.w3.org/1999/xhtml' || discarded.has(tag)) continue;
         if (tag === 'img') {
-            output.append(document.createTextNode('［画像は後続対応: ' + (node.getAttribute('alt') || '画像') + '］'));
+            const alt = node.getAttribute('alt') || '画像';
+            const placeholder = document.createElement('span');
+            output.append(placeholder);
+            if (images.length < 128) {
+                images.push({ placeholder, alt, target: node.getAttribute('src') || '',
+                    width: node.getAttribute('width'), height: node.getAttribute('height') });
+            } else {
+                placeholder.textContent = '［' + alt + ': 文書内の画像数が上限（128件）を超えています。］';
+            }
         } else if (tag === 'a') {
-            copyStructure(node, output);
+            copyStructure(node, output, images);
             output.append(document.createTextNode('［参照先の読み込みは後続対応］'));
         } else if (elements.has(tag)) {
             const element = document.createElement(tag);
@@ -36,7 +44,7 @@ function copyStructure(input, output) {
                 if (["1", "a", "A", "i", "I"].includes(node.type)) element.type = node.type;
                 if (node.reversed) element.reversed = true;
             }
-            copyStructure(node, element);
+            copyStructure(node, element, images);
             output.append(element);
         } else {
             output.append(document.createTextNode('［未対応の要素］'));
@@ -44,14 +52,37 @@ function copyStructure(input, output) {
     }
 }
 
-export async function convertDocument(source) {
+export async function prepareDocument(source) {
     const html = await convert(source, { safe: 'secure', standalone: false, attributes: { showtitle: '' } });
     // template は非活性。取得したノードをライブ文書へ移さず、許可した要素を新規作成する。
     const input = document.createElement('template');
     input.innerHTML = html;
     const clean = document.createElement('div');
-    copyStructure(input.content, clean);
-    return '<!doctype html><html lang="ja"><head><meta charset="utf-8">' +
+    const images = [];
+    copyStructure(input.content, clean, images);
+    return {
+        imageTargets: () => images.map(image => image.target),
+        async render(results) {
+            for (const [index, image] of images.entries()) {
+                const value = results[index];
+                let reason = value || '画像ファイルを取得できません。';
+                if (value && /^data:image\/(?:svg\+xml|png|jpeg);base64,/.test(value)) {
+                    const element = new Image();
+                    element.alt = image.alt;
+                    element.src = value;
+                    try {
+                        await element.decode();
+                        for (const key of ['width', 'height'])
+                            if (/^[1-9]\d{0,3}$/.test(image[key])) element[key] = Number(image[key]);
+                        image.placeholder.replaceWith(element);
+                        continue;
+                    } catch { reason = '画像の内容を表示できません。'; }
+                }
+                image.placeholder.textContent = '［' + image.alt + ': ' + reason + '］';
+            }
+            return '<!doctype html><html lang="ja"><head><meta charset="utf-8">' +
         '<meta http-equiv="Content-Security-Policy" content="' + policy + '"><style>' + css +
         '</style></head><body>' + clean.innerHTML + '</body></html>';
+        }
+    };
 }

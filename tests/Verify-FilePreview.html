@@ -9,7 +9,7 @@ window.addEventListener("unhandledrejection", e => { document.querySelector("out
 const result = document.querySelector('output');
 result.textContent = "RUNNING";
 try {
-    const { convertDocument } = await import('../src/AsciiBlazor/wwwroot/js/file-preview.js');
+    const { prepareDocument } = await import('../src/AsciiBlazor/wwwroot/js/file-preview.js');
     const input = `= 選択文書
 :対象: 日本語
 
@@ -53,7 +53,9 @@ include::unloaded.adoc[]
 <form><input type="hidden" value="discarded"></form>
 <ol start="4" reversed type="A"><li>逆順</li></ol>
 ++++`;
-    const preview = await convertDocument(input);
+    const prepared = await prepareDocument(input);
+    if (JSON.stringify(prepared.imageTargets()) !== JSON.stringify(['unloaded.png'])) throw Error('imageTargets');
+    const preview = await prepared.render([]);
     // template is inert. Inspect only the reconstructed markup; never activate fixture input.
     const body = document.createElement('template');
     body.innerHTML = preview;

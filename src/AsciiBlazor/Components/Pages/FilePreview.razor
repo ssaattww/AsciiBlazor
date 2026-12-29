@@ -1,6 +1,7 @@
 @using Microsoft.Maui.Devices
 @using Microsoft.Maui.Storage
 @using System.Text
+@using AsciiBlazor.Preview
 @inject IJSRuntime JS
 
 <button type="button" @onclick="OpenAsync" disabled="@busy">文書を開く</button>
@@ -54,7 +55,13 @@
             using var reader = new StreamReader(stream, new UTF8Encoding(false, true), detectEncodingFromByteOrderMarks: false);
             var source = await reader.ReadToEndAsync();
             await using var module = await JS.InvokeAsync<IJSObjectReference>("import", "./js/file-preview.js");
-            var next = await module.InvokeAsync<string>("convertDocument", source.TrimStart('\uFEFF'));
+            await using var document = await module.InvokeAsync<IJSObjectReference>("prepareDocument", source.TrimStart('\uFEFF'));
+            var targets = await document.InvokeAsync<string[]>("imageTargets");
+            var images = new DocumentImages(picked.FullPath);
+            var results = new List<string>();
+            foreach (var target in targets)
+                results.Add(await images.ReadAsync(target));
+            var next = await document.InvokeAsync<string>("render", results);
             (filename, preview) = (picked.FileName, next);
         }
         catch (OperationCanceledException) { notice = "文書の選択を取り消しました。"; }
