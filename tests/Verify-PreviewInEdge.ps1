@@ -5,6 +5,7 @@ $edge = Join-Path ${env:ProgramFiles(x86)} 'Microsoft/Edge/Application/msedge.ex
 # Poll the actual output element rather than racing --dump-dom against module evaluation.
 foreach ($fixture in @('Verify-SamplePreview.html', 'Verify-FilePreview.html')) {
     $profile = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString('N'))
+    $null = [IO.Directory]::CreateDirectory($profile)
     $uri = [uri](Join-Path $PSScriptRoot $fixture)
     $browser = Start-Process -FilePath $edge -ArgumentList @(
         '--headless', '--disable-extensions', '--disable-background-networking', '--allow-file-access-from-files',
@@ -21,13 +22,17 @@ foreach ($fixture in @('Verify-SamplePreview.html', 'Verify-FilePreview.html')) 
         $port = [int](Get-Content -LiteralPath $portFile)[0]
         do {
             $timeout.Token.ThrowIfCancellationRequested()
-            $page = @(Invoke-RestMethod "http://127.0.0.1:$port/json/list" -TimeoutSec 3) |
-                Where-Object { $_.type -eq 'page' -and $_.url -eq $uri.AbsoluteUri } |
-                Select-Object -First 1
+            $targets = Invoke-RestMethod "http://127.0.0.1:$port/json/list" -TimeoutSec 3
+            $matches = @(foreach ($target in $targets) {
+                if ($target.type -eq "page" -and $target.url -eq $uri.AbsoluteUri -and
+                    $target.webSocketDebuggerUrl -is [string]) { $target }
+            })
+            if ($matches.Count -gt 1) { throw "Several DevTools pages match the isolated fixture." }
+            $page = if ($matches.Count -eq 1) { $matches[0] } else { $null }
             if (!$page) { Start-Sleep -Milliseconds 250 }
         } until ($page)
         $ws = [uri]$page.webSocketDebuggerUrl
-        if ($ws.Host -ne '127.0.0.1' -or $ws.Port -ne $port) { throw 'Unexpected DevTools endpoint.' }
+        if ($ws.Scheme -ne 'ws' -or $ws.Host -ne '127.0.0.1' -or $ws.Port -ne $port) { throw 'Unexpected DevTools endpoint.' }
         $socket.ConnectAsync($ws, $timeout.Token).GetAwaiter().GetResult()
         $requestId = 0
         $last = ''
@@ -62,6 +67,11 @@ foreach ($fixture in @('Verify-SamplePreview.html', 'Verify-FilePreview.html')) 
         $timeout.Dispose()
         $socket.Dispose()
         $browser.Refresh()
-        if (!$browser.HasExited) { $browser.Kill(); $browser.WaitForExit() }
+        if (!$browser.HasExited) { $browser.Kill($true); $browser.WaitForExit() }
+        # Remove only the unique profile created by this iteration. The runner
+        # also discards its temporary directory if a browser file is still locked.
+        try { [IO.Directory]::Delete($profile, $true) }
+        catch [IO.IOException] { Write-Warning "Temporary Edge profile remains locked." }
+        catch [UnauthorizedAccessException] { Write-Warning "Temporary Edge profile remains inaccessible." }
     }
 }

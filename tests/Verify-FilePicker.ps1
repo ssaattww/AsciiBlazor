@@ -25,10 +25,9 @@ function Get-OwnedOpenDialog {
         Write-Host "Picker candidate: app=$AppHandle appPid=$($process.Id) hwnd=$handle nativePid=$pidOfDialog uiaPid=$($dialog.Current.ProcessId) uiaParent=$parentHandle owner=$owner rootOwner=$rootOwner child=$child visible=$visible offscreen=$($dialog.Current.IsOffscreen) control=$($dialog.Current.ControlType.ProgrammaticName) GetDlgItem1=$([AppSmokeInput]::GetDlgItem($handle, 1)) GetDlgItem2=$([AppSmokeInput]::GetDlgItem($handle, 2))"
         if ($pidOfDialog -eq 0 -or $dialog.Current.IsOffscreen -or -not $visible -or
             $dialog.Current.ControlType -ne [System.Windows.Automation.ControlType]::Window) { continue }
-        # Windows picker can be hosted by the operating system. Its ownership is proven by
-        # the exact app UIA parent observed on the runner, or by native owner/child linkage.
-        if ($parentHandle -ne $AppHandle.ToInt64() -and
-            $owner -ne $AppHandle -and $rootOwner -ne $AppHandle -and -not $child) { continue }
+        # The four successful picker operations used OS broker processes with the app
+        # as both UIA parent and native owner. Require native ownership as well as the scoped search.
+        if ($owner -ne $AppHandle -and $rootOwner -ne $AppHandle -and -not $child) { continue }
         if (!$open -or !$cancel -or $open.Current.ClassName -ne 'Button' -or $cancel.Current.ClassName -ne 'Button') { continue }
         Write-Host 'Owned native picker and its Open/Cancel controls identified.'
         return $dialog
@@ -36,6 +35,13 @@ function Get-OwnedOpenDialog {
 }
 function Find-DialogControl($Root, $Property, $Value) {
     $condition = [System.Windows.Automation.PropertyCondition]::new($Property, $Value)
+    $Root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
+}
+
+function Find-FilenameControl($Root, [string]$ClassName) {
+    $condition = [System.Windows.Automation.AndCondition]::new(
+        [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ClassNameProperty, $ClassName),
+        [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::AutomationIdProperty, "1148"))
     $Root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
 }
 
@@ -61,15 +67,15 @@ function Use-FilePicker([string]$Fixture) {
     Click-VisibleButton $button
     $dialog = Wait-Until -Description 'Native picker owned by test app' -Condition { Get-OwnedOpenDialog }
     $handle = [IntPtr]$dialog.Current.NativeWindowHandle
-    $class = [System.Windows.Automation.AutomationElement]::ClassNameProperty
     if ($Fixture) {
         # Only the filename ComboBoxEx32 edit observed in CI, never the Search edit.
         $field = Wait-Until -Description 'Native picker filename entry' -Condition {
-            $container = Find-DialogControl $dialog $class 'ComboBoxEx32'
-            if ($container) { Find-DialogControl $container $class 'Edit' }
+            $container = Find-FilenameControl $dialog "ComboBoxEx32"
+            if ($container) { Find-FilenameControl $container "Edit" }
         }
         $fieldHandle = [IntPtr]$field.Current.NativeWindowHandle
         $field = Assert-OwnedNativeControl $handle $fieldHandle 'Edit'
+        if ($field.Current.AutomationId -ne "1148") { throw "Unexpected filename input ID." }
         $pattern = $null
         if ($field.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$pattern)) {
             $pattern.SetValue($Fixture)
