@@ -8,7 +8,7 @@
 
 <nav class="app-menu" aria-label="メニューバー" @onkeydown="HandleMenuKeyAsync">
     <div class="menu-group">
-        <button @ref="fileMenu" class="menu-title" type="button" aria-expanded="@Expanded(Menu.File)" @onclick="() => ToggleMenu(Menu.File)">ファイル</button>
+        <button @ref="fileMenu" class="menu-title" type="button" disabled="@busy" aria-expanded="@Expanded(Menu.File)" @onclick="() => ToggleMenu(Menu.File)">ファイル</button>
         @if (menu == Menu.File)
         {
             <div class="menu-dropdown">
@@ -19,7 +19,7 @@
         }
     </div>
     <div class="menu-group">
-        <button @ref="viewMenu" class="menu-title" type="button" aria-expanded="@Expanded(Menu.View)" @onclick="() => ToggleMenu(Menu.View)">表示</button>
+        <button @ref="viewMenu" class="menu-title" type="button" disabled="@busy" aria-expanded="@Expanded(Menu.View)" @onclick="() => ToggleMenu(Menu.View)">表示</button>
         @if (menu == Menu.View)
         {
             <div class="menu-dropdown">
@@ -29,7 +29,7 @@
         }
     </div>
     <div class="menu-group">
-        <button @ref="insertMenu" class="menu-title" type="button" aria-expanded="@Expanded(Menu.Insert)" @onclick="() => ToggleMenu(Menu.Insert)">挿入</button>
+        <button @ref="insertMenu" class="menu-title" type="button" disabled="@busy" aria-expanded="@Expanded(Menu.Insert)" @onclick="() => ToggleMenu(Menu.Insert)">挿入</button>
         @if (menu == Menu.Insert)
         {
             <div class="menu-dropdown">
@@ -38,17 +38,17 @@
         }
     </div>
     <div class="menu-group">
-        <button @ref="settingsMenu" class="menu-title" type="button" aria-expanded="@Expanded(Menu.Settings)" @onclick="() => ToggleMenu(Menu.Settings)">設定</button>
+        <button @ref="settingsMenu" class="menu-title" type="button" disabled="@busy" aria-expanded="@Expanded(Menu.Settings)" @onclick="() => ToggleMenu(Menu.Settings)">設定</button>
         @if (menu == Menu.Settings)
         {
-            <div class="menu-dropdown"><button type="button" @onclick="() => ShowPanel(Panel.Settings)">引用元の設定</button></div>
+            <div class="menu-dropdown"><button type="button" disabled="@busy" @onclick="() => ShowPanel(Panel.Settings)">引用元の設定</button></div>
         }
     </div>
     <div class="menu-group">
-        <button @ref="helpMenu" class="menu-title" type="button" aria-expanded="@Expanded(Menu.Help)" @onclick="() => ToggleMenu(Menu.Help)">ヘルプ</button>
+        <button @ref="helpMenu" class="menu-title" type="button" disabled="@busy" aria-expanded="@Expanded(Menu.Help)" @onclick="() => ToggleMenu(Menu.Help)">ヘルプ</button>
         @if (menu == Menu.Help)
         {
-            <div class="menu-dropdown"><button type="button" @onclick="() => ShowPanel(Panel.About)">AsciiBlazor について</button></div>
+            <div class="menu-dropdown"><button type="button" disabled="@busy" @onclick="() => ShowPanel(Panel.About)">AsciiBlazor について</button></div>
         }
     </div>
     @if (buffer is not null)
@@ -83,7 +83,7 @@
     }
     @if (panel != Panel.None)
     {
-        <button type="button" @onclick="ClosePanel">パネルを閉じる</button>
+        <button type="button" disabled="@busy" @onclick="ClosePanel">パネルを閉じる</button>
     }
     @if (draft is not null)
     {
@@ -137,7 +137,7 @@ else if (preview is not null)
     private Draft? draft;
 
     private string Expanded(Menu target) => (menu == target).ToString().ToLowerInvariant();
-    private void ToggleMenu(Menu target) => menu = menu == target ? Menu.None : target;
+    private void ToggleMenu(Menu target) { if (!busy) menu = menu == target ? Menu.None : target; }
     private void CloseMenu() => menu = Menu.None;
     private async Task HandleMenuKeyAsync(KeyboardEventArgs args)
     {
@@ -148,20 +148,23 @@ else if (preview is not null)
     }
     private void ShowPanel(Panel target)
     {
+        if (busy) return;
         CloseMenu();
         if (panel == target) ClosePanel();
         else { panel = target; draft = null; }
     }
-    private void ClosePanel() { panel = Panel.None; draft = null; }
+    private void ClosePanel() { if (!busy) ResetPanel(); }
+    private void ResetPanel() { panel = Panel.None; draft = null; }
     private void BeginExport()
     {
+        if (busy) return;
         CloseMenu();
         ClosePanel();
         export?.Begin();
     }
 
     private QuoteComposerContext ComposerContext() =>
-        new(busy || Dirty || editing, () => InvokeAsync(() => { draft = null; StateHasChanged(); }), PreviewAsync);
+        new(busy || Dirty || editing, () => InvokeAsync(() => { if (!busy) { draft = null; StateHasChanged(); } }), PreviewAsync);
 
     private async Task OpenAsync()
     {
@@ -204,7 +207,7 @@ else if (preview is not null)
             (path, buffer, preview, quoteCount, requiresExportWarning) = (picked.FullPath, new(next), rendered.Html, rendered.Count, rendered.RequiresWarning);
             editing = false;
             CloseGuard.IsDirty = false;
-            ClosePanel();
+            ResetPanel();
             documentGeneration++;
         }
         catch (OperationCanceledException) { notice = "文書の選択を取り消しました。"; }
@@ -297,14 +300,14 @@ else if (preview is not null)
 
     private async Task SaveQuoteAsync()
     {
-        if (busy || draft is null || buffer is null || editing || Dirty) return;
+        if (busy || draft is not { } savedDraft || buffer is not { } savedBuffer || editing || Dirty) return;
         busy = true;
         try
         {
-            await DocumentAppend.SaveAsync(path, buffer.Original, draft.Suffix);
-            buffer = new(buffer.Original + draft.Suffix);
-            preview = draft.Html;
-            requiresExportWarning = draft.RequiresWarning;
+            await DocumentAppend.SaveAsync(path, savedBuffer.Original, savedDraft.Suffix);
+            buffer = new(savedBuffer.Original + savedDraft.Suffix);
+            preview = savedDraft.Html;
+            requiresExportWarning = savedDraft.RequiresWarning;
             quoteCount++;
             (draft, notice) = (null, "固定した引用を文書末尾に保存しました。");
             documentGeneration++;
