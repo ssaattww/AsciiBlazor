@@ -35,6 +35,53 @@ internal static class SourceEditScenarios
             catch (FileNotFoundException) { }
             if (!buffer.IsDirty || Directory.GetFiles(folder.FullName).Length != 0)
                 throw new InvalidOperationException("Missing source save lost changes or left files.");
+            await File.WriteAllTextAsync(path, expected);
+            const string external = "別のエディタの更新";
+            string? recovery = null;
+            try
+            {
+                await buffer.SaveAsync(path, (temp, target, backup) =>
+                {
+                    // The other editor saves by rename after the initial check.
+                    string other = Path.Combine(folder.FullName, "other.tmp");
+                    File.WriteAllText(other, external);
+                    File.Move(other, target, overwrite: true);
+                    File.Replace(temp, target, backup);
+                    recovery = backup;
+                });
+                throw new InvalidOperationException("Concurrent rename was treated as an uncontested save.");
+            }
+            catch (InvalidDataException error) when (recovery is not null && error.Message.Contains(recovery)) { }
+            if (!buffer.IsDirty || await File.ReadAllTextAsync(recovery!) != external ||
+                !(await File.ReadAllBytesAsync(path)).SequenceEqual(encoding.GetBytes(buffer.Current)))
+                throw new InvalidOperationException("Concurrent rename lost the displaced or edited content.");
+            File.Delete(recovery!);
+
+            foreach (bool newerFileAppears in new[] { false, true })
+            {
+                await File.WriteAllBytesAsync(path, encoding.GetBytes(expected));
+                string? backupPath = null;
+                try
+                {
+                    await buffer.SaveAsync(path, (_, target, backup) =>
+                    {
+                        // Mimic a replacement failure after moving the original; preserve later writes.
+                        File.Move(target, backup);
+                        backupPath = backup;
+                        if (newerFileAppears) File.WriteAllText(target, external);
+                        throw new IOException("replacement interrupted");
+                    });
+                    throw new InvalidOperationException("Interrupted replacement was reported successful.");
+                }
+                catch (InvalidDataException error) when (!newerFileAppears || error.Message.Contains(backupPath!)) { }
+                if (!buffer.IsDirty ||
+                    !(await File.ReadAllBytesAsync(newerFileAppears ? backupPath! : path)).SequenceEqual(encoding.GetBytes(expected)) ||
+                    (newerFileAppears && await File.ReadAllTextAsync(path) != external) ||
+                    (!newerFileAppears && File.Exists(backupPath)))
+                    throw new InvalidOperationException("Interrupted save lost the original, edit, or concurrent file.");
+                if (newerFileAppears) File.Delete(backupPath!);
+            }
+            Console.WriteLine("PASS: concurrent rename retains displaced file and draft; interrupted replacement restores missing original and preserves later writes.");
             Console.WriteLine("PASS: source edit round trip, BOM and mixed newline preservation, undo, external change and missing source protection.");
         }
         finally { folder.Delete(true); }

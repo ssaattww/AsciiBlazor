@@ -29,18 +29,21 @@ internal sealed class DocumentEditBuffer(string original)
             text[prefix..(text.Length - suffix)].Replace("\n", newline) + body[end..];
     }
 
-    internal async Task SaveAsync(string path)
+    internal Task SaveAsync(string path) => SaveAsync(path, File.Replace);
+
+    internal async Task SaveAsync(string path, Action<string, string, string> replace)
     {
         if (!IsDirty) return;
         if (LocalDocumentPath.HasLink(path))
             throw new InvalidDataException("リンクを経由する文書には保存できません。");
+        var edited = Current;
         var temp = Path.Combine(Path.GetDirectoryName(path)!, $".asciiblazor-{Guid.NewGuid():N}.tmp");
         try
         {
             var encoding = new UTF8Encoding(false, true);
             await using (var output = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
-                await output.WriteAsync(encoding.GetBytes(Current));
+                await output.WriteAsync(encoding.GetBytes(edited));
                 output.Flush(flushToDisk: true);
             }
             // Hold the original open without sharing writes while checking and replacing it.
@@ -48,14 +51,52 @@ internal sealed class DocumentEditBuffer(string original)
             using var reader = new StreamReader(input, encoding, detectEncodingFromByteOrderMarks: false, leaveOpen: true);
             if (await reader.ReadToEndAsync() != Original)
                 throw new InvalidDataException("文書が外部で変更されました。編集内容を保持しています。別途内容を確認してください。");
-            File.Replace(temp, path, destinationBackupFileName: null);
-            Original = Current;
+            await ReplaceVerifiedAsync(temp, path, Original, encoding, replace);
+            Original = edited;
         }
         finally
         {
             if (File.Exists(temp)) File.Delete(temp);
         }
     }
+
+    private static async Task ReplaceVerifiedAsync(string temp, string path, string original, Encoding encoding,
+        Action<string, string, string> replace)
+    {
+        var backup = Path.ChangeExtension(temp, ".bak");
+        try
+        {
+            replace(temp, path, backup);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Some Windows replacement failures already moved the original to the backup.
+            if (!File.Exists(backup)) throw;
+            if (!File.Exists(path))
+            {
+                try { File.Move(backup, path, overwrite: false); }
+                catch (Exception recovery) when (recovery is IOException or UnauthorizedAccessException)
+                { throw RecoveryNotice(backup, recovery); }
+                throw new InvalidDataException("保存処理が中断したため元のファイルを復元しました。編集内容を保持しています。", ex);
+            }
+            throw RecoveryNotice(backup, ex);
+        }
+
+        // A different editor may rename a new file onto the path despite our open read handle.
+        // Verify the actual displaced version before discarding its recovery copy.
+        try
+        {
+            using var displaced = new StreamReader(backup, encoding, detectEncodingFromByteOrderMarks: false);
+            if (await displaced.ReadToEndAsync() != original)
+                throw RecoveryNotice(backup);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DecoderFallbackException)
+        { throw RecoveryNotice(backup, ex); }
+        File.Delete(backup);
+    }
+
+    private static InvalidDataException RecoveryNotice(string backup, Exception? error = null) =>
+        new($"保存中に文書の状態が変わりました。編集内容を保持しています。置換前のファイルを確認してください：{backup}", error);
 
     private static string Body(string value) => value.StartsWith('\uFEFF') ? value[1..] : value;
     private static string Normalize(string value) => value.Replace("\r\n", "\n").Replace('\r', '\n');
