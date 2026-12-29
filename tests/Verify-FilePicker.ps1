@@ -180,12 +180,47 @@ try {
     # (30x10 -> 31x11, 14x28 -> 15x29, 24x12 -> 25x13, 21x14 -> 22x15).
     # Check both dimensions with a two-pixel rounding allowance, not aspect ratio
     # or an accessible label alone. Edge checks decoded pixels separately.
+    function Scroll-OwnedPreview {
+        # Fallback for iframe images: Chromium's text range does not expose them.
+        # Send a wheel notch only within the visible part of the application's preview.
+        $frame = Find-VisibleName '文書のプレビュー'
+        if (!$frame -or $frame.Current.ControlType -ne [System.Windows.Automation.ControlType]::Document) { return }
+        $process.Refresh()
+        if ($process.MainWindowHandle -ne $AppHandle) { throw 'Unexpected app window before scrolling.' }
+        $root = [System.Windows.Automation.AutomationElement]::FromHandle($AppHandle)
+        $bounds = [System.Windows.Rect]::Intersect($frame.Current.BoundingRectangle, $root.Current.BoundingRectangle)
+        if ($bounds.IsEmpty -or $bounds.Width -lt 16 -or $bounds.Height -lt 16) { return }
+        $point = [AppSmokeInput+POINT]::new()
+        $point.X = [int]($bounds.Left + $bounds.Width / 2)
+        $point.Y = [int]($bounds.Top + $bounds.Height / 2)
+        $null = [AppSmokeInput]::SetForegroundWindow($AppHandle)
+        if ([AppSmokeInput]::GetForegroundWindow() -ne $AppHandle) { throw 'Cannot foreground the owned preview.' }
+        [uint32]$owner = 0
+        $null = [AppSmokeInput]::GetWindowThreadProcessId([AppSmokeInput]::WindowFromPoint($point), [ref]$owner)
+        $ownedPids = @($process.Id) + @(Get-CimInstance Win32_Process -Filter "Name = 'msedgewebview2.exe'" |
+            Where-Object { $_.CommandLine -like "*$userData*" } | ForEach-Object { $_.ProcessId })
+        if ($owner -notin $ownedPids) { throw 'Preview wheel point is outside the owned app.' }
+        if (![AppSmokeInput]::SetCursorPos($point.X, $point.Y)) { throw 'Cannot position the cursor over the preview.' }
+        [AppSmokeInput]::ScrollMouseWheelDown()
+        Write-Host "Scrolled the owned preview at $($point.X),$($point.Y), PID=$owner."
+    }
     function Assert-PaintedImage([string]$Name, [int]$Width, [int]$Height) {
         $dpi = [AppSmokeInput]::GetDpiForWindow($AppHandle)
         if ($dpi -eq 0) { throw 'Cannot determine the app window DPI.' }
         $scale = $dpi / 96.0
         $image = Wait-Until -Description "Decoded image: $Name ($Width x $Height at DPI $dpi)" -Condition {
             $item = Find-RevealedName $Name ([System.Windows.Automation.ControlType]::Image)
+            if (!$item) {
+                $condition = [System.Windows.Automation.AndCondition]::new(
+                    [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, $Name),
+                    [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Image))
+                foreach ($root in @(Get-AppRoots)) {
+                    if ($root.FindFirst([System.Windows.Automation.TreeScope]::Subtree, $condition)) {
+                        Scroll-OwnedPreview
+                        break
+                    }
+                }
+            }
             if ($item -and $item.Current.ControlType -eq [System.Windows.Automation.ControlType]::Image) {
                 $bounds = $item.Current.BoundingRectangle
                 Write-Host "Image: $Name UIA bounds x=$($bounds.X) y=$($bounds.Y) width=$($bounds.Width) height=$($bounds.Height). DPI=$dpi"
@@ -387,6 +422,14 @@ try {
     [IO.File]::WriteAllText($exportDoc, $manifest)
     $sourceHash = (Get-FileHash -LiteralPath $exportDoc).Hash
     $savedHtml = [IO.Path]::ChangeExtension($exportDoc, '.html')
+    # Earlier CI proved the correct rendered image exists below the initial viewport.
+    # Maximize just this test window for the composite document and confirmation form.
+    $process.Refresh()
+    if ($process.MainWindowHandle -ne $AppHandle) { throw 'Unexpected app window before maximizing.' }
+    $null = [AppSmokeInput]::ShowWindow($AppHandle, 3)
+    $null = Wait-Until -Description 'Owned app maximized' -Condition { [AppSmokeInput]::IsZoomed($AppHandle) }
+    $maximized = [System.Windows.Automation.AutomationElement]::FromHandle($AppHandle).Current.BoundingRectangle
+    Write-Host "Owned app maximized to $($maximized.Width) x $($maximized.Height)."
     Use-FilePicker $exportDoc
     Assert-PreviewText @('保存した本文。', 'SINGLE-TAG-VISIBLE', $oldLine) @('OMIT-', 'FIRST-TAG-VISIBLE')
     Assert-PaintedImage '赤い印' 30 10
