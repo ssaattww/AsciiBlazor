@@ -70,10 +70,11 @@ finally { exportDirectory.Delete(true); }
 
 const string visualSource = "\uFEFF= 原文\r\n\r\n同じ\n\n同じ\r\n\r\n----\n同じ\n----\n";
 VisualSlot[] slots = [new(0, "= ", "原文"), new(2, "", "同じ"), new(4, "", "同じ")];
-var visualResult = VisualTextEdits.Apply(visualSource, slots, [new(4, "本文。"), new(0, "新しい題名")]);
-if (visualResult != "\uFEFF= 新しい題名\r\n\r\n同じ\n\n本文。\r\n\r\n----\n同じ\n----\n") throw new Exception("Unedited bytes changed.");
+var visualResult = VisualTextEdits.Apply(visualSource, slots, [new(4, "𠮷田さんと𝟙"), new(0, "新しい題名")]);
+if (visualResult != "\uFEFF= 新しい題名\r\n\r\n同じ\n\n𠮷田さんと𝟙\r\n\r\n----\n同じ\n----\n") throw new Exception("Unedited bytes changed.");
 foreach (var rejected in new VisualTextEdit[][] {
     [new(7,"本文")], [new(4,"a"),new(4,"b")], [new(2,"a\nb")], [new(2,"include::file[]")], [new(0,"")],
+    [new(2,"\u0301a")], [new(2,"a😀")], [new(2,"a\uD800")],
 })
 {
     try { VisualTextEdits.Apply(visualSource, slots, rejected); throw new Exception("Invalid visual edit accepted."); }

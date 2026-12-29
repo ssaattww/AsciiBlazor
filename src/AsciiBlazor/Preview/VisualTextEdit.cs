@@ -1,5 +1,5 @@
+using System.Globalization;
 using System.Text;
-using System.Text.RegularExpressions;
 
 namespace AsciiBlazor.Preview;
 
@@ -7,10 +7,24 @@ internal sealed record VisualSlot(int Line, string Prefix, string Original);
 internal sealed record VisualTextEdit(int Line, string Text);
 internal sealed record VisualDocument(string Html, VisualSlot[] Slots);
 
-internal static partial class VisualTextEdits
+internal static class VisualTextEdits
 {
-    [GeneratedRegex(@"\A[\p{L}\p{N}（「『(][\p{L}\p{M}\p{N} （）「」『』()、。！？・，．,.!?]*\z")]
-    private static partial Regex PlainText();
+    private static bool IsPlainText(string text)
+    {
+        var first = true;
+        foreach (var rune in text.EnumerateRunes())
+        {
+            var allowed = Rune.IsLetter(rune) || Rune.IsNumber(rune)
+                || rune.Value is (int)'（' or (int)'「' or (int)'『' or (int)'(';
+            if (!first)
+                allowed = allowed || Rune.GetUnicodeCategory(rune) is UnicodeCategory.NonSpacingMark
+                    or UnicodeCategory.SpacingCombiningMark or UnicodeCategory.EnclosingMark
+                    || rune.IsBmp && " ）」』)、。！？・，．,.!?".Contains((char)rune.Value);
+            if (!allowed) return false;
+            first = false;
+        }
+        return !first && !text.EndsWith(' ');
+    }
 
     internal static string Apply(string source, IReadOnlyList<VisualSlot> slots, IReadOnlyList<VisualTextEdit> edits)
     {
@@ -21,7 +35,7 @@ internal static partial class VisualTextEdits
         {
             if (!available.ContainsKey(edit.Line) || !pending.TryAdd(edit.Line, edit))
                 throw new InvalidDataException("編集箇所を確認できません。いったん元に戻してソース表示で編集してください。");
-            if (string.IsNullOrEmpty(edit.Text) || !PlainText().IsMatch(edit.Text) || edit.Text.EndsWith(' '))
+            if (string.IsNullOrEmpty(edit.Text) || !IsPlainText(edit.Text))
                 throw new InvalidDataException($"{edit.Line + 1} 行目は一行の通常の文章を入力してください。記法や改行はソース表示で編集できます。");
         }
         var result = new StringBuilder(source.Length);

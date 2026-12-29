@@ -32,6 +32,37 @@ try {
         throw Error('repeat mount discarded or duplicated the active editor');
     session.resume();
     if (frame.contentDocument !== null) throw Error('editing frame lost opaque origin');
+    // Test-only same-origin frame permits synthetic composition events. The actual editor frame above stays opaque.
+    const composition = document.createElement('iframe');
+    composition.sandbox.add('allow-scripts', 'allow-same-origin');
+    document.body.append(composition);
+    const ime = mountVisual(composition, edit.html, {invokeMethodAsync: async () => {}}, 2);
+    await ime.read();
+    ime.resume();
+    const doc = composition.contentDocument;
+    for (let i = 0; doc.body.inert && i < 100; i++) await new Promise(resolve => setTimeout(resolve, 10));
+    if (doc.body.inert) throw Error('composition frame did not resume');
+    const line = doc.querySelector('[data-edit-line="4"]'), w = composition.contentWindow;
+    line.focus();
+    line.dispatchEvent(new w.CompositionEvent('compositionstart', {bubbles:true}));
+    line.textContent = '𠮷';
+    line.dispatchEvent(new w.InputEvent('input', {bubbles:true, isComposing:true, inputType:'insertCompositionText'}));
+    for (const key of ['Enter', 'Escape']) {
+        if (!line.dispatchEvent(new w.KeyboardEvent('keydown', {key, isComposing:true, cancelable:true, bubbles:true}))
+            || line.textContent !== '𠮷' || doc.activeElement !== line)
+            throw Error('composition key prematurely exited or reverted: ' + key);
+    }
+    line.textContent = '𠮷田';
+    line.dispatchEvent(new w.CompositionEvent('compositionend', {data:'𠮷田', bubbles:true}));
+    line.dispatchEvent(new w.InputEvent('input', {bubbles:true, inputType:'insertText'}));
+    if (line.dispatchEvent(new w.KeyboardEvent('keydown', {key:'Enter', cancelable:true, bubbles:true}))
+        || doc.activeElement === line) throw Error('committed text did not exit editing');
+    const imeEdits = await ime.read();
+    if (JSON.stringify(imeEdits) !== '[{"line":4,"text":"𠮷田"}]'
+        || !await verifyVisual(source.replace('Same\r\n\r\n', '𠮷田\r\n\r\n'), imeEdits, slots))
+        throw Error('committed supplementary text was not accepted: ' + JSON.stringify(imeEdits));
+    ime.close();
+    composition.remove();
     if (location.hash === '#keyboard') { session.resume(); window.testSession = session; } else session.close();
     document.querySelector('output').textContent = 'PASS';
 } catch (error) { document.querySelector('output').textContent = 'FAIL: ' + error.message; }
