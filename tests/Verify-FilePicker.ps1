@@ -481,7 +481,7 @@ try {
     [IO.File]::WriteAllText($exportDoc, $manifest)
     $sourceHash = (Get-FileHash -LiteralPath $exportDoc).Hash
     $savedHtml = [IO.Path]::ChangeExtension($exportDoc, '.html')
-    function Assert-PreviewFillsWindow([string]$Layout, [string]$FrameTitle = '文書のプレビュー') {
+    function Assert-PreviewFillsWindow([string]$Layout, [string]$FrameTitle = '文書のプレビュー', [switch]$WithFolderList) {
         $measured = Wait-Until -Description "Preview fills the client area: $Layout" -Condition {
             $process.Refresh()
             if ($process.MainWindowHandle -ne $AppHandle) { throw 'Unexpected app window before measuring.' }
@@ -498,8 +498,14 @@ try {
             $left = $bounds.Left - $point.X; $right = $point.X + $width - $bounds.Right
             $top = $bounds.Top - $point.Y; $bottom = $point.Y + $height - $bounds.Bottom
             Write-Host "$Layout client=$width x $height, preview=$($bounds.Width) x $($bounds.Height), margins L=$left R=$right T=$top B=$bottom."
-            if ($bounds.Width -ge 0.97 * $width -and $bounds.Height -ge 0.75 * $height -and
-                [Math]::Abs($left) -le 24 * $scale -and [Math]::Abs($right) -le 24 * $scale -and
+            $listWidth = 0
+            if ($WithFolderList) {
+                $list = Find-VisibleName 'フォルダ一覧'
+                if (!$list -or $list.Current.BoundingRectangle.Width -le 0) { return }
+                $listWidth = $list.Current.BoundingRectangle.Width
+            }
+            if ($bounds.Width -ge 0.97 * ($width - $listWidth) -and $bounds.Height -ge 0.75 * $height -and
+                [Math]::Abs($left - $listWidth) -le 24 * $scale -and [Math]::Abs($right) -le 24 * $scale -and
                 $top -ge -4 * $scale -and $top -le 140 * $scale -and [Math]::Abs($bottom) -le 24 * $scale) {
                 [pscustomobject]@{ Width = $width; Height = $height; Left = $point.X; Top = $point.Y }
             }
@@ -606,6 +612,7 @@ try {
     Use-PickerItem 'first/images.adoc'
     Assert-PreviewText @('画像を含む文書') @('別のフォルダの文書')
     Assert-PaintedImage '共通のタイル' 24 12
+    $null = Assert-PreviewFillsWindow 'folder-workspace' -WithFolderList
     Use-PickerItem '一覧を折りたたむ'
     if (Get-PickerItem 'first/images.adoc') { throw 'Collapsed file list is still visible.' }
     Use-PickerItem '一覧を展開'

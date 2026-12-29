@@ -51,3 +51,24 @@ foreach (var invalid in new[] { "../neighbor.adoc", "/outside", "foo/../images.a
     catch (InvalidDataException) { }
 }
 Console.WriteLine("PASS: folder entries preserve relative paths, image identity and boundaries.");
+
+var scratch = Directory.CreateTempSubdirectory("asciiblazor-workspace-");
+try
+{
+    var root = scratch.CreateSubdirectory("root");
+    var sibling = scratch.CreateSubdirectory("sibling");
+    await File.WriteAllTextAsync(Path.Combine(sibling.FullName, "outside.adoc"), "= Sibling");
+    var link = Path.Combine(root.FullName, "linked");
+    try { Directory.CreateSymbolicLink(link, sibling.FullName); }
+    catch (Exception ex) when (OperatingSystem.IsWindows() && (ex is UnauthorizedAccessException || (ex.HResult & 0xffff) == 1314))
+    {
+        Console.WriteLine("SKIP: Windows account lacks symbolic-link creation rights.");
+        return;
+    }
+    var selected = new FolderWorkspace(root.FullName);
+    if (selected.List("").Any(e => e.Name == "linked")) throw new Exception("Linked folder was listed.");
+    try { selected.Resolve("linked/outside.adoc"); throw new Exception("Linked path was accepted."); }
+    catch (InvalidDataException) { }
+    Console.WriteLine("PASS: linked directory excluded from both listing and direct selection.");
+}
+finally { scratch.Delete(recursive: true); }
