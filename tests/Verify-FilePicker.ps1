@@ -127,7 +127,7 @@ function Wait-PickerButton([string]$Name) {
     Wait-Until -Description $Name -Condition { Get-PickerItem $Name }
 }
 
-function Use-FilePicker([string]$Fixture, [switch]$AlreadyRequested) {
+function Use-FilePicker([string]$Fixture, [switch]$AlreadyRequested, [switch]$Folder) {
     if (!$AlreadyRequested) {
         if (Get-OwnedOpenDialog) { throw "A picker was already open before initiating selection." }
         Open-MenuCommand 'ファイル' '文書を開く'
@@ -138,6 +138,14 @@ function Use-FilePicker([string]$Fixture, [switch]$AlreadyRequested) {
         # The shell exposes the filename combo as ComboBoxEx32 or ComboBox in CI.
         # Both shapes use the same dedicated filename ID; the search box uses another ID.
         $field = Wait-Until -Description 'Native picker filename entry' -Condition {
+            if ($Folder) {
+                # Windows FolderPicker uses a separate native edit, adjacent to the Folder label.
+                $label = Find-DialogControl $dialog ([System.Windows.Automation.AutomationElement]::AutomationIdProperty) '1090'
+                $candidate = Find-DialogControl $dialog ([System.Windows.Automation.AutomationElement]::AutomationIdProperty) '1152'
+                if ($label -and $label.Current.ClassName -eq 'Static' -and !$label.Current.IsOffscreen -and
+                    $candidate -and $candidate.Current.ClassName -eq 'Edit' -and !$candidate.Current.IsOffscreen) { return $candidate }
+                return
+            }
             foreach ($class in @('ComboBoxEx32', 'ComboBox')) {
                 $container = Find-FilenameControl $dialog $class
                 if (!$container) { continue }
@@ -150,7 +158,8 @@ function Use-FilePicker([string]$Fixture, [switch]$AlreadyRequested) {
         }
         $fieldHandle = [IntPtr]$field.Current.NativeWindowHandle
         $field = Assert-OwnedNativeControl $handle $fieldHandle 'Edit'
-        if ($field.Current.AutomationId -ne "1148") { throw "Unexpected filename input ID." }
+        $expectedId = if ($Folder) { '1152' } else { '1148' }
+        if ($field.Current.AutomationId -ne $expectedId) { throw "Unexpected filename input ID." }
         $pattern = $null
         if ($field.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$pattern)) {
             $pattern.SetValue($Fixture)
@@ -607,7 +616,7 @@ try {
     }
 
     Open-MenuCommand 'ファイル' 'フォルダを開く'
-    Use-FilePicker $workspace -AlreadyRequested
+    Use-FilePicker $workspace -AlreadyRequested -Folder
     Use-PickerItem 'first'
     Use-PickerItem 'first/images.adoc'
     Assert-PreviewText @('画像を含む文書') @('別のフォルダの文書')
@@ -620,7 +629,7 @@ try {
     Set-PickerInput 'AsciiDoc ソース' $editedA
 
     Open-MenuCommand 'ファイル' 'フォルダを開く'
-    Use-FilePicker '' -AlreadyRequested
+    Use-FilePicker '' -AlreadyRequested -Folder
     $null = Wait-Until -Description 'Folder selection canceled' -Condition { Find-RevealedName 'フォルダの選択を取り消しました。' }
     Assert-SourceBuffer $editedA
     Use-PickerItem '上の階層へ'
