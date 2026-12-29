@@ -9,6 +9,7 @@ public static class AppSmokeInput
 {
     [StructLayout(LayoutKind.Sequential)]
     public struct POINT { public int X; public int Y; }
+    [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr window);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr window, uint command);
@@ -111,7 +112,7 @@ $start.FileName = $path
 $start.WorkingDirectory = Split-Path -Parent $path
 $start.UseShellExecute = $false
 $start.EnvironmentVariables['WEBVIEW2_USER_DATA_FOLDER'] = $userData
-$start.EnvironmentVariables['WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS'] = '--force-renderer-accessibility --remote-debugging-port=0'
+$start.EnvironmentVariables['WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS'] = '--force-renderer-accessibility'
 $process = [Diagnostics.Process]::Start($start)
 try {
     $window = Wait-Until -Description 'AsciiBlazor native window' -Condition {

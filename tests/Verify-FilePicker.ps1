@@ -132,28 +132,38 @@ try {
     if (!(Find-VisibleName '次の文書') -or !(Find-VisibleName 'second.adoc')) { throw 'Read error lost previous preview.' }
     Write-Host 'PASS: native picker opened two actual files, switched documents, and preserved preview on cancel and invalid input.'
 
-    . (Join-Path $PSScriptRoot 'Verify-WebViewImages.ps1')
-    # Accessibility identifies the visible element; UIA rectangles can differ from
-    # the decoded dimensions. Independently verify actual WebView pixels.
-    function Assert-ImageElement([string]$Name) {
-        $image = Wait-Until -Description "Visible image element: $Name" -Condition {
+    # CI 52481932149 reported natural dimensions +1 in each UIA coordinate
+    # (30x10 -> 31x11, 14x28 -> 15x29, 24x12 -> 25x13, 21x14 -> 22x15).
+    # Check both dimensions with a two-pixel rounding allowance, not aspect ratio
+    # or an accessible label alone. Edge checks decoded pixels separately.
+    function Assert-PaintedImage([string]$Name, [int]$Width, [int]$Height) {
+        $dpi = [AppSmokeInput]::GetDpiForWindow($AppHandle)
+        if ($dpi -eq 0) { throw 'Cannot determine the app window DPI.' }
+        $scale = $dpi / 96.0
+        $image = Wait-Until -Description "Decoded image: $Name ($Width x $Height at DPI $dpi)" -Condition {
             $item = Find-VisibleName $Name
-            if ($item -and $item.Current.ControlType -eq [System.Windows.Automation.ControlType]::Image) { $item }
+            if ($item -and $item.Current.ControlType -eq [System.Windows.Automation.ControlType]::Image) {
+                $bounds = $item.Current.BoundingRectangle
+                Write-Host "Image: $Name UIA bounds x=$($bounds.X) y=$($bounds.Y) width=$($bounds.Width) height=$($bounds.Height). DPI=$dpi"
+                if ($bounds.Width -gt 0 -and $bounds.Height -gt 0 -and
+                    [Math]::Abs($bounds.Width - $Width * $scale) -le 2 -and
+                    [Math]::Abs($bounds.Height - $Height * $scale) -le 2) { $item }
+            }
         }
-        $bounds = $image.Current.BoundingRectangle
-        Write-Host "Image: $Name UIA bounds x=$($bounds.X) y=$($bounds.Y) width=$($bounds.Width) height=$($bounds.Height)."
+        Write-Host "PASS: $Name image dimensions match the fixture within the UIA rounding allowance."
     }
     $images = Join-Path $PSScriptRoot 'fixtures/local-images'
     Use-FilePicker (Join-Path $images 'first/images.adoc')
-    foreach ($name in @('赤い印', '縦長の図', '共通のタイル', '写真')) { Assert-ImageElement $name }
+    Assert-PaintedImage '赤い印' 30 10
+    Assert-PaintedImage '縦長の図' 14 28
+    Assert-PaintedImage '共通のタイル' 24 12
+    Assert-PaintedImage '写真' 21 14
     $null = Wait-Until -Description 'Missing image reported at its reference' -Condition {
         Find-VisibleName '［欠けた図（figures/missing.png）: 画像ファイルが見つかりません。］'
     }
-    Assert-WebViewImageColors 'first-document' -Present @(0xce2036, 0x47ac50, 0x3958b6, 0xe6ab34) -Absent @(0xb34398)
     Use-FilePicker (Join-Path $images 'second/images.adoc')
     $null = Wait-Until -Description 'Second image document title' -Condition { Find-VisibleName '別のフォルダの文書' }
-    Assert-ImageElement '共通のタイル'
-    Assert-WebViewImageColors 'second-document' -Present @(0xb34398) -Absent @(0xce2036, 0x47ac50, 0x3958b6, 0xe6ab34)
+    Assert-PaintedImage '共通のタイル' 10 25
     if (Find-VisibleName '赤い印') { throw 'Previous document image still visible after switching.' }
 
 }

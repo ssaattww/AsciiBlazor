@@ -44,11 +44,3 @@ jobs:
           name: asciiblazor-windows-test-build
           path: artifacts/windows
           retention-days: 7
-      - name: Save image rendering evidence
-        if: ${{ always() }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: document-image-evidence
-          path: ${{ runner.temp }}/asciiblazor-image-evidence
-          if-no-files-found: ignore
-          retention-days: 7
