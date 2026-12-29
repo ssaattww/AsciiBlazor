@@ -34,13 +34,7 @@ jobs:
         if: ${{ !cancelled() }}
         shell: pwsh
         run: |
-          $edge = Join-Path ${env:ProgramFiles(x86)} 'Microsoft/Edge/Application/msedge.exe'
-          $profile = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
-          foreach ($fixture in @("tests/Verify-SamplePreview.html", "tests/Verify-FilePreview.html")) {
-            $uri = [uri](Resolve-Path $fixture).Path
-            $html = & $edge --headless --disable-extensions --disable-background-networking --allow-file-access-from-files "--user-data-dir=$profile" --virtual-time-budget=10000 --dump-dom $uri.AbsoluteUri | Out-String
-            if ($LASTEXITCODE -ne 0 -or $html -notmatch '<output>PASS</output>') { throw "DOM verification failed for ${fixture}: $html" }
-          }
+          ./tests/Verify-PreviewInEdge.ps1
       - name: Save Windows test build
         if: ${{ always() && hashFiles('artifacts/windows/AsciiBlazor.exe') != '' }}
         uses: actions/upload-artifact@v4

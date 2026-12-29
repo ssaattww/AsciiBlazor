@@ -2,36 +2,49 @@
 param([IntPtr]$AppHandle)
 
 function Get-OwnedOpenDialog {
-    # A native picker was visible beneath the app root in CI even when it wasn't foreground.
     $root = [System.Windows.Automation.AutomationElement]::FromHandle($AppHandle)
+    if ($root.Current.ProcessId -ne $process.Id -or $root.Current.NativeWindowHandle -ne $AppHandle.ToInt64()) {
+        throw 'Unexpected test application root.'
+    }
     $class = [System.Windows.Automation.PropertyCondition]::new(
         [System.Windows.Automation.AutomationElement]::ClassNameProperty, '#32770')
     foreach ($dialog in $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $class)) {
         $handle = [IntPtr]$dialog.Current.NativeWindowHandle
+        if ($handle -eq [IntPtr]::Zero) { continue }
         [uint32]$pidOfDialog = 0
         $null = [AppSmokeInput]::GetWindowThreadProcessId($handle, [ref]$pidOfDialog)
-        if ($handle -eq [IntPtr]::Zero -or $pidOfDialog -ne $process.Id -or
-            $dialog.Current.IsOffscreen -or -not [AppSmokeInput]::IsWindowVisible($handle)) { continue }
         $owner = [AppSmokeInput]::GetWindow($handle, 4)
         $rootOwner = [AppSmokeInput]::GetAncestor($handle, 3)
-        if ($owner -ne $AppHandle -and $rootOwner -ne $AppHandle -and
-            -not [AppSmokeInput]::IsChild($AppHandle, $handle)) { continue }
-        if ([AppSmokeInput]::GetDlgItem($handle, 1) -eq [IntPtr]::Zero -or
-            [AppSmokeInput]::GetDlgItem($handle, 2) -eq [IntPtr]::Zero) { continue }
-        Write-Host "Owned picker found: HWND=$handle PID=$pidOfDialog owner=$owner rootOwner=$rootOwner foreground=$([AppSmokeInput]::GetForegroundWindow())"
+        $child = [AppSmokeInput]::IsChild($AppHandle, $handle)
+        $visible = [AppSmokeInput]::IsWindowVisible($handle)
+        $walker = [System.Windows.Automation.TreeWalker]::RawViewWalker
+        $directParent = $walker.GetParent($dialog)
+        $parentHandle = if ($directParent) { $directParent.Current.NativeWindowHandle } else { 0 }
+        $open = Find-DialogControl $dialog ([System.Windows.Automation.AutomationElement]::AutomationIdProperty) '1'
+        $cancel = Find-DialogControl $dialog ([System.Windows.Automation.AutomationElement]::AutomationIdProperty) '2'
+        Write-Host "Picker candidate: app=$AppHandle appPid=$($process.Id) hwnd=$handle nativePid=$pidOfDialog uiaPid=$($dialog.Current.ProcessId) uiaParent=$parentHandle owner=$owner rootOwner=$rootOwner child=$child visible=$visible offscreen=$($dialog.Current.IsOffscreen) control=$($dialog.Current.ControlType.ProgrammaticName) GetDlgItem1=$([AppSmokeInput]::GetDlgItem($handle, 1)) GetDlgItem2=$([AppSmokeInput]::GetDlgItem($handle, 2))"
+        if ($pidOfDialog -eq 0 -or $dialog.Current.IsOffscreen -or -not $visible -or
+            $dialog.Current.ControlType -ne [System.Windows.Automation.ControlType]::Window) { continue }
+        # Windows picker can be hosted by the operating system. Its ownership is proven by
+        # the exact app UIA parent observed on the runner, or by native owner/child linkage.
+        if ($parentHandle -ne $AppHandle.ToInt64() -and
+            $owner -ne $AppHandle -and $rootOwner -ne $AppHandle -and -not $child) { continue }
+        if (!$open -or !$cancel -or $open.Current.ClassName -ne 'Button' -or $cancel.Current.ClassName -ne 'Button') { continue }
+        Write-Host 'Owned native picker and its Open/Cancel controls identified.'
         return $dialog
     }
 }
-
 function Find-DialogControl($Root, $Property, $Value) {
     $condition = [System.Windows.Automation.PropertyCondition]::new($Property, $Value)
     $Root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
 }
 
 function Assert-OwnedNativeControl([IntPtr]$Dialog, [IntPtr]$Control, [string]$ExpectedClass) {
+    [uint32]$dialogPid = 0
+    $null = [AppSmokeInput]::GetWindowThreadProcessId($Dialog, [ref]$dialogPid)
     [uint32]$controlPid = 0
     $null = [AppSmokeInput]::GetWindowThreadProcessId($Control, [ref]$controlPid)
-    if ($Control -eq [IntPtr]::Zero -or $controlPid -ne $process.Id -or
+    if ($Control -eq [IntPtr]::Zero -or $controlPid -ne $dialogPid -or
         -not [AppSmokeInput]::IsChild($Dialog, $Control) -or
         -not [AppSmokeInput]::IsWindowVisible($Control)) { throw 'Native control is not a visible child of the owned picker.' }
     $element = [System.Windows.Automation.AutomationElement]::FromHandle($Control)
@@ -44,6 +57,7 @@ function Use-FilePicker([string]$Fixture) {
         $candidate = Find-VisibleName '文書を開く'
         if ($candidate -and $candidate.Current.IsEnabled) { $candidate }
     }
+    if (Get-OwnedOpenDialog) { throw "A picker was already open before initiating selection." }
     Click-VisibleButton $button
     $dialog = Wait-Until -Description 'Native picker owned by test app' -Condition { Get-OwnedOpenDialog }
     $handle = [IntPtr]$dialog.Current.NativeWindowHandle
@@ -68,7 +82,9 @@ function Use-FilePicker([string]$Fixture) {
         Write-Host "Entered dedicated fixture: $([IO.Path]::GetFileName($Fixture))"
         $actionId = 1 # IDOK
     } else { $actionId = 2 } # IDCANCEL
-    $actionHandle = [AppSmokeInput]::GetDlgItem($handle, $actionId)
+    $actionElement = Find-DialogControl $dialog ([System.Windows.Automation.AutomationElement]::AutomationIdProperty) ([string]$actionId)
+    if (!$actionElement) { throw "Owned picker action disappeared: $actionId" }
+    $actionHandle = [IntPtr]$actionElement.Current.NativeWindowHandle
     $action = Assert-OwnedNativeControl $handle $actionHandle 'Button'
     $pattern = $null
     if ($action.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) {
