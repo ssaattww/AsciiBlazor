@@ -3,8 +3,8 @@ using System.Text;
 
 namespace AsciiBlazor.Preview;
 
-internal sealed record VisualSlot(int Line, string Prefix, string Original);
-internal sealed record VisualTextEdit(int Line, string Text);
+internal sealed record VisualSlot(int Line, string Prefix, string Original, int Part = 0, int Offset = 0, string Kind = "paragraph");
+internal sealed record VisualTextEdit(int Line, string Text, int Part = 0);
 internal sealed record VisualDocument(string Html, VisualSlot[] Slots);
 
 internal static class VisualTextEdits
@@ -29,15 +29,17 @@ internal static class VisualTextEdits
     internal static string Apply(string source, IReadOnlyList<VisualSlot> slots, IReadOnlyList<VisualTextEdit> edits)
     {
         if (edits.Count == 0) return source;
-        var available = slots.ToDictionary(slot => slot.Line);
-        var pending = new Dictionary<int, VisualTextEdit>();
+        var available = slots.ToDictionary(slot => (slot.Line, slot.Part));
+        var pending = new Dictionary<(int, int), VisualTextEdit>();
         foreach (var edit in edits)
         {
-            if (!available.ContainsKey(edit.Line) || !pending.TryAdd(edit.Line, edit))
+            if (!available.ContainsKey((edit.Line, edit.Part)) || !pending.TryAdd((edit.Line, edit.Part), edit))
                 throw new InvalidDataException("編集箇所を確認できません。いったん元に戻してソース表示で編集してください。");
             if (string.IsNullOrEmpty(edit.Text) || !IsPlainText(edit.Text))
                 throw new InvalidDataException($"{edit.Line + 1} 行目は一行の通常の文章を入力してください。記法や改行はソース表示で編集できます。");
         }
+        var changes = pending.Values.ToLookup(edit => edit.Line);
+        var applied = 0;
         var result = new StringBuilder(source.Length);
         var start = source.StartsWith('\uFEFF') ? 1 : 0;
         if (start != 0) result.Append('\uFEFF');
@@ -47,14 +49,19 @@ internal static class VisualTextEdits
             var end = source.IndexOfAny(['\r', '\n'], start);
             if (end < 0) end = source.Length;
             var line = source.AsSpan(start, end - start);
-            if (pending.Remove(number, out var edit))
+            var cursor = 0;
+            foreach (var edit in changes[number].OrderBy(e => available[(number, e.Part)].Offset))
             {
-                var slot = available[number];
-                if (!line.SequenceEqual(slot.Prefix + slot.Original))
+                var slot = available[(number, edit.Part)];
+                var offset = slot.Part == 0 ? slot.Prefix.Length : slot.Offset;
+                if (offset < cursor || offset > line.Length || !line[offset..].StartsWith(slot.Original, StringComparison.Ordinal)
+                    || (slot.Part == 0 && (!line.StartsWith(slot.Prefix, StringComparison.Ordinal) || offset + slot.Original.Length != line.Length)))
                     throw new InvalidDataException("編集した箇所の原文が変わりました。ソース表示で確認してください。");
-                result.Append(slot.Prefix).Append(edit.Text);
+                result.Append(line[cursor..offset]).Append(edit.Text);
+                cursor = offset + slot.Original.Length;
+                applied++;
             }
-            else result.Append(line);
+            result.Append(line[cursor..]);
             start = end;
             if (end < source.Length)
             {
@@ -63,7 +70,7 @@ internal static class VisualTextEdits
             }
             number++;
         }
-        if (pending.Count != 0) throw new InvalidDataException("編集した行が見つかりません。");
+        if (applied != pending.Count) throw new InvalidDataException("編集した行が見つかりません。");
         return result.ToString();
     }
 }

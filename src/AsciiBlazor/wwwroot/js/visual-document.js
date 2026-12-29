@@ -1,23 +1,65 @@
 import { Html5Converter } from '../vendor/asciidoctor-4.4.0/index.js';
 
+// Read only plain PSV tables. Each separator in the source must account for exactly
+// one cell in the parser, in the rendered order and at the parser's source line.
+function tableSlots(table, lines, allowed) {
+    const start = table.sourceLocation?.lineno - 1;
+    if (lines[start] !== '|===') return null;
+    const ranges = [];
+    let line = start + 1;
+    for (; line < lines.length && lines[line] !== '|==='; line++) {
+        const row = lines[line];
+        if (row === '') continue;
+        if (!row.startsWith('|')) return null;
+        let cursor = 0, part = 0;
+        for (const raw of row.slice(1).split('|')) {
+            const original = raw.trim();
+            const padding = raw.length - raw.trimStart().length;
+            if (!original || !allowed.test(original)) return null;
+            ranges.push({ line, part: ++part, offset: cursor + 1 + padding, original, prefix: '', kind: 'cell' });
+            cursor += raw.length + 1;
+        }
+    }
+    if (line === lines.length) return null;
+    let index = 0;
+    for (const [, rows] of table.rows.bySection()) {
+        for (const row of rows) for (const cell of row) {
+            const slot = ranges[index++];
+            if (!slot || cell.style || cell.rowspan || cell.colspan || cell.sourceLocation?.file ||
+                cell.sourceLocation?.lineno !== slot.line + 1 || cell.text !== slot.original) return null;
+        }
+    }
+    return index === ranges.length ? ranges : null;
+}
+
 // A marker exists only during this conversion. Static HTML and pasted markup cannot grant an edit slot.
 export function visualMapping(source) {
     const lines = source.split(/\r\n|\r|\n/);
     const key = 'data-ab-' + crypto.randomUUID();
     const slots = new Map();
     const allowed = /^[\p{L}\p{N}（「『(][\p{L}\p{M}\p{N} （）「」『』()、。！？・，．,.!?]*$/u;
+    function local(node) {
+        if (node.sourceLocation?.file || node.document.isNested()) return false;
+        for (let p = node.parent; p && p.context !== 'document'; p = p.parent)
+            if (!['section', 'preamble'].includes(p.context)) return false;
+        return true;
+    }
+    function register(slot) {
+        const id = slots.size;
+        slots.set(id, slot);
+        return id;
+    }
     function mark(html, tag, index, heading, node) {
         const line = lines[index];
-        if (line === undefined || node.sourceLocation?.file || node.document.isNested()) return html;
-        for (let p = node.parent; p && p.context !== 'document'; p = p.parent) {
-            if (!['document', 'section', 'preamble'].includes(p.context)) return html;
-        }
+        const quote = !heading && node.parent?.context === 'quote' &&
+            lines[node.parent.sourceLocation?.lineno - 1] === '____';
+        if (line === undefined || !(quote ? local(node.parent) && !node.sourceLocation?.file : local(node))) return html;
         const prefix = heading ? line.match(/^={1,6} +/)?.[0] : '';
         if (prefix === undefined || Boolean(prefix) !== heading) return html;
         const original = line.slice(prefix.length);
         if (!allowed.test(original) || original.endsWith(' ') || /^\d+\. /.test(original)) return html;
-        const id = slots.size;
-        slots.set(id, { line: index, prefix, original });
+        const id = register({ line: index, prefix, original, part: 0, offset: 0,
+            kind: quote ? 'quote' : heading ? 'heading' : 'paragraph' });
         return html.replace(tag, match => match + ' ' + key + '="' + id + '"');
     }
     class MappedHtml extends Html5Converter {
@@ -27,6 +69,26 @@ export function visualMapping(source) {
         }
         async convert_section(n) {
             return mark(await super.convert_section(n), /<h[1-6]\b/, n.sourceLocation?.lineno - 1, true, n);
+        }
+        async convert_table(n) {
+            const html = await super.convert_table(n);
+            if (!local(n)) return html;
+            const ranges = tableSlots(n, lines, allowed);
+            if (!ranges?.length) return html;
+            const template = document.createElement('template');
+            template.innerHTML = html;
+            const table = template.content.firstElementChild;
+            if (table?.tagName !== 'TABLE') return html;
+            const cells = [...table.rows].flatMap(row => [...row.cells]);
+            if (ranges.length !== cells.length) return html;
+            for (const [i, cell] of cells.entries()) {
+                const label = cell.childNodes.length === 1 && cell.firstElementChild?.tagName === 'P'
+                    ? cell.firstElementChild : cell;
+                if (label.childNodes.length !== 1 || label.firstChild.nodeType !== Node.TEXT_NODE ||
+                    label.textContent !== ranges[i].original) return html;
+                label.setAttribute(key, register(ranges[i]));
+            }
+            return template.innerHTML;
         }
         async convert_paragraph(n) {
             const html = await super.convert_paragraph(n);
@@ -45,12 +107,15 @@ export function visualMapping(source) {
         },
         decorate() {
             const used = new Set(), duplicate = new Set(), result = [];
-            for (const { line } of nodes.values()) {
-                if (used.has(line)) duplicate.add(line);
-                used.add(line);
+            for (const { line, part } of nodes.values()) {
+                const id = line + ':' + part;
+                if (used.has(id)) duplicate.add(id);
+                used.add(id);
             }
             for (const [node, slot] of nodes) {
-                if (duplicate.has(slot.line)) continue;
+                if (duplicate.has(slot.line + ':' + slot.part)) continue;
+                node.dataset.editPart = String(slot.part);
+                node.dataset.editKind = slot.kind;
                 node.setAttribute('data-edit-line', String(slot.line));
                 result.push(slot);
             }
@@ -68,7 +133,9 @@ function frameEditor() {
         el.dataset.original = el.textContent;
         el.contentEditable = 'plaintext-only';
         el.setAttribute('role', 'textbox');
-        el.setAttribute('aria-label', (el.tagName === 'P' ? '段落' : '見出し') + ' ' + (Number(el.dataset.editLine) + 1) + ' 行目');
+        const label = { heading: '見出し', paragraph: '段落', cell: '表のセル', quote: '引用本文' }[el.dataset.editKind];
+        el.setAttribute('aria-label', label + ' ' + (Number(el.dataset.editLine) + 1) + ' 行目' +
+            (el.dataset.editKind === 'cell' ? ' ' + el.dataset.editPart + ' 番目' : ''));
         el.addEventListener('input', dirty);
         el.addEventListener('keydown', e => {
             if (e.isComposing) return;
@@ -88,7 +155,7 @@ function frameEditor() {
             if (data === 'resume') { document.body.inert = false; return; }
             document.body.inert = true;
             const changed = controls.filter(el => el.textContent !== el.dataset.original);
-            ports[0]?.postMessage(changed.map(el => ({ line: Number(el.dataset.editLine), text: el.innerText })));
+            ports[0]?.postMessage(changed.map(el => ({ line: Number(el.dataset.editLine), part: Number(el.dataset.editPart), text: el.innerText })));
         };
         dirty();
     });

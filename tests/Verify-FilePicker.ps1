@@ -135,10 +135,18 @@ function Use-FilePicker([string]$Fixture, [switch]$AlreadyRequested) {
     $dialog = Wait-Until -Description 'Native picker owned by test app' -Condition { Get-OwnedOpenDialog }
     $handle = [IntPtr]$dialog.Current.NativeWindowHandle
     if ($Fixture) {
-        # Only the filename ComboBoxEx32 edit observed in CI, never the Search edit.
+        # The shell exposes the filename combo as ComboBoxEx32 or ComboBox in CI.
+        # Both shapes use the same dedicated filename ID; the search box uses another ID.
         $field = Wait-Until -Description 'Native picker filename entry' -Condition {
-            $container = Find-FilenameControl $dialog "ComboBoxEx32"
-            if ($container) { Find-FilenameControl $container "Edit" }
+            foreach ($class in @('ComboBoxEx32', 'ComboBox')) {
+                $container = Find-FilenameControl $dialog $class
+                if (!$container) { continue }
+                $candidate = Find-FilenameControl $container 'Edit'
+                if ($candidate -and !$candidate.Current.IsOffscreen) {
+                    Write-Host "Found visible filename Edit under $class (id=1148)."
+                    return $candidate
+                }
+            }
         }
         $fieldHandle = [IntPtr]$field.Current.NativeWindowHandle
         $field = Assert-OwnedNativeControl $handle $fieldHandle 'Edit'
@@ -629,6 +637,50 @@ try {
         Send-OwnedMenuKey '^a'
         Send-OwnedMenuKey $Keys
     }
+    $structuredPath = Join-Path $fixtures.FullName 'visual-table-quote.adoc'
+    $structured = "= Direct edit`r`n`r`n[cols=`"1,1,1`"]`n|===`n| Same  | Same | Same`r`n|===`r`n`r`n[quote,Author]`n____`nOriginal quote`n____`r`n"
+    [IO.File]::WriteAllText($structuredPath, $structured, $withBom)
+    Use-FilePicker $structuredPath
+    Open-MenuCommand '表示' '文書を直接編集'
+    Edit-RenderedLine '表のセル 5 行目 1 番目' 'Canceled cell'
+    Send-OwnedMenuKey '{ESC}'
+    Edit-RenderedLine '表のセル 5 行目 2 番目' 'Updated cell'
+    Edit-RenderedLine '引用本文 10 行目' 'Canceled quote'
+    Send-OwnedMenuKey '{ESC}'
+    Edit-RenderedLine '引用本文 10 行目' 'Updated quote'
+    Edit-RenderedLine '表のセル 5 行目 3 番目' '*format*'
+    Open-MenuCommand 'ファイル' '文書を保存'
+    $null = Wait-Until -Description 'Unsupported cell content keeps editor open' -Condition { Find-RevealedName '5 行目は一行の通常の文章を入力してください。記法や改行はソース表示で編集できます。' }
+    if ([IO.File]::ReadAllText($structuredPath) -cne $structured) { throw 'Invalid cell content changed the file.' }
+    Click-VisibleButton (Wait-Until -Description 'Return to invalid cell' -Condition { Get-PickerItem '表のセル 5 行目 3 番目' $true }) -Pointer
+    Send-OwnedMenuKey '{ESC}'
+    $null = Assert-PreviewFillsWindow 'document-table-quote-edit' '文書の直接編集'
+    Open-MenuCommand 'ファイル' '文書を保存'
+    $null = Wait-Until -Description 'Cell and quote saved' -Condition { Find-RevealedName '文書を保存しました。' }
+    $expectedStructured = $structured.Replace('| Same  | Same | Same', '| Same  | Updated cell | Same').Replace('Original quote','Updated quote')
+    $bytes = [byte[]]($withBom.GetPreamble() + $withBom.GetBytes($expectedStructured))
+    if ([Convert]::ToBase64String([IO.File]::ReadAllBytes($structuredPath)) -cne [Convert]::ToBase64String($bytes)) { throw 'Table or quote changed untouched source bytes.' }
+    Use-FilePicker $structuredPath
+    # WebView2 exposes ordinary preview table cells as DataItem, not Text.
+    # Read one table at a time so duplicate UIA roots cannot inflate the cell count.
+    $tableCondition = [System.Windows.Automation.PropertyCondition]::new(
+        [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+        [System.Windows.Automation.ControlType]::Table)
+    $cellCondition = [System.Windows.Automation.PropertyCondition]::new(
+        [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+        [System.Windows.Automation.ControlType]::DataItem)
+    $null = Wait-Until -Description 'Actual reopened table: Same, Updated cell, Same' -Condition {
+        foreach ($root in @(Get-PreviewRoots)) {
+            foreach ($table in $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $tableCondition)) {
+                $names = @(foreach ($cell in $table.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cellCondition)) {
+                    if ($cell.Current.Name) { $cell.Current.Name }
+                })
+                if ($names.Count -eq 3 -and ($names -join '|') -ceq 'Same|Updated cell|Same') { return $true }
+            }
+        }
+    }
+    Assert-PreviewText @('Updated quote','— Author') @('Canceled cell','Canceled quote','*format*','Original quote')
+    Write-Host 'PASS: direct cell and quoted paragraph, Escape, refused markup, untouched adjacent cells, byte-exact save and reopen.'
     $visualDoc = Join-Path $fixtures.FullName 'visual-edit.adoc'
     $original = "= Heading`r`n`r`nSame text`n`nSame text`r`n`r`n== Section`n`n[source]`n----`nSame text`n----`n"
     [IO.File]::WriteAllText($visualDoc,$original,$withBom)

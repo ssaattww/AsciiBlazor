@@ -102,6 +102,11 @@ export async function prepareDocument(source, visual = false) {
 export async function verifyVisual(source, edits, previous) {
     const prepared = await prepareDocument(source, true);
     const slots = prepared.editable().slots;
-    return edits.every(edit => slots.some(slot => slot.line === edit.line && slot.original === edit.text &&
-        slot.prefix === previous.find(old => old.line === edit.line)?.prefix));
+    const key = slot => slot.line + ':' + (slot.part ?? 0);
+    const before = new Map(previous.map(slot => [key(slot), slot]));
+    const after = new Map(slots.map(slot => [key(slot), slot]));
+    return edits.every(edit => {
+        const old = before.get(key(edit)), slot = after.get(key(edit));
+        return old && slot && slot.original === edit.text && slot.prefix === old.prefix && slot.kind === old.kind;
+    });
 }

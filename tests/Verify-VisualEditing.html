@@ -14,12 +14,28 @@ try {
     const edit = p.editable(), slots = edit.slots.sort((a,b) => a.line - b.line);
     const actual = slots.map(s => [s.line,s.prefix,s.original]);
     const expected = [[0,'= ','Document'],[2,'== ','Section'],[4,'','Same'],[6,'','Same'],
-        [29,'== ','Last'],[31,'','Final']];
+        [16,'','Same'],[21,'','Inside'],[29,'== ','Last'],[31,'','Final']];
     if (JSON.stringify(actual) !== JSON.stringify(expected)) throw Error('source slots: ' + JSON.stringify(actual));
     const next = source.replace('== Section','== Updated').replace('Same\n\n*strong*','Edited\n\n*strong*');
     if (!await verifyVisual(next,[{line:2,text:'Updated'},{line:6,text:'Edited'}],slots)) throw Error('literal edit');
     if (await verifyVisual(source.replace('Final','1. Item'),[{line:31,text:'1. Item'}],slots)) throw Error('a changed block kind was accepted');
     if (await verifyVisual(source.replace('Final','*changed*'),[{line:31,text:'*changed*'}],slots)) throw Error('styled markup was accepted');
+    const table = '[cols="1,1"]\n|===\n| Same  | Same\n\n| First | Second\n|===';
+    const block = '[quote,Author]\n____\nSame\n____';
+    const tableSource = table + '\n\n' + block;
+    const combined = await prepareDocument(tableSource, true);
+    const clean = await combined.render([]);
+    const mapped = combined.editable().slots.filter(s => s.kind === 'cell' || s.kind === 'quote');
+    const identities = mapped.map(s => [s.line,s.part,s.offset,s.original,s.kind]);
+    if (JSON.stringify(identities) !== JSON.stringify([[2,1,2,'Same','cell'],[2,2,10,'Same','cell'],
+        [4,1,2,'First','cell'],[4,2,10,'Second','cell'],[9,0,0,'Same','quote']])) throw Error('cell and quotation slots: '+JSON.stringify(identities));
+    const changed = tableSource.replace(' Same  | Same',' Renamed  | Longer').replace('\nSame\n____','\nNew quote\n____');
+    if (!await verifyVisual(changed,[{line:2,part:1,text:'Renamed'},{line:2,part:2,text:'Longer'},
+        {line:9,part:0,text:'New quote'}],mapped) || clean.includes('data-edit-')) throw Error('cell/quote edit or export');
+    for (const unsafe of [table.replace('First','*First*'),table.replace('First','First\ncontinued'),
+        table.replace('| First | Second','2+| First'),table.replace('| First | Second','| First | include::file[]')]) {
+        if ((await prepareDocument(unsafe,true)).editable().slots.some(s => s.kind === 'cell')) throw Error('ambiguous table received edit controls');
+    }
     const preface = await prepareDocument('// 編集メモ\n\n= （文書）\n\n「見ればわかる」', true);
     await preface.render([]);
     if (JSON.stringify(preface.editable().slots.map(s => s.line).sort()) !== '[2,4]') throw Error('header line or Japanese punctuation');
@@ -58,7 +74,7 @@ try {
     if (line.dispatchEvent(new w.KeyboardEvent('keydown', {key:'Enter', cancelable:true, bubbles:true}))
         || doc.activeElement === line) throw Error('committed text did not exit editing');
     const imeEdits = await ime.read();
-    if (JSON.stringify(imeEdits) !== '[{"line":4,"text":"𠮷田"}]'
+    if (JSON.stringify(imeEdits) !== '[{"line":4,"part":0,"text":"𠮷田"}]'
         || !await verifyVisual(source.replace('Same\r\n\r\n', '𠮷田\r\n\r\n'), imeEdits, slots))
         throw Error('committed supplementary text was not accepted: ' + JSON.stringify(imeEdits));
     ime.close();
