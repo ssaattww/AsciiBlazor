@@ -1,0 +1,3 @@
+= 別のフォルダの文書
+
+image::figures/tile.png[共通のタイル]

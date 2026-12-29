@@ -1,0 +1,32 @@
+using AsciiBlazor.Preview;
+
+var first = Path.Combine(AppContext.BaseDirectory, "fixtures", "first", "images.adoc");
+var second = Path.Combine(AppContext.BaseDirectory, "fixtures", "second", "images.adoc");
+
+foreach (var (path, target, mime) in new[]
+{
+    (first, "figures/mark.svg", "image/svg+xml"), (first, "figures/plan.dio.svg", "image/svg+xml"),
+    (first, "figures/tile.png", "image/png"), (first, "figures/photo.jpg", "image/jpeg"),
+    (second, "figures/tile.png", "image/png")
+})
+{
+    var actual = await new DocumentImages(path).ReadAsync(target);
+    var bytes = await File.ReadAllBytesAsync(Path.Combine(Path.GetDirectoryName(path)!, target));
+    if (actual != $"data:{mime};base64,{Convert.ToBase64String(bytes)}")
+        throw new InvalidOperationException("Wrong file or media type: " + target);
+}
+
+foreach (var (target, reason) in new[]
+{
+    ("figures/missing.png", "画像ファイルが見つかりません。"),
+    ("../second/figures/tile.png", "画像は選択した文書のフォルダ内に置いてください。"),
+    ("figures/example.bmp", "対応形式は SVG・PNG・JPEG です。"),
+    ("https://example.invalid/graphic.png", "文書フォルダを基準とするローカルの相対パスを指定してください。"),
+    ("//example.invalid/art/graphic.png", "文書フォルダを基準とするローカルの相対パスを指定してください。"),
+    ("NUL.png", "文書フォルダを基準とするローカルの相対パスを指定してください。")
+})
+{
+    if (await new DocumentImages(first).ReadAsync(target) != reason)
+        throw new InvalidOperationException("Wrong failure message: " + target);
+}
+Console.WriteLine("PASS: five document-relative files matched byte for byte; six unavailable references explained.");
