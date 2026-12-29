@@ -50,7 +50,7 @@ jobs:
           retention-days: 7
       - name: Save public verification evidence
         if: ${{ always() && (hashFiles('artifacts/verification/export.html') != '' || hashFiles('artifacts/verification/*.png') != '') }}
-        uses: actions/upload-artifact
+        uses: actions/upload-artifact@v4
         with:
           name: asciiblazor-windows-verification
           path: artifacts/verification
