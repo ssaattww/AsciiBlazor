@@ -62,12 +62,14 @@ $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
 $listener.Start()
 $port = $listener.LocalEndpoint.Port
 $listener.Stop()
-$priorArguments = $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS
-try {
-    $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-address=127.0.0.1 --remote-debugging-port=$port"
-    $process = Start-Process -FilePath $path -WorkingDirectory (Split-Path -Parent $path) -PassThru
-}
-finally { $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = $priorArguments }
+$userData = Join-Path ([IO.Path]::GetTempPath()) ("AsciiBlazor-WebView2-" + [Guid]::NewGuid().ToString('N'))
+$start = [Diagnostics.ProcessStartInfo]::new()
+$start.FileName = $path
+$start.WorkingDirectory = Split-Path -Parent $path
+$start.UseShellExecute = $false
+$start.EnvironmentVariables['WEBVIEW2_USER_DATA_FOLDER'] = $userData
+$start.EnvironmentVariables['WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS'] = "--remote-debugging-address=127.0.0.1 --remote-debugging-port=$port"
+$process = [Diagnostics.Process]::Start($start)
 $socket = [Net.WebSockets.ClientWebSocket]::new()
 $script:messageId = 0
 try {
@@ -107,6 +109,24 @@ try {
     Write-Host 'PASS: Clicking About again hid application information.'
 }
 catch {
+    try {
+        $owned = @(Get-CimInstance Win32_Process -Filter "Name = 'msedgewebview2.exe'" | Where-Object { $_.CommandLine -like "*$userData*" })
+        Write-Host "Isolated WebView2 processes: $($owned.Count)"
+        foreach ($child in $owned) {
+            Write-Host "WebView2 PID=$($child.ProcessId) parent=$($child.ParentProcessId) expected-port-argument=$($child.CommandLine -like "*--remote-debugging-port=$port*")"
+        }
+        $listeners = @(Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue)
+        foreach ($connection in $listeners) {
+            Write-Host "DevTools listener: $($connection.LocalAddress):$($connection.LocalPort) PID=$($connection.OwningProcess)"
+        }
+        Write-Host "DevTools listeners: $($listeners.Count)"
+    }
+    catch { Write-Host "WebView2 process diagnostics: $($_.Exception.Message)" }
+    try {
+        $version = Invoke-RestMethod -Uri "http://127.0.0.1:$port/json/version" -TimeoutSec 3
+        Write-Host "WebView2 DevTools version: $($version.Browser)"
+    }
+    catch { Write-Host "WebView2 version discovery error: $($_.Exception.Message)" }
     try {
         Write-Host "WebView2 targets: $((Invoke-RestMethod -Uri "http://127.0.0.1:$port/json/list" -TimeoutSec 3 | ConvertTo-Json -Depth 5 -Compress))"
     }
