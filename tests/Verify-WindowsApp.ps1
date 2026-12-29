@@ -1,4 +1,4 @@
-﻿param([Parameter(Mandatory)][string]$ExePath)
+﻿param([Parameter(Mandatory)][string]$ExePath, [switch]$CheckGitHubCredential)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
@@ -114,7 +114,17 @@ $start.UseShellExecute = $false
 $start.EnvironmentVariables['WEBVIEW2_USER_DATA_FOLDER'] = $userData
 $start.EnvironmentVariables['WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS'] = '--force-renderer-accessibility'
 $process = [Diagnostics.Process]::Start($start)
+$checkingCredentials = $false
 try {
+    if ($CheckGitHubCredential) {
+        if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
+            throw 'Credential checks require an ephemeral GitHub-hosted runner.'
+        }
+        # An ephemeral runner owns this profile; no existing user credential may be replaced.
+        $checkingCredentials = $true
+        . (Join-Path $PSScriptRoot "Verify-GitHubCredential.ps1")
+        $checkingCredentials = $false
+    }
     $window = Wait-Until -Description 'AsciiBlazor native window' -Condition {
         $process.Refresh()
         if ($process.HasExited) { throw "Application exited: $($process.ExitCode)" }
@@ -147,6 +157,7 @@ try {
     & (Join-Path $PSScriptRoot "Verify-FilePicker.ps1") -AppHandle ([IntPtr]$window.Current.NativeWindowHandle)
 }
 catch {
+    if ($checkingCredentials) { throw 'GitHub credential UI check failed. UI dump suppressed.' }
     Write-Host "UI verification failed: $($_.Exception.Message)"
     foreach ($root in @(Get-AppRoots)) {
         try {
