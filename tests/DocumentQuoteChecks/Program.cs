@@ -81,3 +81,15 @@ foreach (var rejected in new VisualTextEdit[][] {
     catch (InvalidDataException) {}
 }
 Console.WriteLine("PASS: exact visual source line edits, repeated paragraphs, BOM/mixed line endings, rejected ambiguous and nonliteral input.");
+
+const string cells = "\uFEFF|===\r\n| Same  | Same | Last\n|===\r\n\r\n____\nQuote\n____";
+VisualSlot[] ranges = [new(1, "", "Same", 1, 2), new(1, "", "Same", 2, 10), new(5, "", "Quote")];
+var editedCells = VisualTextEdits.Apply(cells, ranges, [new(1, "長い変更", 2), new(1, "A", 1), new(5, "短い引用")]);
+if (editedCells != "\uFEFF|===\r\n| A  | 長い変更 | Last\n|===\r\n\r\n____\n短い引用\n____")
+    throw new Exception("Table cells, separators or quotation delimiters did not round-trip.");
+foreach (var invalid in new VisualTextEdit[][] { [new(1, "Extra", 3)], [new(1, "A|B", 1)], [new(5, "include::file[]")] })
+{
+    try { VisualTextEdits.Apply(cells, ranges, invalid); throw new Exception("Invalid cell/quote edit accepted."); }
+    catch (InvalidDataException) {}
+}
+Console.WriteLine("PASS: independent cell spans on one line and quoted paragraph with exact bytes.");
