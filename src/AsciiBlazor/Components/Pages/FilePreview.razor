@@ -5,31 +5,36 @@
 @inject IJSRuntime JS
 @inject IEnumerable<QuotePlugin> Plugins
 
-<button type="button" @onclick="OpenAsync" disabled="@busy">文書を開く</button>
-@if (preview is not null)
-{
-    <HtmlExport @key="(documentGeneration, path)" DocumentPath="@path" Html="@preview" RequiresWarning="@requiresExportWarning" Disabled="@busy" />
-    <QuotePluginOutlet @key="documentGeneration" Context="ComposerContext()" />
+<div class="document-toolbar">
+    <button type="button" @onclick="OpenAsync" disabled="@busy">文書を開く</button>
+    @if (preview is not null)
+    {
+        <strong class="document-name">@Path.GetFileName(path)</strong>
+        <HtmlExport @key="(documentGeneration, path)" DocumentPath="@path" Html="@preview" RequiresWarning="@requiresExportWarning" Disabled="@busy" />
+        <QuotePluginOutlet @key="documentGeneration" Context="ComposerContext()" />
+    }
+    @Tools
     @if (draft is not null)
     {
         <p>固定した引用元：<code>@draft.Quote.Target</code>（@draft.Quote.Selector=@draft.Quote.Value）</p>
         <pre aria-label="保存するコード">@draft.Excerpt</pre>
         <button type="button" @onclick="SaveAsync" disabled="@busy">文書末尾に引用を保存</button>
     }
-}
-@if (notice is not null)
-{
-    <p role="status">@notice</p>
-}
+    @if (notice is not null)
+    {
+        <p role="status">@notice</p>
+    }
+</div>
 @if (preview is not null)
 {
-    <article aria-label="選択した文書">
-        <h2>@Path.GetFileName(path)</h2>
+    <article class="document-panel" aria-label="選択した文書">
         <iframe class="document-frame" title="文書のプレビュー" sandbox="" referrerpolicy="no-referrer" srcdoc="@preview"></iframe>
     </article>
 }
 
 @code {
+    [Parameter] public RenderFragment? Tools { get; set; }
+
     private bool busy, requiresExportWarning;
     private int quoteCount;
     private string path = "", source = "";

@@ -427,16 +427,63 @@ try {
     [IO.File]::WriteAllText($exportDoc, $manifest)
     $sourceHash = (Get-FileHash -LiteralPath $exportDoc).Hash
     $savedHtml = [IO.Path]::ChangeExtension($exportDoc, '.html')
-    # Earlier CI proved the correct rendered image exists below the initial viewport.
-    # Maximize just this test window for the composite document and confirmation form.
+    function Assert-PreviewFillsWindow([string]$Layout) {
+        $measured = Wait-Until -Description "Preview fills the client area: $Layout" -Condition {
+            $process.Refresh()
+            if ($process.MainWindowHandle -ne $AppHandle) { throw 'Unexpected app window before measuring.' }
+            $frame = Find-VisibleName '文書のプレビュー'
+            if (!$frame -or $frame.Current.ControlType -ne [System.Windows.Automation.ControlType]::Document) { return }
+            $client = [AppSmokeInput+RECT]::new()
+            $point = [AppSmokeInput+POINT]::new()
+            if (![AppSmokeInput]::GetClientRect($AppHandle, [ref]$client) -or
+                ![AppSmokeInput]::ClientToScreen($AppHandle, [ref]$point)) { throw 'Cannot measure owned client area.' }
+            $width = $client.Right - $client.Left
+            $height = $client.Bottom - $client.Top
+            $bounds = $frame.Current.BoundingRectangle
+            $scale = [AppSmokeInput]::GetDpiForWindow($AppHandle) / 96.0
+            $left = $bounds.Left - $point.X; $right = $point.X + $width - $bounds.Right
+            $top = $bounds.Top - $point.Y; $bottom = $point.Y + $height - $bounds.Bottom
+            Write-Host "$Layout client=$width x $height, preview=$($bounds.Width) x $($bounds.Height), margins L=$left R=$right T=$top B=$bottom."
+            if ($bounds.Width -ge 0.97 * $width -and $bounds.Height -ge 0.75 * $height -and
+                [Math]::Abs($left) -le 24 * $scale -and [Math]::Abs($right) -le 24 * $scale -and
+                $top -ge -4 * $scale -and $top -le 140 * $scale -and [Math]::Abs($bottom) -le 24 * $scale) {
+                [pscustomobject]@{ Width = $width; Height = $height; Left = $point.X; Top = $point.Y }
+            }
+        }
+        if ($ExportEvidencePath) {
+            # This fixture contains only public and synthetic content. Capture only the
+            # owned app's client area once the expected dimensions have been observed.
+            $null = [AppSmokeInput]::SetForegroundWindow($AppHandle)
+            if ([AppSmokeInput]::GetForegroundWindow() -ne $AppHandle) { throw 'Cannot foreground the app for the evidence image.' }
+            Add-Type -AssemblyName System.Drawing
+            $dir = [IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($ExportEvidencePath))
+            $null = [IO.Directory]::CreateDirectory($dir)
+            $bitmap = [Drawing.Bitmap]::new([int]$measured.Width, [int]$measured.Height)
+            $graphics = [Drawing.Graphics]::FromImage($bitmap)
+            try {
+                $graphics.CopyFromScreen([int]$measured.Left, [int]$measured.Top, 0, 0, $bitmap.Size)
+                $bitmap.Save((Join-Path $dir "$Layout.png"), [Drawing.Imaging.ImageFormat]::Png)
+            } finally {
+                $graphics.Dispose()
+                $bitmap.Dispose()
+            }
+        }
+        return $measured
+    }
     $process.Refresh()
-    if ($process.MainWindowHandle -ne $AppHandle) { throw 'Unexpected app window before maximizing.' }
-    $null = [AppSmokeInput]::ShowWindow($AppHandle, 3)
-    $null = Wait-Until -Description 'Owned app maximized' -Condition { [AppSmokeInput]::IsZoomed($AppHandle) }
-    $maximized = [System.Windows.Automation.AutomationElement]::FromHandle($AppHandle).Current.BoundingRectangle
-    Write-Host "Owned app maximized to $($maximized.Width) x $($maximized.Height)."
+    if ($process.MainWindowHandle -ne $AppHandle) { throw 'Unexpected app window before resizing.' }
+    $null = [AppSmokeInput]::ShowWindow($AppHandle, 9)
+    $work = [System.Windows.Forms.Screen]::FromHandle($AppHandle).WorkingArea
+    $narrowWidth = [int][Math]::Min(900, $work.Width * 0.75)
+    $shortHeight = [int][Math]::Min(650, $work.Height * 0.75)
+    if (![AppSmokeInput]::MoveWindow($AppHandle, $work.Left, $work.Top, $narrowWidth, $shortHeight, $true)) { throw 'Cannot resize owned app.' }
     Use-FilePicker $exportDoc
     Assert-PreviewText @('保存した本文。', 'SINGLE-TAG-VISIBLE', $oldLine) @('OMIT-', 'FIRST-TAG-VISIBLE')
+    $normal = Assert-PreviewFillsWindow 'windowed'
+    $null = [AppSmokeInput]::ShowWindow($AppHandle, 3)
+    $null = Wait-Until -Description 'Owned app maximized' -Condition { [AppSmokeInput]::IsZoomed($AppHandle) }
+    $maximized = Assert-PreviewFillsWindow 'maximized'
+    if ($maximized.Width -lt $normal.Width + 100 -or $maximized.Height -lt $normal.Height + 60) { throw 'Layout checks did not exercise distinct window sizes.' }
     Assert-PaintedImage '赤い印' 30 10
     Use-PickerItem 'HTML として保存'
     if ((Get-PreviewText).Contains("非公開リポジトリのコードが含まれる可能性")) { throw "Anonymous public quote incorrectly flagged." }
