@@ -11,7 +11,7 @@
 | TASK-005 | P02 | SVG、.dio.svg、PNG、JPEG を文書内に表示できる | [完了](../reports/issue-9-local-images.md) |
 | TASK-006 | P03 | ローカル引用の行・タグ範囲だけを表示できる | [完了](../reports/issue-11-local-quotes.md) |
 | TASK-007 | P03 | GitHub URL から固定 SHA のコードを引用し再取得できる | [完了](../reports/issue-13-github-quotes.md) |
-| TASK-008 | P03 | 登録した資格情報で非公開コードを引用し、資格情報が文書・HTML・ログに含まれない | 進行中（[Issue #15](https://github.com/ssaattww/AsciiBlazor/issues/15)） |
+| TASK-008 | P03 | 登録した資格情報で非公開コードを引用し、資格情報が文書・HTML・ログに含まれない | [完了（実アカウント未検証）](../reports/issue-15-github-auth.md) |
 | TASK-009 | P03 | リポジトリ・版・ファイル・範囲を画面から選びプレビューできる | 未着手 |
 | TASK-010 | P04 | HTML を保存し、プレビューと同じ本文・図・引用を閲覧できる | 未着手 |
 | TASK-011 | P05 | ソース表示への切替、編集、.adoc 保存、再読込ができる | 未着手 |
