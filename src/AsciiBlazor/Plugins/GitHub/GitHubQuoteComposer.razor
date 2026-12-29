@@ -5,6 +5,7 @@
     <label>GitHub ファイル URL <input type="url" @bind="url" @bind:event="oninput" @bind:after="Context.Changed" disabled="@Context.Busy" /></label>
     <label>引用範囲（URLに行指定があれば省略可） <input @bind="selector" @bind:event="oninput" @bind:after="Context.Changed" disabled="@Context.Busy" placeholder="lines=7 または tag=example" /></label>
     <button type="button" @onclick="PreviewUrl" disabled="@Context.Busy">引用をプレビュー</button>
+    <GitHubPicker Context="Context" />
 </details>
 
 @code {

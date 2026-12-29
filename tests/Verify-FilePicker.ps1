@@ -272,6 +272,74 @@ try {
     Assert-PreviewText @('public MainPage()', $oldLine) @('同梱の AsciiDoc をその場で変換')
     Write-Host 'PASS: actual app entered the main#L7 link, previewed, saved a pinned SHA and reopened both fixed references.'
 
+    # Address inputs and buttons only in this isolated app and its WebView roots.
+    function Get-PickerItem([string]$Name) {
+        $condition = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, $Name)
+        foreach ($root in @(Get-AppRoots)) {
+            $item = $root.FindFirst([System.Windows.Automation.TreeScope]::Subtree, $condition)
+            if (!$item -or !$item.Current.IsEnabled) { continue }
+            if ($item.Current.IsOffscreen) {
+                $scroll = $null
+                if ($item.TryGetCurrentPattern([System.Windows.Automation.ScrollItemPattern]::Pattern, [ref]$scroll)) {
+                    $scroll.ScrollIntoView()
+                } elseif ($item.Current.IsKeyboardFocusable) {
+                    $item.SetFocus()
+                }
+            }
+            if (!$item.Current.IsOffscreen) { return $item }
+        }
+    }
+    function Use-PickerItem([string]$Name) {
+        $item = Wait-Until -Description $Name -Condition { Get-PickerItem $Name }
+        Click-VisibleButton $item
+    }
+    function Set-PickerInput([string]$Name, [string]$Value) {
+        $item = Wait-Until -Description $Name -Condition { Get-PickerItem $Name }
+        $vp = $null
+        if ($item.Current.ControlType -ne [System.Windows.Automation.ControlType]::Edit -or
+            !$item.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$vp) -or $vp.Current.IsReadOnly) {
+            throw "Owned editable field unavailable: $Name"
+        }
+        $vp.SetValue($Value)
+        if ($vp.Current.Value -cne $Value) { throw "Could not enter $Name" }
+    }
+    $pickedDoc = Join-Path $fixtures.FullName 'picked.adoc'
+    $baseText = "= 選択画面による引用`n"
+    [IO.File]::WriteAllText($pickedDoc, $baseText)
+    Use-FilePicker $pickedDoc
+    Use-PickerItem 'GitHub からコードを引用'
+    Use-PickerItem '一覧から引用元を選ぶ'
+    Set-PickerInput '所有者または所有者/リポジトリ' 'ssaattww/AsciiBlazor'
+    Use-PickerItem 'リポジトリを探す'
+    Use-PickerItem 'リポジトリ: ssaattww/AsciiBlazor'
+    # Pin a known revision so later main changes cannot silently invalidate this app smoke.
+    $known = 'e0b2ff66696474ab4773873cd9e760625ff23d21'
+    Set-PickerInput 'コミット SHA' $known
+    Use-PickerItem 'SHA を選択'
+    Use-PickerItem 'フォルダ: src'
+    Use-PickerItem 'フォルダ: AsciiBlazor'
+    # The pinned tree has six folders, so MainPage.xaml.cs may be on page two.
+    $entry = Wait-Until -Description 'Loaded source listing' -Condition {
+        $f = Get-PickerItem 'ファイル: MainPage.xaml.cs'
+        if ($f) { return $f }
+        Get-PickerItem '次のファイル一覧'
+    }
+    $nextPage = $entry.Current.Name -eq '次のファイル一覧'
+    Click-VisibleButton $entry
+    if ($nextPage) { Use-PickerItem 'ファイル: MainPage.xaml.cs' }
+    Set-PickerInput '選択したファイルの範囲' 'lines=7'
+    Use-PickerItem '選択した範囲をプレビュー'
+    Assert-PreviewText @('public MainPage()') @()
+    if ([IO.File]::ReadAllText($pickedDoc) -cne $baseText) { throw 'Selection preview changed the original document.' }
+    Use-PickerItem '文書末尾に引用を保存'
+    $fixed = "include::https://raw.githubusercontent.com/ssaattww/AsciiBlazor/$known/src/AsciiBlazor/MainPage.xaml.cs[lines=7]"
+    $null = Wait-Until -Description 'Picker saved the selected fixed reference' -Condition { ([IO.File]::ReadAllText($pickedDoc)).Contains($fixed) }
+    Use-FilePicker $second
+    Assert-PreviewText @('二件目の段落。') @('public MainPage()')
+    Use-FilePicker $pickedDoc
+    Assert-PreviewText @('public MainPage()') @()
+    Write-Host 'PASS: selected repository, commit, nested file and range in registered GitHub UI, previewed, saved and reopened.'
+
 }
 finally {
     [IO.Directory]::Delete($fixtures.FullName, $true)

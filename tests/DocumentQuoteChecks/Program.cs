@@ -41,3 +41,5 @@ Console.WriteLine("PASS: root-child document can refer to sibling src; volume ro
 await GitHubScenarios.RunAsync();
 
 await PluginScenarios.RunAsync(Path.Combine(fixtures, "a/docs/sample.adoc"));
+
+await BrowserScenarios.RunAsync();
