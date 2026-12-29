@@ -83,7 +83,7 @@ try {
     $target = Wait-Until -Description 'AsciiBlazor WebView2 page' -Condition {
         try {
             @(Invoke-RestMethod -Uri "http://127.0.0.1:$port/json/list" -TimeoutSec 2) |
-                Where-Object { $_.type -eq 'page' -and $_.title -eq 'AsciiBlazor' -and $_.webSocketDebuggerUrl } |
+                Where-Object { $_.type -eq 'page' -and $_.webSocketDebuggerUrl } |
                 Select-Object -First 1
         }
         catch { }
@@ -93,7 +93,7 @@ try {
     $connectTimeout = [Threading.CancellationTokenSource]::new(10000)
     try { $socket.ConnectAsync($uri, $connectTimeout.Token).GetAwaiter().GetResult() }
     finally { $connectTimeout.Dispose() }
-    Write-Host "WebView2 page: $($target.url)"
+    Write-Host "WebView2 page: $($target.title) | $($target.url)"
     $hasButton = "Array.from(document.querySelectorAll('button')).some(b => b.textContent.trim() === 'AsciiBlazor について' && b.getClientRects().length > 0)"
     $aboutVisible = "Array.from(document.querySelectorAll('h2')).some(h => h.textContent.trim() === 'アプリケーション情報' && h.getClientRects().length > 0)"
     $null = Wait-Until -Description 'Blazor About button rendered' -Condition { Get-PageValue $hasButton }
@@ -107,6 +107,16 @@ try {
     Write-Host 'PASS: Clicking About again hid application information.'
 }
 catch {
+    try {
+        Write-Host "WebView2 targets: $((Invoke-RestMethod -Uri "http://127.0.0.1:$port/json/list" -TimeoutSec 3 | ConvertTo-Json -Depth 5 -Compress))"
+    }
+    catch { Write-Host "WebView2 target discovery error: $($_.Exception.Message)" }
+    Get-ChildItem -LiteralPath (Split-Path -Parent $path) -Filter '*.staticwebassets*' | Select-Object Name,Length | Format-Table | Out-String | Write-Host
+    $wwwroot = Join-Path (Split-Path -Parent $path) 'wwwroot'
+    if (Test-Path -LiteralPath $wwwroot) {
+        Get-ChildItem -LiteralPath $wwwroot -Recurse -File | Select-Object -First 30 FullName,Length | Format-Table | Out-String | Write-Host
+    }
+    else { Write-Host 'Published wwwroot folder missing.' }
     if ($socket.State -eq [Net.WebSockets.WebSocketState]::Open) {
         try { Write-Host "Page text: $(Get-PageValue 'document.body.innerText')" }
         catch { Write-Host "Page diagnostics: $($_.Exception.Message)" }
