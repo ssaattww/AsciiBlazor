@@ -59,11 +59,23 @@ function Assert-OwnedNativeControl([IntPtr]$Dialog, [IntPtr]$Control, [string]$E
 }
 
 # Keep the visibility assertion: reveal the exact node in this app, then re-query it.
-function Find-RevealedName([string]$Name, [System.Windows.Automation.ControlType]$Type = [System.Windows.Automation.ControlType]::Text) {
+function Get-PreviewRoots {
+    $condition = [System.Windows.Automation.AndCondition]::new(
+        [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, '文書のプレビュー'),
+        [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Document))
+    foreach ($root in @(Get-AppRoots)) {
+        foreach ($preview in $root.FindAll([System.Windows.Automation.TreeScope]::Subtree, $condition)) {
+            $preview
+        }
+    }
+}
+
+function Find-RevealedName([string]$Name, [System.Windows.Automation.ControlType]$Type = [System.Windows.Automation.ControlType]::Text, [bool]$PreviewOnly = $false) {
     $condition = [System.Windows.Automation.AndCondition]::new(
         [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, $Name),
         [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, $Type))
-    foreach ($root in @(Get-AppRoots)) {
+    $roots = if ($PreviewOnly) { @(Get-PreviewRoots) } else { @(Get-AppRoots) }
+    foreach ($root in $roots) {
         foreach ($item in $root.FindAll([System.Windows.Automation.TreeScope]::Subtree, $condition)) {
             if (!$item.Current.IsEnabled) { continue }
             if (!$item.Current.IsOffscreen) { return $item }
@@ -269,7 +281,26 @@ try {
     }
     # Use the same file picker and safe renderer as an ordinary user document.
     Use-FilePicker (Join-Path $PSScriptRoot "fixtures/standard/sample.adoc")
-    Assert-PreviewText @("AsciiBlazor 表示確認", "閲覧テスト", "確認済み", "一件目", "二件目", "項目", "値", "件数", 'var message = "<tag>";') @()
+    # Chromium exposes table cells as DataItem and list entries as ListItem,
+    # not Text. Each exact accessible value must appear within the selected document.
+    $expectedNodes = @(
+        @{ Name = 'AsciiBlazor 表示確認'; Type = [System.Windows.Automation.ControlType]::Text },
+        @{ Name = '閲覧テスト'; Type = [System.Windows.Automation.ControlType]::Text },
+        @{ Name = '確認済み'; Type = [System.Windows.Automation.ControlType]::Text },
+        @{ Name = '一件目'; Type = [System.Windows.Automation.ControlType]::ListItem },
+        @{ Name = '二件目'; Type = [System.Windows.Automation.ControlType]::ListItem },
+        @{ Name = '項目'; Type = [System.Windows.Automation.ControlType]::DataItem },
+        @{ Name = '値'; Type = [System.Windows.Automation.ControlType]::DataItem },
+        @{ Name = '件数'; Type = [System.Windows.Automation.ControlType]::DataItem },
+        @{ Name = '2'; Type = [System.Windows.Automation.ControlType]::DataItem },
+        @{ Name = 'var message = "<tag>";'; Type = [System.Windows.Automation.ControlType]::Text }
+    )
+    foreach ($node in $expectedNodes) {
+        $null = Wait-Until -Description "Visible document element: $($node.Type.ProgrammaticName) $($node.Name)" -Condition {
+            Find-RevealedName $node.Name $node.Type $true
+        }
+        Write-Host "PASS: document element $($node.Type.ProgrammaticName) $($node.Name)."
+    }
     Write-Host "PASS: standard AsciiDoc fixture opened through the production native file picker."
 
     $quotes = Join-Path $PSScriptRoot 'fixtures/quotes'
