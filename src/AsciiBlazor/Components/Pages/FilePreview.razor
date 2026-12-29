@@ -14,7 +14,7 @@
             <div class="menu-dropdown">
                 <button type="button" @onclick="OpenAsync" disabled="@busy">文書を開く</button>
                 <button type="button" @onclick="SaveFromMenuAsync" disabled="@(busy || !Dirty)">文書を保存</button>
-                <button type="button" @onclick="BeginExport" disabled="@(busy || preview is null || editing)">HTML として保存</button>
+                <button type="button" @onclick="BeginExport" disabled="@(busy || preview is null || editing || visual is not null)">HTML として保存</button>
             </div>
         }
     </div>
@@ -23,8 +23,9 @@
         @if (menu == Menu.View)
         {
             <div class="menu-dropdown">
+                <button type="button" @onclick="EnterVisualAsync" disabled="@(busy || buffer is null || visual is not null)">文書を直接編集</button>
                 <button type="button" @onclick="EnterSource" disabled="@(busy || buffer is null || editing)">ソース表示</button>
-                <button type="button" @onclick="ShowPreviewAsync" disabled="@(busy || !editing)">文書のプレビュー</button>
+                <button type="button" @onclick="ShowPreviewAsync" disabled="@(busy || (!editing && visual is null))">文書のプレビュー</button>
             </div>
         }
     </div>
@@ -33,7 +34,7 @@
         @if (menu == Menu.Insert)
         {
             <div class="menu-dropdown">
-                <button type="button" @onclick="() => ShowPanel(Panel.Quote)" disabled="@(busy || buffer is null || editing || Dirty)">コード引用</button>
+                <button type="button" @onclick="() => ShowPanel(Panel.Quote)" disabled="@(busy || buffer is null || editing || visual is not null || Dirty)">コード引用</button>
             </div>
         }
     </div>
@@ -61,7 +62,7 @@
     <div class="menu-backdrop" @onclick="CloseMenu" aria-hidden="true"></div>
 }
 <div class="document-toolbar">
-    @if (!editing && preview is not null)
+    @if (!editing && visual is null && preview is not null)
     {
         <HtmlExport @ref="export" @key="(documentGeneration, path)" DocumentPath="@path" Html="@preview" RequiresWarning="@requiresExportWarning" Disabled="@busy" ShowLauncher="false" />
     }
@@ -111,6 +112,12 @@
         <textarea class="source-editor" aria-label="AsciiDoc ソース" spellcheck="false" value="@buffer.Text" @oninput="UpdateSource" disabled="@busy"></textarea>
     </article>
 }
+else if (visual is not null)
+{
+    <article class="document-panel" aria-label="選択した文書">
+        <iframe @ref="visualFrame" class="document-frame" title="文書の直接編集" sandbox="allow-scripts" referrerpolicy="no-referrer"></iframe>
+    </article>
+}
 else if (preview is not null)
 {
     <article class="document-panel" aria-label="選択した文書">
@@ -127,7 +134,7 @@ else if (preview is not null)
     private HtmlExport? export;
     private bool busy { get => CloseGuard.IsBusy; set => CloseGuard.IsBusy = value; }
     private bool requiresExportWarning, editing, confirmOpen;
-    private bool Dirty => buffer?.IsDirty == true;
+    private bool Dirty => visualDirty || buffer?.IsDirty == true;
     private DocumentEditBuffer? buffer;
     private int quoteCount;
     private string path = "";
@@ -170,7 +177,8 @@ else if (preview is not null)
     {
         CloseMenu();
         if (busy) return;
-        if (Dirty) { confirmOpen = true; return; }
+        if (!await ReadVisualAsync()) return;
+        if (buffer?.IsDirty == true) { confirmOpen = true; return; }
         await OpenFileAsync();
     }
 
@@ -204,6 +212,7 @@ else if (preview is not null)
             using var reader = new StreamReader(stream, new UTF8Encoding(false, true), detectEncodingFromByteOrderMarks: false);
             var next = await reader.ReadToEndAsync();
             var rendered = await RenderAsync(picked.FullPath, next);
+            await LeaveVisualAsync();
             (path, buffer, preview, quoteCount, requiresExportWarning) = (picked.FullPath, new(next), rendered.Html, rendered.Count, rendered.RequiresWarning);
             editing = false;
             CloseGuard.IsDirty = false;
@@ -217,10 +226,11 @@ else if (preview is not null)
         finally { busy = false; }
     }
 
-    private void EnterSource()
+    private async Task EnterSource()
     {
         CloseMenu();
-        if (busy || buffer is null) return;
+        if (busy || buffer is null || !await ReadVisualAsync()) return;
+        await LeaveVisualAsync();
         editing = true;
         ClosePanel();
         notice = null;
@@ -236,12 +246,13 @@ else if (preview is not null)
     private async Task ShowPreviewAsync()
     {
         CloseMenu();
-        if (busy || buffer is null || !editing) return;
+        if (busy || buffer is null || (!editing && visual is null) || !await ReadVisualAsync()) return;
         busy = true;
         try
         {
             var rendered = await RenderAsync(path, buffer.Current);
             (preview, quoteCount, requiresExportWarning) = (rendered.Html, rendered.Count, rendered.RequiresWarning);
+            await LeaveVisualAsync();
             (editing, notice) = (false, null);
             documentGeneration++;
         }
@@ -257,13 +268,14 @@ else if (preview is not null)
 
     private async Task<bool> SaveDocumentAsync()
     {
-        if (busy || buffer is null) return false;
+        if (busy || buffer is null || !await ReadVisualAsync()) return false;
         if (!buffer.IsDirty) return true;
         busy = true;
         try
         {
             var rendered = await RenderAsync(path, buffer.Current);
             await buffer.SaveAsync(path);
+            await LeaveVisualAsync();
             (preview, quoteCount, requiresExportWarning) = (rendered.Html, rendered.Count, rendered.RequiresWarning);
             CloseGuard.IsDirty = false;
             notice = "文書を保存しました。";
@@ -318,10 +330,10 @@ else if (preview is not null)
         finally { busy = false; }
     }
 
-    private async Task<(string Html, string? Excerpt, int Count, bool RequiresWarning)> RenderAsync(string filePath, string text, QuoteRequest? addition = null)
+    private async Task<(string Html, string? Excerpt, int Count, bool RequiresWarning, VisualDocument? Visual)> RenderAsync(string filePath, string text, QuoteRequest? addition = null, bool visualEditing = false)
     {
         await using var module = await JS.InvokeAsync<IJSObjectReference>("import", "./js/file-preview.js");
-        await using var document = await module.InvokeAsync<IJSObjectReference>("prepareDocument", text.TrimStart('\uFEFF'));
+        await using var document = await module.InvokeAsync<IJSObjectReference>("prepareDocument", text.TrimStart('\uFEFF'), visualEditing);
         var targets = await document.InvokeAsync<string[]>("imageTargets");
         var images = new DocumentImages(filePath);
         var results = new List<string>();
@@ -335,6 +347,7 @@ else if (preview is not null)
             quoteResults.Add(addition is not null && i == requests.Length - 1
                 ? await quotes.ReadExternalAsync(requests[i]) : await quotes.ReadAsync(requests[i]));
         return (await document.InvokeAsync<string>("render", results, quoteResults),
-            addition is null ? null : quoteResults[^1], requests.Length, quotes.RequiresExportWarning);
+            addition is null ? null : quoteResults[^1], requests.Length, quotes.RequiresExportWarning,
+            visualEditing ? await document.InvokeAsync<VisualDocument>("editable") : null);
     }
 }

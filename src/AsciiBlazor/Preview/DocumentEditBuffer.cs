@@ -8,6 +8,7 @@ internal sealed class DocumentEditBuffer(string original)
     internal string Current { get; private set; } = original;
     internal string Text => Normalize(Body(Current));
     internal bool IsDirty => Current != Original;
+    internal void AcceptVisual(string source) => Current = source;
 
     internal void Update(string text)
     {
