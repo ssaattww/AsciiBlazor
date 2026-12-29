@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="ja"><meta charset="utf-8"><title>直接編集する文書の確認</title>
+<output>RUNNING</output>
+<script type="module">
+import { prepareDocument, verifyVisual } from '../src/AsciiBlazor/wwwroot/js/file-preview.js';
+import { mountVisual } from '../src/AsciiBlazor/wwwroot/js/visual-document.js';
+try {
+    const source = '= Document\r\n\r\n== Section\n\nSame\r\n\r\nSame\n\n*strong*\n\n' +
+        '[source]\n----\nSame\n----\n\n|===\n|Same\n|===\n\n[quote]\n____\nInside\n____\n\n' +
+        'many\nlines\n\ninclude::Example.cs[lines=2]\n\n== Last\n\nFinal';
+    const p = await prepareDocument(source, true);
+    const html = await p.render([], ['Same']);
+    if (html.includes('data-edit-line') || html.includes('<script') || html.includes('contenteditable')) throw Error('editor control leaked into HTML');
+    const edit = p.editable(), slots = edit.slots.sort((a,b) => a.line - b.line);
+    const actual = slots.map(s => [s.line,s.prefix,s.original]);
+    const expected = [[0,'= ','Document'],[2,'== ','Section'],[4,'','Same'],[6,'','Same'],
+        [29,'== ','Last'],[31,'','Final']];
+    if (JSON.stringify(actual) !== JSON.stringify(expected)) throw Error('source slots: ' + JSON.stringify(actual));
+    const next = source.replace('== Section','== Updated').replace('Same\n\n*strong*','Edited\n\n*strong*');
+    if (!await verifyVisual(next,[{line:2,text:'Updated'},{line:6,text:'Edited'}],slots)) throw Error('literal edit');
+    if (await verifyVisual(source.replace('Final','1. Item'),[{line:31,text:'1. Item'}],slots)) throw Error('a changed block kind was accepted');
+    if (await verifyVisual(source.replace('Final','*changed*'),[{line:31,text:'*changed*'}],slots)) throw Error('styled markup was accepted');
+    const preface = await prepareDocument('// 編集メモ\n\n= （文書）\n\n「見ればわかる」', true);
+    await preface.render([]);
+    if (JSON.stringify(preface.editable().slots.map(s => s.line).sort()) !== '[2,4]') throw Error('header line or Japanese punctuation');
+    const frame = document.createElement('iframe');
+    frame.sandbox.add('allow-scripts');
+    document.body.append(frame);
+    const session = mountVisual(frame, edit.html, {invokeMethodAsync: async () => {}}, 1);
+    if ((await session.read()).length !== 0) throw Error('unchanged frame is dirty');
+    if (frame.contentDocument !== null) throw Error('editing frame lost opaque origin');
+    if (location.hash === '#keyboard') { session.resume(); window.testSession = session; } else session.close();
+    document.querySelector('output').textContent = 'PASS';
+} catch (error) { document.querySelector('output').textContent = 'FAIL: ' + error.message; }
+</script></html>

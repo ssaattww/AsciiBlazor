@@ -98,7 +98,7 @@
             <p>未保存の変更があります。別の文書を開く前に選択してください。</p>
             <button type="button" @onclick="() => OpenConfirmedAsync(true)" disabled="@busy">保存して開く</button>
             <button type="button" @onclick="() => OpenConfirmedAsync(false)" disabled="@busy">変更を破棄して開く</button>
-            <button type="button" @onclick="() => confirmOpen = false" disabled="@busy">開くのを取り消す</button>
+            <button type="button" @onclick="CancelOpenAsync" disabled="@busy">開くのを取り消す</button>
         </section>
     }
     @if (notice is not null)
@@ -134,7 +134,7 @@ else if (preview is not null)
     private HtmlExport? export;
     private bool busy { get => CloseGuard.IsBusy; set => CloseGuard.IsBusy = value; }
     private bool requiresExportWarning, editing, confirmOpen;
-    private bool Dirty => visualDirty || buffer?.IsDirty == true;
+    private bool Dirty => visual is null ? buffer?.IsDirty == true : visualDirty || visualSource != buffer?.Original;
     private DocumentEditBuffer? buffer;
     private int quoteCount;
     private string path = "";
@@ -223,7 +223,7 @@ else if (preview is not null)
         catch (DecoderFallbackException) { notice = "文書を UTF-8 で読み取れませんでした。"; }
         catch (JSException) { notice = "AsciiDoc の変換に失敗しました。"; }
         catch (Exception) { notice = "文書を開けませんでした。ファイルの場所と読み取り権限を確認してください。"; }
-        finally { busy = false; }
+        finally { await ResumeVisualAsync(); busy = false; }
     }
 
     private async Task EnterSource()
@@ -257,7 +257,7 @@ else if (preview is not null)
             documentGeneration++;
         }
         catch (Exception) { notice = "AsciiDoc の変換に失敗しました。編集内容を保持しています。"; }
-        finally { busy = false; }
+        finally { await ResumeVisualAsync(); busy = false; }
     }
 
     private async Task SaveFromMenuAsync()
@@ -269,7 +269,7 @@ else if (preview is not null)
     private async Task<bool> SaveDocumentAsync()
     {
         if (busy || buffer is null || !await ReadVisualAsync()) return false;
-        if (!buffer.IsDirty) return true;
+        if (!buffer.IsDirty) { await ResumeVisualAsync(); return true; }
         busy = true;
         try
         {
@@ -284,7 +284,7 @@ else if (preview is not null)
         }
         catch (InvalidDataException ex) { notice = ex.Message; }
         catch (Exception) { notice = "文書を保存できませんでした。編集内容を保持しています。"; }
-        finally { busy = false; }
+        finally { await ResumeVisualAsync(); busy = false; }
         return false;
     }
 

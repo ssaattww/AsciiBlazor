@@ -5,11 +5,11 @@ export function visualMapping(source) {
     const lines = source.split(/\r\n|\r|\n/);
     const key = 'data-ab-' + crypto.randomUUID();
     const slots = new Map();
-    const allowed = /^[\p{L}\p{N}][\p{L}\p{M}\p{N} 、。！？・，．,.!?]*$/u;
+    const allowed = /^[\p{L}\p{N}（「『(][\p{L}\p{M}\p{N} （）「」『』()、。！？・，．,.!?]*$/u;
     function mark(html, tag, index, heading, node) {
         const line = lines[index];
         if (line === undefined || node.sourceLocation?.file || node.document.isNested()) return html;
-        for (let p = node.parent; p; p = p.parent) {
+        for (let p = node.parent; p && p.context !== 'document'; p = p.parent) {
             if (!['document', 'section', 'preamble'].includes(p.context)) return html;
         }
         const prefix = heading ? line.match(/^={1,6} +/)?.[0] : '';
@@ -23,7 +23,7 @@ export function visualMapping(source) {
     class MappedHtml extends Html5Converter {
         async convert_embedded(n) {
             const html = await super.convert_embedded(n);
-            return n.hasHeader() ? mark(html, /^<h1\b/, 0, true, n) : html;
+            return n.hasHeader() ? mark(html, /^<h1\b/, n.header?.sourceLocation?.lineno - 1, true, n) : html;
         }
         async convert_section(n) {
             return mark(await super.convert_section(n), /<h[1-6]\b/, n.sourceLocation?.lineno - 1, true, n);
@@ -84,12 +84,15 @@ function frameEditor() {
         if (e.source !== parent || e.data !== 'ascii-visual-connect' || !e.ports[0]) return;
         window.removeEventListener('message', connect);
         port = e.ports[0];
-        port.onmessage = ({ ports }) => {
+        port.onmessage = ({ data, ports }) => {
+            if (data === 'resume') { document.body.inert = false; return; }
+            document.body.inert = true;
             const changed = controls.filter(el => el.textContent !== el.dataset.original);
             ports[0]?.postMessage(changed.map(el => ({ line: Number(el.dataset.editLine), text: el.innerText })));
         };
-        port.postMessage(false);
+        dirty();
     });
+    parent.postMessage('ascii-visual-ready', '*');
 }
 
 export function editableDocument(clean, baseCss, policy, mapping) {
@@ -111,17 +114,24 @@ export function mountVisual(frame, html, dotnet, generation) {
             dotnet.invokeMethodAsync('VisualDirty', generation, e.data).catch(() => {});
         };
     });
-    frame.addEventListener('load', () => frame.contentWindow.postMessage('ascii-visual-connect', '*', [port2]), { once: true });
+    function connect(e) {
+        if (e.source !== frame.contentWindow || e.data !== 'ascii-visual-ready') return;
+        window.removeEventListener('message', connect);
+        frame.contentWindow.postMessage('ascii-visual-connect', '*', [port2]);
+    }
+    window.addEventListener('message', connect);
     frame.srcdoc = html;
     return {
         read() {
             return new Promise((resolve, reject) => {
                 const query = new MessageChannel();
-                const timer = setTimeout(() => { query.port1.close(); reject(Error('visual frame unavailable')); }, 5000);
+                let expired = false;
+                const timer = setTimeout(() => { expired = true; query.port1.close(); port1.postMessage('resume'); reject(Error('visual frame unavailable')); }, 5000);
                 query.port1.onmessage = e => { clearTimeout(timer); query.port1.close(); resolve(e.data); };
-                ready.then(() => port1.postMessage(null, [query.port2]));
+                ready.then(() => { if (!expired) port1.postMessage(null, [query.port2]); });
             });
         },
-        close() { port1.close(); }
+        resume() { port1.postMessage('resume'); },
+        close() { window.removeEventListener('message', connect); port1.close(); }
     };
 }

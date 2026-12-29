@@ -24,6 +24,7 @@ public partial class FilePreview : IAsyncDisposable
             var result = await RenderAsync(path, buffer.Current, visualEditing: true);
             visual = result.Visual!;
             visualSource = buffer.Current;
+            CloseGuard.CheckVisualClose = CheckVisualCloseAsync;
             visualSession++;
             visualDirty = editing = false;
             ResetPanel();
@@ -41,7 +42,9 @@ public partial class FilePreview : IAsyncDisposable
         await using var module = await JS.InvokeAsync<IJSObjectReference>("import", "./js/visual-document.js");
         if (visual != current || session != visualSession || controller is not null) return;
         receiver ??= DotNetObjectReference.Create(this);
-        controller = await module.InvokeAsync<IJSObjectReference>("mountVisual", visualFrame, current.Html, receiver, session);
+        var mounted = await module.InvokeAsync<IJSObjectReference>("mountVisual", visualFrame, current.Html, receiver, session);
+        if (visual == current && visualSession == session) controller = mounted;
+        else { await mounted.InvokeVoidAsync("close"); await mounted.DisposeAsync(); }
     }
 
     [JSInvokable]
@@ -52,6 +55,36 @@ public partial class FilePreview : IAsyncDisposable
         CloseGuard.IsDirty = Dirty;
         StateHasChanged();
     });
+
+    // Native close intercepts a visual session even before its asynchronous dirty notification arrives.
+    private async Task<bool> CheckVisualCloseAsync(Func<Task<bool>> confirmDiscard)
+    {
+        busy = true;
+        try
+        {
+            var changed = true;
+            if (controller is not null)
+            {
+                try { changed = (await controller.InvokeAsync<VisualTextEdit[]>("read")).Length > 0; }
+                catch (JSException) { }
+            }
+            if ((!changed && visualSource == buffer?.Original) || await confirmDiscard()) return true;
+            await ResumeVisualAsync();
+            return false;
+        }
+        finally { busy = false; }
+    }
+
+    private async Task ResumeVisualAsync()
+    {
+        if (controller is not null) await controller.InvokeVoidAsync("resume");
+    }
+
+    private async Task CancelOpenAsync()
+    {
+        confirmOpen = false;
+        await ResumeVisualAsync();
+    }
 
     private async Task<bool> ReadVisualAsync()
     {
@@ -76,11 +109,13 @@ public partial class FilePreview : IAsyncDisposable
         catch (InvalidDataException ex) { notice = ex.Message; }
         catch (Exception) { notice = "直接編集中の内容を取得できませんでした。編集画面を保持しています。"; }
         finally { busy = false; }
+        await ResumeVisualAsync();
         return false;
     }
 
     private async Task LeaveVisualAsync()
     {
+        CloseGuard.CheckVisualClose = null;
         visual = null;
         visualSession++;
         visualDirty = false;

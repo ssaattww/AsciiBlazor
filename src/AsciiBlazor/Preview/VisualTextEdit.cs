@@ -9,7 +9,7 @@ internal sealed record VisualDocument(string Html, VisualSlot[] Slots);
 
 internal static partial class VisualTextEdits
 {
-    [GeneratedRegex(@"\A[\p{L}\p{N}][\p{L}\p{M}\p{N} 、。！？・，．,.!?]*\z")]
+    [GeneratedRegex(@"\A[\p{L}\p{N}（「『(][\p{L}\p{M}\p{N} （）「」『』()、。！？・，．,.!?]*\z")]
     private static partial Regex PlainText();
 
     internal static string Apply(string source, IReadOnlyList<VisualSlot> slots, IReadOnlyList<VisualTextEdit> edits)

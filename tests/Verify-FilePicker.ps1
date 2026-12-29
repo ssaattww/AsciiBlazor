@@ -622,6 +622,55 @@ try {
     if ([IO.File]::ReadAllText($sourceDoc) -cne '= 外部変更') { throw 'Discard overwrote external source.' }
     Write-Host 'PASS: actual source editing, preview, BOM/CRLF-preserving save and reopen, canceled navigation/close, external conflict and discard.'
 
+    # Drive the rendered heading and paragraph, not the separate source editor.
+    function Edit-RenderedLine([string]$Name,[string]$Keys) {
+        $item = Wait-Until -Description $Name -Condition { Get-PickerItem $Name $true }
+        $item.SetFocus()
+        Send-OwnedMenuKey '^a'
+        Send-OwnedMenuKey $Keys
+    }
+    $visualDoc = Join-Path $fixtures.FullName 'visual-edit.adoc'
+    $original = "= Heading`r`n`r`nSame text`n`nSame text`r`n`r`n== Section`n`n[source]`n----`nSame text`n----`n"
+    [IO.File]::WriteAllText($visualDoc,$original,$withBom)
+    $before = (Get-FileHash -LiteralPath $visualDoc).Hash
+    Use-FilePicker $visualDoc
+    Open-MenuCommand '表示' '文書を直接編集'
+    Edit-RenderedLine '見出し 1 行目' 'New heading'
+    # Request native close immediately, without first waiting for the dirty indicator.
+    $null = $process.CloseMainWindow()
+    $back = Wait-Until -Description 'Visual close checked live text' -Condition { Find-VisibleName '編集に戻る' }
+    Click-VisibleButton $back
+    Edit-RenderedLine '段落 3 行目' 'Canceled'
+    Send-OwnedMenuKey '{ESC}'
+    Edit-RenderedLine '段落 5 行目' 'New paragraph'
+    if ((Get-FileHash -LiteralPath $visualDoc).Hash -ne $before) { throw 'Direct input changed the file before save.' }
+    Open-MenuCommand '表示' 'ソース表示'
+    $expected = $original.Replace('= Heading','= New heading').Replace("Same text`r`n`r`n== Section","New paragraph`r`n`r`n== Section")
+    $source = Wait-Until -Description 'Immediate visual edit reached source' -Condition { Get-PickerItem 'AsciiDoc ソース' $true }
+    if ($source.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -cne $expected.Replace("`r`n","`n")) { throw 'Heading, paragraph, canceled edit or untouched source did not round-trip.' }
+    Open-MenuCommand '表示' '文書を直接編集'
+    Edit-RenderedLine '見出し 7 行目' 'Edited section'
+    Open-MenuCommand 'ファイル' '文書を保存'
+    $null = Wait-Until -Description 'Actual visual save' -Condition { Find-RevealedName '文書を保存しました。' }
+    $expected = $expected.Replace('== Section','== Edited section')
+    $bytes = [byte[]]($withBom.GetPreamble() + $withBom.GetBytes($expected))
+    if ([Convert]::ToBase64String([IO.File]::ReadAllBytes($visualDoc)) -cne [Convert]::ToBase64String($bytes)) { throw 'Visual save changed unexpected BOM, CRLF, LF, syntax or a repeated paragraph.' }
+    Use-FilePicker $visualDoc
+    Assert-PreviewText @('New heading','New paragraph','Edited section','Same text') @('Canceled')
+    Open-MenuCommand '表示' '文書を直接編集'
+    Edit-RenderedLine '段落 3 行目' 'First draft'
+    [IO.File]::WriteAllText($visualDoc,'= Changed externally',$withBom)
+    Open-MenuCommand 'ファイル' '文書を保存'
+    $null = Wait-Until -Description 'Visual conflict retained editor' -Condition { Find-RevealedName '文書が外部で変更されました。編集内容を保持しています。別途内容を確認してください。' }
+    Edit-RenderedLine '段落 3 行目' 'After conflict'
+    Open-MenuCommand 'ファイル' '文書を開く'
+    Use-PickerItem '開くのを取り消す'
+    Edit-RenderedLine '段落 3 行目' 'After cancel'
+    Open-MenuCommand '表示' '文書のプレビュー'
+    Assert-PreviewText @('After cancel','New paragraph') @('First draft','After conflict')
+    if ([IO.File]::ReadAllText($visualDoc) -cne '= Changed externally') { throw 'Visual conflict overwrote external content.' }
+    Write-Host 'PASS: rendered heading and repeated paragraph, native unsaved close/cancel, line undo, source switch, byte-exact save/reopen, resumed editing after conflict and canceled open.'
+
 }
 finally {
     [IO.Directory]::Delete($fixtures.FullName, $true)
