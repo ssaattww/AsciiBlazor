@@ -103,21 +103,27 @@ function Click-VisibleButton {
         $pattern.Invoke()
         return
     }
-    # Chromium may expose a visible button without InvokePattern; click its actual screen bounds.
+    # Read the actual bounds after the native foreground transition, before any input.
+    $process.Refresh()
+    $handle = $process.MainWindowHandle
+    $null = Wait-Until -Description 'Test app in foreground before clicking' -Condition {
+        if ($handle -eq [IntPtr]::Zero -or $process.MainWindowHandle -ne $handle) { throw 'Unexpected app window before clicking.' }
+        if ([AppSmokeInput]::GetForegroundWindow() -ne $handle) { $null = [AppSmokeInput]::SetForegroundWindow($handle) }
+        [AppSmokeInput]::GetForegroundWindow() -eq $handle
+    }
+    if ($Button.Current.IsOffscreen -or !$Button.Current.IsEnabled) { throw 'Pointer target is no longer visible and enabled.' }
     $rect = $Button.Current.BoundingRectangle
     if ($rect.IsEmpty -or $rect.Width -le 0 -or $rect.Height -le 0) { throw 'Button has no visible bounds.' }
     $point = [AppSmokeInput+POINT]::new()
     $point.X = [int]($rect.Left + $rect.Width / 2)
     $point.Y = [int]($rect.Top + $rect.Height / 2)
-    $process.Refresh()
-    $null = [AppSmokeInput]::SetForegroundWindow($process.MainWindowHandle)
-    Start-Sleep -Milliseconds 200
-    if ([AppSmokeInput]::GetForegroundWindow() -ne $process.MainWindowHandle) { throw 'Test app is not the foreground window.' }
     [uint32]$owner = 0
     $null = [AppSmokeInput]::GetWindowThreadProcessId([AppSmokeInput]::WindowFromPoint($point), [ref]$owner)
     $ownedPids = @($process.Id) + @(Get-CimInstance Win32_Process -Filter "Name = 'msedgewebview2.exe'" |
         Where-Object { $_.CommandLine -like "*$userData*" } | ForEach-Object { $_.ProcessId })
     if ($owner -notin $ownedPids) { throw "Button click point is not owned by test app: PID=$owner" }
+    if ([AppSmokeInput]::GetForegroundWindow() -ne $handle -or $Button.Current.IsOffscreen -or
+        !$Button.Current.IsEnabled -or $Button.Current.BoundingRectangle -ne $rect) { throw 'Pointer target changed before clicking.' }
     if (-not [AppSmokeInput]::SetCursorPos($point.X, $point.Y)) { throw 'Cannot move mouse to the actual button.' }
     [AppSmokeInput]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
     [AppSmokeInput]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
@@ -131,7 +137,9 @@ function Open-MenuCommand([string]$Menu, [string]$Command) {
         $candidate = Find-VisibleName $Command
         if ($candidate -and $candidate.Current.IsEnabled) { $candidate }
     }
-    Click-VisibleButton $item
+    # Activation hides the transient menu item and may open a native picker.
+    # Deliver one physical click; never re-invoke an item whose UIA provider disappeared.
+    Click-VisibleButton $item -Pointer
 }
 
 $path = (Resolve-Path -LiteralPath $ExePath).Path
