@@ -59,37 +59,50 @@ function Assert-OwnedNativeControl([IntPtr]$Dialog, [IntPtr]$Control, [string]$E
 }
 
 # Keep the visibility assertion: reveal the exact node in this app, then re-query it.
-function Find-RevealedName([string]$Name) {
-    $visible = Find-VisibleName $Name
-    if ($visible) { return $visible }
-    $byName = [System.Windows.Automation.PropertyCondition]::new(
-        [System.Windows.Automation.AutomationElement]::NameProperty, $Name)
+function Find-RevealedName([string]$Name, [System.Windows.Automation.ControlType]$Type = [System.Windows.Automation.ControlType]::Text) {
+    $condition = [System.Windows.Automation.AndCondition]::new(
+        [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, $Name),
+        [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, $Type))
     foreach ($root in @(Get-AppRoots)) {
-        $item = $root.FindFirst([System.Windows.Automation.TreeScope]::Subtree, $byName)
-        if (!$item) { continue }
-        $scroll = $null
-        if ($item.TryGetCurrentPattern([System.Windows.Automation.ScrollItemPattern]::Pattern, [ref]$scroll)) {
-            $scroll.ScrollIntoView()
-        } elseif ($item.Current.IsKeyboardFocusable) {
-            $item.SetFocus()
-        } else {
-            # Chromium text nodes can expose only their owning document's text range.
-            $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
-            for ($p = $walker.GetParent($item); $p; $p = $walker.GetParent($p)) {
-                $pattern = $null
-                if ($p.TryGetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern, [ref]$pattern)) {
-                    $range = $pattern.DocumentRange.FindText($Name, $false, $false)
-                    if ($range) { $range.ScrollIntoView($true); break }
+        foreach ($item in $root.FindAll([System.Windows.Automation.TreeScope]::Subtree, $condition)) {
+            if (!$item.Current.IsEnabled) { continue }
+            if (!$item.Current.IsOffscreen) { return $item }
+            $scroll = $null
+            if ($item.TryGetCurrentPattern([System.Windows.Automation.ScrollItemPattern]::Pattern, [ref]$scroll)) {
+                $scroll.ScrollIntoView()
+            } elseif ($item.Current.IsKeyboardFocusable) {
+                $item.SetFocus()
+            } else {
+                # Chromium text nodes can expose only their owning document's text range.
+                $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
+                for ($p = $walker.GetParent($item); $p; $p = $walker.GetParent($p)) {
+                    if ($p.Current.ProcessId -ne $item.Current.ProcessId) { break }
+                    $pattern = $null
+                    if ($p.TryGetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern, [ref]$pattern)) {
+                        $range = $pattern.DocumentRange.FindText($Name, $false, $false)
+                        if ($range) { $range.ScrollIntoView($true); break }
+                    }
                 }
             }
+            # Reacquire after the UI change before acting on the element.
+            foreach ($current in $root.FindAll([System.Windows.Automation.TreeScope]::Subtree, $condition)) {
+                if ($current.Current.IsEnabled -and !$current.Current.IsOffscreen) { return $current }
+            }
         }
-        $visible = Find-VisibleName $Name
-        if ($visible) { return $visible }
     }
 }
+
+function Get-PickerItem([string]$Name, [bool]$Edit = $false) {
+    Find-RevealedName $Name $(if ($Edit) { [System.Windows.Automation.ControlType]::Edit } else { [System.Windows.Automation.ControlType]::Button })
+}
+
+function Wait-PickerButton([string]$Name) {
+    Wait-Until -Description $Name -Condition { Get-PickerItem $Name }
+}
+
 function Use-FilePicker([string]$Fixture) {
     $button = Wait-Until -Description 'Enabled Open document button' -Condition {
-        $candidate = Find-RevealedName '文書を開く'
+        $candidate = Get-PickerItem '文書を開く'
         if ($candidate -and $candidate.Current.IsEnabled) { $candidate }
     }
     if (Get-OwnedOpenDialog) { throw "A picker was already open before initiating selection." }
@@ -145,20 +158,22 @@ try {
 
     Use-FilePicker $first
     foreach ($expected in @('first.adoc', '最初の文書', '一件目の見出し')) {
-        $null = Wait-Until -Description "First selected document: $expected" -Condition { Find-VisibleName $expected }
+        $null = Wait-Until -Description "First selected document: $expected" -Condition { Find-RevealedName $expected }
     }
     if (Find-VisibleName "除外対象") { throw "Untrusted control appeared in the app." }
     Use-FilePicker $second
     foreach ($expected in @('second.adoc', '次の文書')) {
-        $null = Wait-Until -Description "Replacement: $expected" -Condition { Find-VisibleName $expected }
+        $null = Wait-Until -Description "Replacement: $expected" -Condition { Find-RevealedName $expected }
     }
     if (Find-VisibleName '最初の文書') { throw 'First document still visible after switching.' }
     Use-FilePicker ''
-    $null = Wait-Until -Description 'Cancellation reported' -Condition { Find-VisibleName '文書の選択を取り消しました。' }
-    if (!(Find-VisibleName '次の文書')) { throw 'Cancel lost previous preview.' }
+    $null = Wait-Until -Description 'Cancellation reported' -Condition { Find-RevealedName '文書の選択を取り消しました。' }
+    $null = Wait-Until -Description 'Previous document preserved after cancel' -Condition { Find-RevealedName '次の文書' }
     Use-FilePicker $invalid
-    $null = Wait-Until -Description 'Invalid UTF-8 reported' -Condition { Find-VisibleName '文書を UTF-8 で読み取れませんでした。' }
-    if (!(Find-VisibleName '次の文書') -or !(Find-VisibleName 'second.adoc')) { throw 'Read error lost previous preview.' }
+    $null = Wait-Until -Description 'Invalid UTF-8 reported' -Condition { Find-RevealedName '文書を UTF-8 で読み取れませんでした。' }
+    foreach ($name in @('次の文書', 'second.adoc')) {
+        $null = Wait-Until -Description "Read error preserved $name" -Condition { Find-RevealedName $name }
+    }
     Write-Host 'PASS: native picker opened two actual files, switched documents, and preserved preview on cancel and invalid input.'
 
     # CI 52481932149 reported natural dimensions +1 in each UIA coordinate
@@ -170,7 +185,7 @@ try {
         if ($dpi -eq 0) { throw 'Cannot determine the app window DPI.' }
         $scale = $dpi / 96.0
         $image = Wait-Until -Description "Decoded image: $Name ($Width x $Height at DPI $dpi)" -Condition {
-            $item = Find-VisibleName $Name
+            $item = Find-RevealedName $Name ([System.Windows.Automation.ControlType]::Image)
             if ($item -and $item.Current.ControlType -eq [System.Windows.Automation.ControlType]::Image) {
                 $bounds = $item.Current.BoundingRectangle
                 Write-Host "Image: $Name UIA bounds x=$($bounds.X) y=$($bounds.Y) width=$($bounds.Width) height=$($bounds.Height). DPI=$dpi"
@@ -191,7 +206,7 @@ try {
         Find-RevealedName '［欠けた図（figures/missing.png）: 画像ファイルが見つかりません。］'
     }
     Use-FilePicker (Join-Path $images 'second/images.adoc')
-    $null = Wait-Until -Description 'Second image document title' -Condition { Find-VisibleName '別のフォルダの文書' }
+    $null = Wait-Until -Description 'Second image document title' -Condition { Find-RevealedName '別のフォルダの文書' }
     Assert-PaintedImage '共通のタイル' 10 25
     if (Find-VisibleName '赤い印') { throw 'Previous document image still visible after switching.' }
     # Read the text the app actually exposes in the selected preview, including
@@ -233,16 +248,8 @@ try {
     [IO.File]::WriteAllText($githubDoc, $initial)
     Use-FilePicker $githubDoc
     Assert-PreviewText @($oldLine) @('同梱の AsciiDoc をその場で変換')
-    Click-VisibleButton (Wait-Until -Description 'Open GitHub source panel' -Condition { Find-VisibleName 'GitHub からコードを引用' })
-    $edit = Wait-Until -Description 'GitHub URL field' -Condition {
-        $condition = [System.Windows.Automation.AndCondition]::new(
-            [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::Edit),
-            [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty,'GitHub ファイル URL'))
-        foreach ($root in @(Get-AppRoots)) {
-            $item = $root.FindFirst([System.Windows.Automation.TreeScope]::Subtree, $condition)
-            if ($item -and !$item.Current.IsOffscreen) { return $item }
-        }
-    }
+    Click-VisibleButton (Wait-Until -Description 'Open GitHub source panel' -Condition { Get-PickerItem 'GitHub からコードを引用' })
+    $edit = Wait-Until -Description 'GitHub URL field' -Condition { Get-PickerItem 'GitHub ファイル URL' $true }
     $link = 'https://github.com/ssaattww/AsciiBlazor/blob/main/src/AsciiBlazor/MainPage.xaml.cs#L7'
     Add-Type -AssemblyName System.Windows.Forms
     # The WebView2 edit has HWND=0 and appears in two UIA trees on Windows CI.
@@ -285,12 +292,12 @@ try {
         $p = $edit.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
         $p.Current.Value -eq $link
     }
-    Click-VisibleButton (Find-VisibleName '引用をプレビュー')
-    $save = Wait-Until -Description 'Pinned GitHub source ready for saving' -Condition { Find-VisibleName '文書末尾に引用を保存' }
+    Click-VisibleButton (Wait-PickerButton '引用をプレビュー')
+    $save = Wait-Until -Description 'Pinned GitHub source ready for saving' -Condition { Get-PickerItem '文書末尾に引用を保存' }
     Assert-PreviewText @('public MainPage()') @()
     if ([IO.File]::ReadAllText($githubDoc) -cne $initial) { throw 'Preview changed the document before explicit save.' }
     Click-VisibleButton $save
-    $null = Wait-Until -Description 'Quote appended' -Condition { Find-VisibleName '固定した引用を文書末尾に保存しました。' }
+    $null = Wait-Until -Description 'Quote appended' -Condition { Find-RevealedName '固定した引用を文書末尾に保存しました。' }
     $saved = [IO.File]::ReadAllText($githubDoc)
     $regex = 'include::https://raw\.githubusercontent\.com/ssaattww/AsciiBlazor/(?<sha>[0-9a-f]{40})/src/AsciiBlazor/MainPage\.xaml\.cs\[lines=7\]'
     if (!$saved.StartsWith($initial) -or $saved -cnotmatch $regex) { throw 'Missing fixed SHA or incorrect saved range.' }
@@ -302,27 +309,8 @@ try {
     Write-Host 'PASS: actual app entered the main#L7 link, previewed, saved a pinned SHA and reopened both fixed references.'
 
     # Address inputs and buttons only in this isolated app and its WebView roots.
-    function Get-PickerItem([string]$Name, [bool]$Edit = $false) {
-        $condition = [System.Windows.Automation.AndCondition]::new(
-            [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, $Name),
-            [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty,
-                $(if ($Edit) { [System.Windows.Automation.ControlType]::Edit } else { [System.Windows.Automation.ControlType]::Button })))
-        foreach ($root in @(Get-AppRoots)) {
-            $item = $root.FindFirst([System.Windows.Automation.TreeScope]::Subtree, $condition)
-            if (!$item -or !$item.Current.IsEnabled) { continue }
-            if ($item.Current.IsOffscreen) {
-                $scroll = $null
-                if ($item.TryGetCurrentPattern([System.Windows.Automation.ScrollItemPattern]::Pattern, [ref]$scroll)) {
-                    $scroll.ScrollIntoView()
-                } elseif ($item.Current.IsKeyboardFocusable) {
-                    $item.SetFocus()
-                }
-            }
-            if (!$item.Current.IsOffscreen) { return $item }
-        }
-    }
     function Use-PickerItem([string]$Name) {
-        $item = Wait-Until -Description $Name -Condition { Get-PickerItem $Name }
+        $item = Wait-PickerButton $Name
         Click-VisibleButton $item
     }
     function Set-PickerInput([string]$Name, [string]$Value) {
@@ -405,17 +393,17 @@ try {
     Use-PickerItem 'HTML として保存'
     if ((Get-PreviewText).Contains("非公開リポジトリのコードが含まれる可能性")) { throw "Anonymous public quote incorrectly flagged." }
     Use-PickerItem '保存を取り消す'
-    Assert-PreviewText @('HTML の保存を取り消しました。') @()
+    $null = Wait-Until -Description 'HTML cancel visible' -Condition { Find-RevealedName 'HTML の保存を取り消しました。' }
     if (Test-Path -LiteralPath $savedHtml) { throw 'Cancel created an HTML file.' }
     Use-PickerItem 'HTML として保存'
     if ((Get-PreviewText).Contains("非公開リポジトリのコードが含まれる可能性")) { throw "Anonymous public quote incorrectly flagged." }
     Set-PickerInput 'HTML の保存先' $exportDoc
     Use-PickerItem 'この場所に HTML を保存'
-    Assert-PreviewText @('拡張子 .html を指定してください。') @()
+    $null = Wait-Until -Description 'Rejected source path visible' -Condition { Find-RevealedName '保存先はローカルの絶対パスで、拡張子 .html を指定してください。' }
     if ((Get-FileHash -LiteralPath $exportDoc).Hash -ne $sourceHash) { throw 'Refusal modified the source.' }
     Set-PickerInput 'HTML の保存先' $savedHtml
     Use-PickerItem 'この場所に HTML を保存'
-    Assert-PreviewText @('プレビューを HTML に保存しました。') @()
+    $null = Wait-Until -Description 'HTML saved status visible' -Condition { Find-RevealedName 'プレビューを HTML に保存しました。' }
     if ((Get-FileHash -LiteralPath $exportDoc).Hash -ne $sourceHash) { throw 'Export changed the source.' }
     if ($ExportEvidencePath) {
         $evidence = [IO.Path]::GetFullPath($ExportEvidencePath)
