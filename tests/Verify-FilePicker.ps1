@@ -802,10 +802,19 @@ try {
     Use-PickerItem '構文を編集：Heading（1 行目）'
     $raw = Wait-Until -Description 'Title source in selected element' -Condition { Get-PickerItem '要素の AsciiDoc 構文' $true }
     if ($raw.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -cne '= Heading') { throw 'Title markup is missing.' }
-    $picker = Wait-Until -Description 'Beginner element helper' -Condition {
-        Find-RevealedName '要素の種類' ([System.Windows.Automation.ControlType]::ComboBox)
+    function Focus-ElementKind {
+        # UIA SetFocus on a WebView select alone can leave the native foreground
+        # empty. Activate our own textarea using the established checked pointer
+        # path, then use the user's Shift+Tab navigation to its adjacent helper.
+        $field = Wait-Until -Description 'Owned syntax textarea' -Condition { Get-PickerItem '要素の AsciiDoc 構文' $true }
+        Click-VisibleButton $field -Pointer
+        Send-OwnedMenuKey '+{TAB}'
+        $null = Wait-Until -Description 'Keyboard focus on the element kind helper' -Condition {
+            $kind = Find-RevealedName '要素の種類' ([System.Windows.Automation.ControlType]::ComboBox)
+            $kind -and $kind.Current.HasKeyboardFocus
+        }
     }
-    $picker.SetFocus()
+    Focus-ElementKind
     Send-OwnedMenuKey '{HOME}'
     Send-OwnedMenuKey '{DOWN 3}'
     $null = Wait-Until -Description 'Heading helper preserves the title' -Condition {
@@ -824,8 +833,7 @@ try {
     Use-PickerItem '適用'
     $null = Wait-Until -Description 'Returned to the rendered elements' -Condition { !(Get-PickerItem '要素の AsciiDoc 構文' $true) }
     Use-PickerItem '文書の末尾に要素を追加'
-    $picker = Wait-Until -Description 'New element template picker' -Condition { Find-RevealedName '要素の種類' ([System.Windows.Automation.ControlType]::ComboBox) }
-    $picker.SetFocus()
+    Focus-ElementKind
     Send-OwnedMenuKey '{END}'
     Send-OwnedMenuKey '{UP}'
     $null = Wait-Until -Description 'GUI added an unordered-list template' -Condition {
