@@ -9,7 +9,7 @@ internal static class ElementSyntax
         var firstBreak = source.IndexOfAny(['\r', '\n']);
         var eol = firstBreak < 0 ? Environment.NewLine : source.AsSpan(firstBreak).StartsWith("\r\n") ? "\r\n" : source[firstBreak].ToString();
         var raw = edit.Text?.ReplaceLineEndings(eol);
-        if (string.IsNullOrWhiteSpace(raw)) throw new InvalidDataException("追加または変更する構文を入力してください。");
+        if (raw is null || string.IsNullOrWhiteSpace(raw) && edit.Operation != "replace") throw new InvalidDataException("追加または変更する構文を入力してください。");
         int LineOffset(int index)
         {
             var cursor = body;
@@ -32,7 +32,7 @@ internal static class ElementSyntax
             case "before":
             case "after":
             case "replace":
-                var slot = slots.SingleOrDefault(s => s.Line == edit.Line && s.Part == 0 && s.Kind is "paragraph" or "heading");
+                var slot = slots.SingleOrDefault(s => s.Line == edit.Line && s.Part == 0 && s.Kind is "paragraph" or "heading" or "item");
                 if (slot is null) throw new InvalidDataException("編集対象の要素を選び直してください。");
                 start = LineOffset(slot.Line);
                 end = source.IndexOfAny(['\r', '\n'], start);
@@ -101,6 +101,22 @@ internal static class ElementSyntax
 
         string Pad(string side, bool forward) => string.IsNullOrWhiteSpace(side) || Separated(side, forward) ? "" :
             (forward ? side[0] : side[^1]) is '\r' or '\n' ? eol : eol + eol;
+    }
+
+    // Keep all line anchors relative to the frozen source. Later edits cannot move an earlier line.
+    internal static string ApplyLive(string source, VisualDocument view, VisualTextEdit[] edits)
+    {
+        var plain = edits.Where(e => e.Operation is null).ToArray();
+        if (plain.Any(e => !view.Slots.Any(s => s.Line == e.Line && s.Part == e.Part && s.Kind is "cell" or "quote")))
+            throw new InvalidDataException("編集位置を確認できません。");
+        var result = VisualTextEdits.Apply(source, view.Slots, plain);
+        var blocks = edits.Where(e => e.Operation is not null).ToArray();
+        if (blocks.GroupBy(e => e.Line).Any(g => g.Count() != 1) ||
+            blocks.Any(e => e.Part != 0 || !(e.Operation == "end" && e.Line == -1 || e.Operation == "replace" && e.Line >= 0)))
+            throw new InvalidDataException("編集位置を確認できません。");
+        foreach (var edit in blocks.OrderByDescending(e => e.Operation == "end" ? int.MaxValue : e.Line))
+            result = Apply(result, view.Slots, edit, view.HeaderLine, view.BodyStartLine);
+        return result;
     }
 
     private static bool Separated(ReadOnlySpan<char> side, bool forward)

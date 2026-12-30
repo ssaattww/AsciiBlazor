@@ -34,7 +34,7 @@ function tableSlots(table, lines, allowed) {
 }
 
 // A marker exists only during this conversion. Static HTML and pasted markup cannot grant an edit slot.
-export function visualMapping(source) {
+export function visualMapping(source, live = false) {
     const lines = source.split(/\r\n|\r|\n/);
     const structure = { headerLine: null, bodyStartLine: 0, empty: source.trim() === '' };
     const key = 'data-ab-' + crypto.randomUUID();
@@ -59,7 +59,7 @@ export function visualMapping(source) {
         const prefix = heading ? line.match(/^={1,6} +/)?.[0] : '';
         if (prefix === undefined || Boolean(prefix) !== heading) return html;
         const original = line.slice(prefix.length);
-        if (!allowed.test(original) || original.endsWith(' ') || /^\d+\. /.test(original)) return html;
+        if ((!live || quote) && !allowed.test(original) || !original || original.endsWith(' ') || /^\d+\. /.test(original)) return html;
         const id = register({ line: index, prefix, original, part: 0, offset: 0,
             kind: quote ? 'quote' : heading ? 'heading' : 'paragraph' });
         return html.replace(tag, match => match + ' ' + key + '="' + id + '"');
@@ -80,6 +80,24 @@ export function visualMapping(source) {
         }
         async convert_section(n) {
             return mark(await super.convert_section(n), /<h[1-6]\b/, n.sourceLocation?.lineno - 1, true, n);
+        }
+        async convert_ulist(n) { return this.mapItems(n,await super.convert_ulist(n)); }
+        async convert_olist(n) { return this.mapItems(n,await super.convert_olist(n)); }
+        mapItems(n,html) {
+            if (!live || !local(n) || n.hasTitle() || n.hasOption('checklist')) return html;
+            const tpl=document.createElement('template');tpl.innerHTML=html;
+            const list=tpl.content.querySelector('ol,ul'), parsed=n.getItems();
+            if (!list || list.children.length!==parsed.length) return html;
+            for (let i=0;i<parsed.length;i++) {
+                const item=parsed[i], line=item.sourceLocation?.lineno-1;
+                const raw=lines[line], prefix=raw?.match(/^(?:\*|\.) +/u)?.[0];
+                const target=list.children[i].firstElementChild;
+                if (!prefix || !target || target.tagName!=='P' || item.hasBlocks() || item.sourceLocation?.file) continue;
+                const original=raw.slice(prefix.length);
+                if (target.textContent!==original) continue;
+                target.setAttribute(key,register({line,prefix,original,kind:'item',part:0,offset:0}));
+            }
+            return tpl.innerHTML;
         }
         async convert_table(n) {
             const html = await super.convert_table(n);
@@ -115,6 +133,9 @@ export function visualMapping(source) {
             const slot = slots.get(Number(input.getAttribute(key)));
             if (slot && input.childNodes.length === 1 && input.firstChild.nodeType === Node.TEXT_NODE &&
                 input.textContent === slot.original) nodes.set(output, slot);
+            else if(live && slot && ['paragraph','heading'].includes(slot.kind) && input.childNodes.length &&
+                [...input.querySelectorAll('*')].every(n=>['STRONG','EM','CODE'].includes(n.tagName)) &&
+                slot.original.replace(/[*_`]/g,'')===input.textContent) nodes.set(output,slot);
         },
         decorate() {
             const used = new Set(), duplicate = new Set(), result = [];
@@ -125,6 +146,7 @@ export function visualMapping(source) {
             }
             for (const [node, slot] of nodes) {
                 if (duplicate.has(slot.line + ':' + slot.part)) continue;
+                if(live) node.dataset.liveRaw=slot.prefix+slot.original;
                 node.dataset.editPart = String(slot.part);
                 node.dataset.editKind = slot.kind;
                 node.dataset.syntaxPrefix = slot.prefix;
@@ -179,7 +201,7 @@ export function editableDocument(clean, baseCss, policy, mapping, syntax = false
     const nonce = crypto.randomUUID().replaceAll('-', '');
     const html = '<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="' +
         policy + "; script-src 'nonce-" + nonce + "'; connect-src 'none'" + '"><style>' + baseCss +
-        '.syntax-panel{display:flex;align-items:center;gap:.4em;flex-wrap:wrap;border-inline-start:3px solid #467ab2;padding:.6em .8em;margin:.5em 0;background:#f5f9fd}.syntax-panel button,.syntax-panel select{font:inherit;padding:.15em .45em}.syntax-panel textarea:focus{outline:2px solid #467ab2;outline-offset:0}.syntax-panel textarea{display:block;width:100%;min-height:4em;box-sizing:border-box;font:1rem/1.5 monospace}[data-edit-line][role=button]{cursor:pointer}[aria-current=true]{outline:2px solid #467ab2}' +
+        '.live-block{position:relative;min-height:1.25em}.live-block:focus-visible{outline:1px dotted currentColor}.live-block:last-of-type:empty{min-height:1.5em}.live-input{display:block;box-sizing:border-box;width:100%;min-height:1.5em;border:0;padding:0;margin:0;resize:none;overflow:hidden;background:transparent;color:inherit;font:inherit;line-height:inherit}.live-input:focus{outline:0}.live-block:has(>select){z-index:1}.live-block>select{position:absolute;top:100%;left:0;font:menu;z-index:2}.live-block p:only-child{margin-block:.4em}' +
         '[contenteditable]:focus{outline:2px solid #467ab2;outline-offset:2px}</style></head><body>' + clean.innerHTML +
         '<script nonce="' + nonce + '">(' + (syntax ? syntaxFrame : frameEditor).toString() + ')(' + (syntax ? JSON.stringify(mapping.structure) : '') + ')</' + 'script></body></html>';
     return { html, slots, headerLine: mapping.structure.headerLine, bodyStartLine: mapping.structure.bodyStartLine };
@@ -193,7 +215,18 @@ export function mountVisual(frame, html, dotnet, generation) {
     const { port1, port2 } = new MessageChannel();
     const ready = new Promise((resolve) => {
         port1.onmessage = e => {
-            if (e.data === 'apply-element') { dotnet.invokeMethodAsync('ApplyElementSyntax', generation).catch(() => {}); return; }
+            if (e.data?.type === 'render-block') {
+                // This preview resolves no images, includes or credentials. Reuse the production sanitizer.
+                const {id,revision,raw}=e.data;
+                if (typeof raw!=='string' || !Number.isSafeInteger(id) || !Number.isSafeInteger(revision)) return;
+                import('./file-preview.js').then(async ({prepareDocument})=>{
+                    const prepared=await prepareDocument(raw);
+                    const parsed=new DOMParser().parseFromString(await prepared.render([],[]),'text/html');
+                    port1.postMessage({type:'block-html',id,revision,html:parsed.body.innerHTML});
+                }).catch(()=>{ /* Raw text stays visible when the fragment cannot be rendered. */ });
+                return;
+            }
+            if (e.data === 'save-document') { dotnet.invokeMethodAsync('SaveLiveDocument', generation).catch(() => {}); return; }
             if (typeof e.data !== 'boolean') return;
             resolve();
             dotnet.invokeMethodAsync('VisualDirty', generation, e.data).catch(() => {});

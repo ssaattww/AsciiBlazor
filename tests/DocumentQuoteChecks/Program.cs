@@ -100,6 +100,9 @@ static void ExpectElement(string expected, string actual)
 }
 var syntaxSource = "\uFEFF= 同じ\r\n\r\n同じ\n\n同じ\r\n";
 VisualSlot[] syntaxSlots = [new(0, "= ", "同じ", Kind: "heading"), new(2, "", "同じ"), new(4, "", "同じ")];
+var liveView = new VisualDocument("", syntaxSlots, 0, 2);
+ExpectElement(syntaxSource.Replace("= 同じ", "== 先頭").Replace("同じ\n\n", "前\r\n\r\n== 後\n\n"),
+    ElementSyntax.ApplyLive(syntaxSource,liveView,[new(2,"前\n\n== 後",Operation:"replace"),new(0,"== 先頭",Operation:"replace")]));
 ExpectElement(syntaxSource.Replace("= 同じ", "== 同じ"), ElementSyntax.Apply(syntaxSource, syntaxSlots, new(0, "== 同じ", Operation: "replace")));
 ExpectElement(syntaxSource.Replace("\n\n同じ", "\n\n* 先頭項目\r\n* 次の項目\r\n\r\n同じ"), ElementSyntax.Apply(syntaxSource, syntaxSlots, new(4, "* 先頭項目\n* 次の項目", Operation: "before")));
 ExpectElement(syntaxSource.Replace("同じ\n\n", "同じ\r\n\r\n=== 新節\n\n"), ElementSyntax.Apply(syntaxSource, syntaxSlots, new(2, "=== 新節", Operation: "after")));

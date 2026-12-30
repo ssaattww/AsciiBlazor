@@ -72,9 +72,9 @@ function copyStructure(input, output, images, mapping) {
     }
 }
 
-export async function prepareDocument(source, visual = false) {
+export async function prepareDocument(source, visual = false, live = false) {
     const quoteSlots = createQuoteSlots();
-    const mapping = visual ? visualMapping(source) : null;
+    const mapping = visual ? visualMapping(source, live) : null;
     const html = await convert(source, { ...(mapping && { converter: mapping.converter, sourcemap: true }), extension_registry: quoteSlots.registry, safe: 'secure', standalone: false, attributes: { showtitle: '' } });
     // template は非活性。取得したノードをライブ文書へ移さず、許可した要素を新規作成する。
     const input = document.createElement('template');
