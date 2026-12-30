@@ -9,7 +9,7 @@ internal static class ElementSyntax
         var firstBreak = source.IndexOfAny(['\r', '\n']);
         var eol = firstBreak < 0 ? Environment.NewLine : source.AsSpan(firstBreak).StartsWith("\r\n") ? "\r\n" : source[firstBreak].ToString();
         var raw = edit.Text?.ReplaceLineEndings(eol);
-        if (raw is null || string.IsNullOrWhiteSpace(raw) && edit.Operation != "replace") throw new InvalidDataException("追加または変更する構文を入力してください。");
+        if (raw is null || string.IsNullOrWhiteSpace(raw) && edit.Operation is not ("replace" or "join" or "code")) throw new InvalidDataException("追加または変更する構文を入力してください。");
         int LineOffset(int index)
         {
             var cursor = body;
@@ -27,6 +27,39 @@ internal static class ElementSyntax
         int start, end;
         switch (edit.Operation)
         {
+            case "code":
+            {
+                var code = slots.SingleOrDefault(s => s.Line == edit.Line && s.Kind == "code");
+                if (code is null || code.Count < 1 || raw.ReplaceLineEndings("\n").Split('\n').Any(l => l == "----"))
+                    throw new InvalidDataException("コードの区切り行を変更する場合はソース表示を選んでください。");
+                start = LineOffset(code.Line);
+                end = LineOffset(code.Line + code.Count - 1);
+                end = source.IndexOfAny(['\r','\n'], end);
+                if (end < 0) end = source.Length;
+                var was = source[start..end];
+                if (was.ReplaceLineEndings("\n") != code.Original)
+                    throw new InvalidDataException("コードの原文が変わりました。");
+                if (!was.Contains('\n') && !was.Contains('\r')) return source[..start] + raw + source[end..];
+                var updated = new DocumentEditBuffer(was);
+                updated.Update(raw);
+                return source[..start] + updated.Current + source[end..];
+            }
+            case "join":
+            {
+                var current = slots.SingleOrDefault(s => s.Line == edit.Line && s.Kind is "paragraph" or "heading" or "item");
+                var previous = slots.Where(s => s.Line < edit.Line).MaxBy(s => s.Line);
+                if (current is null || previous is null || previous.Kind is not ("paragraph" or "heading" or "item") ||
+                    !string.IsNullOrEmpty(raw)) throw new InvalidDataException("この要素境界はソース表示で編集してください。");
+                var previousStart = LineOffset(previous.Line);
+                start = source.IndexOfAny(['\r','\n'], previousStart);
+                var next = LineOffset(current.Line);
+                end = source.IndexOfAny(['\r','\n'],next);
+                if (end < 0) end = source.Length;
+                if (start < 0 || start >= next || !source.AsSpan(start,next-start).IsWhiteSpace() ||
+                    !source.AsSpan(next,end-next).SequenceEqual(current.Prefix + current.Original))
+                    throw new InvalidDataException("別の構文をまたぐ結合はソース表示で行ってください。");
+                return source[..start] + source[end..];
+            }
             case "start": start = end = BodyStart(); break;
             case "end": start = end = source.Length; break;
             case "before":
@@ -112,7 +145,7 @@ internal static class ElementSyntax
         var result = VisualTextEdits.Apply(source, view.Slots, plain);
         var blocks = edits.Where(e => e.Operation is not null).ToArray();
         if (blocks.GroupBy(e => e.Line).Any(g => g.Count() != 1) ||
-            blocks.Any(e => e.Part != 0 || !(e.Operation == "end" && e.Line == -1 || e.Operation == "replace" && e.Line >= 0)))
+            blocks.Any(e => e.Part != 0 || !(e.Operation == "end" && e.Line == -1 || e.Operation is ("replace" or "code" or "join") && e.Line >= 0)))
             throw new InvalidDataException("編集位置を確認できません。");
         foreach (var edit in blocks.OrderByDescending(e => e.Operation == "end" ? int.MaxValue : e.Line))
             result = Apply(result, view.Slots, edit, view.HeaderLine, view.BodyStartLine);

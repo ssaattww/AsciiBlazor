@@ -3,13 +3,13 @@ export function syntaxFrame({headerLine, empty}) {
     const groups = [], undo = [], redo = [];
     let port, active, helper, composing = false, nextId = 0, revision = 0;
     const pending = new Map();
-    const names = {heading:'見出し', paragraph:'段落', cell:'表のセル', quote:'引用本文', item:'項目'};
+    const names = {heading:'見出し', paragraph:'段落', cell:'表のセル', quote:'引用本文', item:'項目', code:'コード'};
     const parts = value => value.match(/^(={1,6} |\* |\. )?(.*)$/su);
-    const groupValue = g => g.blocks.map(b => b.raw).filter(s => s.length).join('\n\n');
+    const groupValue = g => g.blocks.filter(b=>b.raw.length && b.raw!==b.placeholder).map(b=>b.raw).join('\n\n');
     function changes() {
         return groups.filter(g => groupValue(g)!==g.original).map(g => ({
             line:g.line, part:g.part, text:groupValue(g),
-            operation:g.tail ? 'end' : g.literal ? null : 'replace'
+            operation:g.tail ? 'end' : !g.blocks.length ? 'join' : g.kind==='code' ? 'code' : g.literal ? null : 'replace'
         }));
     }
     function dirty() { port?.postMessage(changes().length!==0); }
@@ -39,7 +39,7 @@ export function syntaxFrame({headerLine, empty}) {
         }
         const [,prefix,body]=parts(b.raw);
         const tag=g.literal?'span':prefix?.startsWith('=')?'h'+(prefix.length-1):'p';
-        const node=document.createElement(tag);
+        const node=document.createElement(g.kind==='code'?'code':tag);
         node.textContent=(g.literal?b.raw:body)||'\u200b';
         host.append(node);
         notify(b);
@@ -62,16 +62,7 @@ export function syntaxFrame({headerLine, empty}) {
             let offset=0;
             if (point && el.contains(point.startContainer)) {
                 const r=document.createRange();r.selectNodeContents(el);r.setEnd(point.startContainer,point.startOffset);
-                const visible=el.textContent.replaceAll('\u200b','');
-                const first=b.raw.indexOf(visible);
-                const pos=r.toString().length;
-                if(first>=0)offset=first+pos;
-                else {
-                    // Map rendered inline emphasis back into the marked-up source, including its prefix.
-                    let src=(parts(b.raw)[1]||'').length;
-                    for(let i=0;i<pos && i<visible.length;i++){const next=b.raw.indexOf(visible[i],src);if(next<0)break;src=next+1;}
-                    offset=src;
-                }
+                offset=rawOffset(b,r.toString().length);
             }
             edit(b,offset);
         });
@@ -87,8 +78,8 @@ export function syntaxFrame({headerLine, empty}) {
     function register(target,tail=false) {
         const original=tail?'':(target.dataset.liveRaw ?? target.dataset.syntaxPrefix+target.textContent);
         const g={line:tail?-1:Number(target.dataset.editLine),part:Number(target.dataset.editPart||0),
-            original,kind:target.dataset.editKind,tail,blocks:[],anchor:document.createComment('source')};
-        g.literal=['cell','quote'].includes(g.kind);
+            original,kind:target.dataset.editKind,tail,joinBefore:target.dataset.joinBefore==='true',blocks:[],anchor:document.createComment('source')};
+        g.literal=['cell','quote','code'].includes(g.kind);
         target.replaceWith(g.anchor);
         if (!tail) {
             // Keep the original parser-rendered content: accessible headings, tables and quoted text.
@@ -101,31 +92,77 @@ export function syntaxFrame({headerLine, empty}) {
         const {block,input}=active; block.raw=input.value;
         active=null; off(); paint(block);
         // An empty, newly split paragraph is only a caret position until the user types.
-        if (!block.raw && block.group.blocks.length>1) {
+        if ((!block.raw || block.raw===block.placeholder) && block.group.blocks.length>1) {
             block.group.blocks.splice(block.group.blocks.indexOf(block),1);block.el.remove();
         }
         dirty();
     }
     function snapshot(g) {return g.blocks.map(b=>b.raw);}
-    function record(g,before,after,index,caret) {
-        if (before.length===after.length && before.every((v,i)=>v===after[i])) return;
-        undo.push({g,before,after,index,caret}); if (undo.length>160) undo.shift();
-        redo.length=0;
+    function remember(changes,index,caret) {
+        if (changes.every(({before,after})=>before.length===after.length && before.every((v,i)=>v===after[i])))return;
+        undo.push({changes,index,caret});if(undo.length>160)undo.shift();redo.length=0;
+    }
+    function record(g,before,after,index,caret){remember([{g,before,after}],index,caret);}
+    function rebuild(g,values){
+        for(const b of g.blocks){pending.delete(b.id);b.el.remove();}
+        g.blocks=[];values.forEach((v,i)=>add(g,v,i));
     }
     function history(reverse) {
-        const from=reverse?redo:undo, to=reverse?undo:redo, step=from.pop();
-        if (!step) return;
-        if(active){active=null;off();}
-        // Repaint other groups too if their textarea previously held keyboard focus.
-        for (const g of groups) if(g!==step.g) for(const b of g.blocks)
-            if(b.el.querySelector('textarea')) paint(b);
-        const g=step.g, values=reverse?step.after:step.before;
-        for(const b of g.blocks){pending.delete(b.id);b.el.remove();}
-        g.blocks=[];
-        values.forEach((v,i)=>add(g,v,i));
-        edit(g.blocks[Math.min(step.index,g.blocks.length-1)],step.caret);
+        const from=reverse?redo:undo,to=reverse?undo:redo,step=from.pop();
+        if (!step)return;
+        if(active){const b=active.block;active=null;off();paint(b);}
+        for(const {g,before,after} of step.changes)rebuild(g,reverse?after:before);
+        const g=step.changes[0].g,b=g.blocks[Math.min(step.index,g.blocks.length-1)];
+        if(b)edit(b,step.caret);
         to.push(step);dirty();
     }
+    const ordered=()=>groups.flatMap(g=>g.blocks);
+    function between(left,right){
+        const a=groups.indexOf(left.group), z=groups.indexOf(right.group);
+        if(a>z || left.group.literal || right.group.literal || right.group.tail && left.group!==right.group)return null;
+        const span=groups.slice(a,z+1);
+        return span.slice(1).every(g=>g.joinBefore&&!g.literal)?span:null;
+    }
+    function replaceRange(left,start,right,end,text){
+        const span=between(left,right);if(!span)return false;
+        const i=left.group.blocks.indexOf(left),j=right.group.blocks.indexOf(right);
+        if(i<0||j<0||(left.group===right.group&&i>j))return false;
+        const changes=span.map(g=>({g,before:snapshot(g)}));
+        const head=changes[0].before.slice(0,i);
+        const suffix=changes.at(-1).before.slice(j+1);
+        const raw=left.raw.slice(0,start)+text+right.raw.slice(end);
+        active=null;off();
+        rebuild(left.group,[...head,raw,...suffix]);
+        for(const g of span.slice(1))rebuild(g,[]);
+        for(const change of changes)change.after=snapshot(change.g);
+        remember(changes,i,start);
+        edit(left.group.blocks[i],start+text.length);dirty();return true;
+    }
+    function rawOffset(b,offset) {
+        const visible=b.el.textContent.replaceAll('\u200b',''),first=b.raw.indexOf(visible);
+        if(first>=0)return first+offset;
+        let src=(parts(b.raw)[1]||'').length;
+        for(let i=0;i<offset&&i<visible.length;i++){const next=b.raw.indexOf(visible[i],src);if(next<0)break;src=next+1;}
+        return src;
+    }
+    function point(node,offset) {
+        const el=(node.nodeType===Node.ELEMENT_NODE?node:node.parentElement)?.closest('[data-live-id]');
+        const b=ordered().find(b=>b.el===el);
+        if(!b)return null;
+        const range=document.createRange();range.selectNodeContents(el);range.setEnd(node,offset);
+        return {b,pos:rawOffset(b,range.toString().length)};
+    }
+    function selected() {
+        const sel=getSelection();if (!sel?.rangeCount||sel.isCollapsed||active)return null;
+        const r=sel.getRangeAt(0),left=point(r.startContainer,r.startOffset),right=point(r.endContainer,r.endOffset);
+        return left&&right ? [left.b,left.pos,right.b,right.pos] : null;
+    }
+    function replaceSelection(text) {
+        const selection=selected();return selection&&replaceRange(...selection,text);
+    }
+    document.addEventListener('paste',e=>{
+        if (!active && e.clipboardData && replaceSelection(e.clipboardData.getData('text/plain')))e.preventDefault();
+    });
     function setText(value,start,end=start) {
         if(!active)return;
         const {block:b,input}=active, g=b.group, old=snapshot(g);
@@ -169,22 +206,32 @@ export function syntaxFrame({headerLine, empty}) {
             }
             const index=b.group.blocks.indexOf(b), start=input.selectionStart,end=input.selectionEnd;
             if(e.key==='Enter'&&!e.shiftKey&&!e.ctrlKey&&!e.metaKey){
+                if(b.group.kind==='code')return;
                 e.preventDefault(); if(b.group.literal){finish();b.el.focus();return;}
                 const g=b.group, old=snapshot(g),value=input.value;
                 const listPrefix=value.match(/^(?:\*|\.) +/)?.[0];
+                if(listPrefix && value.trim()===listPrefix.trim()){
+                    setText('',0);return;
+                }
                 const right=(listPrefix && start>=listPrefix.length && value.trim()!==listPrefix.trim()?listPrefix:'')+value.slice(end);
                 b.raw=value.slice(0,start);active=null;off();paint(b);
-                const next=add(g,right,index+1);record(g,old,snapshot(g),index,start);
+                const next=add(g,right,index+1);
+                if(listPrefix && !value.slice(end) && right===listPrefix)next.placeholder=listPrefix;
+                record(g,old,snapshot(g),index,start);
                 edit(next,right.length-value.slice(end).length);dirty();return;
             }
-            if(e.key==='Backspace'&&start===0&&end===0&&index>0){
-                e.preventDefault(); const g=b.group,old=snapshot(g),prev=g.blocks[index-1],pos=prev.raw.length;
-                prev.raw+=b.raw;g.blocks.splice(index,1);b.el.remove();active=null;off();
-                record(g,old,snapshot(g),index,pos);edit(prev,pos);dirty();return;
+            const all=ordered(), idx=all.indexOf(b);
+            const back=start===0&&end===0, forward=start===input.value.length&&start===end;
+            if(!e.shiftKey && (e.key==='Backspace'&&back || e.key==='Delete'&&forward)){
+                const left=e.key==='Backspace'?all[idx-1]:b,right=e.key==='Backspace'?b:all[idx+1];
+                if(left&&right && replaceRange(left,left.raw.length,right,(parts(right.raw)[1]||'').length,'')){e.preventDefault();return;}
             }
-            if ((e.key==='ArrowLeft'&&start===0&&end===0 || e.key==='ArrowRight'&&start===input.value.length&&end===start)&&!e.shiftKey) {
-                const all=groups.flatMap(g=>g.blocks), dir=e.key==='ArrowLeft'?-1:1, next=all[all.indexOf(b)+dir];
-                if(next){e.preventDefault();edit(next,dir<0?next.raw.length:0);}
+            const up=e.key==='ArrowUp'&&!input.value.slice(0,start).includes('\n');
+            const down=e.key==='ArrowDown'&&!input.value.slice(end).includes('\n');
+            if (e.key==='ArrowLeft'&&back || e.key==='ArrowRight'&&forward || up || down || e.key==='Tab') {
+                const dir=e.key==='ArrowLeft'||up||e.key==='Tab'&&e.shiftKey?-1:1,next=all[idx+dir];if(!next)return;
+                if(e.shiftKey&&e.key!=='Tab')return;
+                e.preventDefault();edit(next,up||down?Math.min(start,next.raw.length):dir<0?next.raw.length:0);
             }
         });
         input.focus({preventScroll:true});input.setSelectionRange(offset,offset);grow(input);
@@ -211,7 +258,12 @@ export function syntaxFrame({headerLine, empty}) {
     for(const el of [...document.querySelectorAll('[data-edit-line]')])register(el);
     const tail=document.body.appendChild(document.createElement('p'));register(tail,true);
     document.addEventListener('keydown',e=>{
-        if(composing||e.isComposing||!(e.ctrlKey||e.metaKey))return;
+        if(composing||e.isComposing)return;
+        if(!(e.ctrlKey||e.metaKey)){
+            if(!e.altKey && (e.key==='Backspace'||e.key==='Delete'||e.key.length===1) &&
+                replaceSelection(e.key.length===1?e.key:''))e.preventDefault();
+            return;
+        }
         const key=e.key.toLowerCase();
         if(key==='z'||key==='y'){e.preventDefault();history(key==='y'||e.shiftKey);}
         if(key==='s'){e.preventDefault();port?.postMessage('save-document');}

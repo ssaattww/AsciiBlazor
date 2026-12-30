@@ -53,6 +53,22 @@ try {
     check(first.operation==='end'&&first.text==='= 最初の題名','empty document input');
     const styled=await fixture('文章 *強調* の続き');styled.focus(0);
     check(styled.input()?.value==='文章 *強調* の続き','inline source lost');
+    const ext=await fixture('Alpha\n\nBeta\n\nGamma\n\n[source,csharp]\n----\nvar x = 3;\nConsole.WriteLine(x);\n----\n\ninclude::X.cs[lines=1]\n\nAfter');
+    ext.focus(2);ext.input().setSelectionRange(0,0);ext.key('Backspace');
+    check(ext.input().value==='AlphaBeta','Backspace across stored paragraphs');
+    let ops=await ext.read();check(ops.some(o=>o.line===2&&o.operation==='join'),'missing source boundary join');
+    ext.focus(0);ext.key('z',{ctrlKey:true});ext.input().blur();await wait(0);
+    const firstText=ext.at(0).querySelector('p').firstChild,last=ext.at(4).querySelector('p').firstChild;
+    const selected=ext.d.createRange();selected.setStart(firstText,2);selected.setEnd(last,2);
+    ext.d.getSelection().removeAllRanges();ext.d.getSelection().addRange(selected);
+    ext.d.body.dispatchEvent(new KeyboardEvent('keydown',{key:'!',bubbles:true,cancelable:true}));
+    check(ext.input()?.value==='Al!mma','replace cross-paragraph selection');
+    ext.key('z',{ctrlKey:true});check(ext.at(2)?.textContent==='Beta','undo multi-paragraph selection');
+    ext.focus(8);check(ext.input().value==='var x = 3;\nConsole.WriteLine(x);','local code mapping');
+    ext.input().setSelectionRange(0,3);ext.type('int');
+    ext.focus(14);
+    ops=await ext.read();check(ops.some(o=>o.operation==='code'&&o.text.startsWith('int x')),'code edit lost on blur');
+    ext.ctrl.close();
     e.ctrl.close();styled.ctrl.close();x.ctrl.close();
     document.querySelector('output').textContent='PASS';
 } catch(e){document.querySelector('output').textContent='FAIL: '+e.message;}

@@ -145,10 +145,12 @@ public partial class FilePreview : IAsyncDisposable
             if (controller is null) throw new InvalidOperationException();
             var edits = await controller.InvokeAsync<VisualTextEdit[]>("read");
             var next = syntaxMode ? ElementSyntax.ApplyLive(visualSource, visual, edits) : VisualTextEdits.Apply(visualSource, visual.Slots, edits);
-            if (!syntaxMode && edits.Length > 0)
+            var literals = syntaxMode ? edits.Where(e => e.Operation is null).ToArray() : edits;
+            if (literals.Length > 0)
             {
                 await using var module = await JS.InvokeAsync<IJSObjectReference>("import", "./js/file-preview.js");
-                if (!await module.InvokeAsync<bool>("verifyVisual", next.TrimStart('\uFEFF'), edits, visual.Slots))
+                var literalSource = syntaxMode ? VisualTextEdits.Apply(visualSource, visual.Slots, literals) : next;
+                if (!await module.InvokeAsync<bool>("verifyVisual", literalSource.TrimStart('\uFEFF'), literals, visual.Slots))
                     throw new InvalidDataException("この入力は AsciiDoc の記法として解釈されます。文章に直すか、Esc で戻してソース表示で編集してください。");
             }
             buffer.AcceptVisual(next);

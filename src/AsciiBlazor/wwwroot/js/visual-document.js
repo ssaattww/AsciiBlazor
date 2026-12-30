@@ -99,6 +99,22 @@ export function visualMapping(source, live = false) {
             }
             return tpl.innerHTML;
         }
+        async convert_listing(n) {
+            const html=await super.convert_listing(n);
+            if(!live || !local(n))return html;
+            const open=n.sourceLocation?.lineno-1;
+            if(lines[open]!=='----')return html;
+            const end=lines.indexOf('----',open+1);
+            if(end<=open+1)return html;
+            const original=lines.slice(open+1,end).join('\n');
+            // Includes inside listings become external excerpts. Only exact locally authored text is writable.
+            if(/^include::/m.test(original))return html;
+            const tpl=document.createElement('template');tpl.innerHTML=html;
+            const target=tpl.content.querySelector('pre code') ?? tpl.content.querySelector('pre');
+            if(target?.childNodes.length!==1 || target.firstChild.nodeType!==Node.TEXT_NODE || target.textContent!==original)return html;
+            target.setAttribute(key,register({line:open+1,count:end-open-1,prefix:'',original,kind:'code',part:0,offset:0}));
+            return tpl.innerHTML;
+        }
         async convert_table(n) {
             const html = await super.convert_table(n);
             if (!local(n)) return html;
@@ -152,6 +168,14 @@ export function visualMapping(source, live = false) {
                 node.dataset.syntaxPrefix = slot.prefix;
                 node.setAttribute('data-edit-line', String(slot.line));
                 result.push(slot);
+            }
+            if (live) {
+                const byLine=result.toSorted((a,b)=>a.line-b.line || a.part-b.part);
+                for (const [el,slot] of nodes) {
+                    const i=byLine.indexOf(slot), prev=byLine[i-1];
+                    if (!prev || !['heading','paragraph','item'].includes(prev.kind) || !['heading','paragraph','item'].includes(slot.kind))continue;
+                    if (lines.slice(prev.line+1,slot.line).every(line=>!line.trim())) el.dataset.joinBefore='true';
+                }
             }
             return result;
         }

@@ -101,6 +101,13 @@ static void ExpectElement(string expected, string actual)
 var syntaxSource = "\uFEFF= 同じ\r\n\r\n同じ\n\n同じ\r\n";
 VisualSlot[] syntaxSlots = [new(0, "= ", "同じ", Kind: "heading"), new(2, "", "同じ"), new(4, "", "同じ")];
 var liveView = new VisualDocument("", syntaxSlots, 0, 2);
+var joined = new VisualDocument("", [new(0,"","Alpha"),new(2,"","Beta"),new(4,"","Gamma")],null,0);
+ExpectElement("Al!mma",ElementSyntax.ApplyLive("Alpha\r\n\r\nBeta\n\nGamma",joined,
+    [new(0,"Al!mma",Operation:"replace"),new(2,"",Operation:"join"),new(4,"",Operation:"join")]));
+var codeView = new VisualDocument("", [new(2,"","var x = 3;\nConsole.WriteLine(x);",Kind:"code",Count:2)],null,0);
+var codeSource = "[source,csharp]\r\n----\r\nvar x = 3;\nConsole.WriteLine(x);\r\n----";
+ExpectElement(codeSource.Replace("var x","int x"),ElementSyntax.ApplyLive(codeSource,codeView,
+    [new(2,"int x = 3;\nConsole.WriteLine(x);",Operation:"code")]));
 ExpectElement(syntaxSource.Replace("= 同じ", "== 先頭").Replace("同じ\n\n", "前\r\n\r\n== 後\n\n"),
     ElementSyntax.ApplyLive(syntaxSource,liveView,[new(2,"前\n\n== 後",Operation:"replace"),new(0,"== 先頭",Operation:"replace")]));
 ExpectElement(syntaxSource.Replace("= 同じ", "== 同じ"), ElementSyntax.Apply(syntaxSource, syntaxSlots, new(0, "== 同じ", Operation: "replace")));

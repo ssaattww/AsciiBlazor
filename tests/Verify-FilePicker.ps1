@@ -834,7 +834,7 @@ try {
     $structured = "= Direct edit`r`n`r`n[cols=`"1,1,1`"]`n|===`n| Same  | Same | Same`r`n|===`r`n`r`n[quote,Author]`n____`nOriginal quote`n____`r`n"
     [IO.File]::WriteAllText($structuredPath, $structured, $withBom)
     Use-FilePicker $structuredPath
-    Open-MenuCommand '表示' '文書を直接編集'
+    Open-MenuCommand '表示' '一行テキスト編集'
     Edit-RenderedLine '表のセル 5 行目 1 番目' 'Canceled cell'
     Send-OwnedMenuKey '{ESC}'
     Edit-RenderedLine '表のセル 5 行目 2 番目' 'Updated cell'
@@ -879,7 +879,7 @@ try {
     [IO.File]::WriteAllText($visualDoc,$original,$withBom)
     $before = (Get-FileHash -LiteralPath $visualDoc).Hash
     Use-FilePicker $visualDoc
-    Open-MenuCommand '表示' '文書を直接編集'
+    Open-MenuCommand '表示' '一行テキスト編集'
     Edit-RenderedLine '見出し 1 行目' 'New heading'
     # Request native close immediately, without first waiting for the dirty indicator.
     $null = $process.CloseMainWindow()
@@ -894,7 +894,7 @@ try {
     $expected = $original.Replace('= Heading','= New heading').Replace("Same text`r`n`r`n== Section","New paragraph`r`n`r`n== Section")
     $source = Wait-Until -Description 'Immediate visual edit reached source' -Condition { Get-PickerItem 'AsciiDoc ソース' $true }
     if ($source.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -cne $expected.Replace("`r`n","`n")) { throw 'Heading, paragraph, canceled edit or untouched source did not round-trip.' }
-    Open-MenuCommand '表示' '文書を直接編集'
+    Open-MenuCommand '表示' '一行テキスト編集'
     Edit-RenderedLine '見出し 7 行目' 'Edited section'
     Open-MenuCommand 'ファイル' '文書を保存'
     $null = Wait-Until -Description 'Actual visual save' -Condition { Find-RevealedName '文書を保存しました。' }
@@ -903,7 +903,7 @@ try {
     if ([Convert]::ToBase64String([IO.File]::ReadAllBytes($visualDoc)) -cne [Convert]::ToBase64String($bytes)) { throw 'Visual save changed unexpected BOM, CRLF, LF, syntax or a repeated paragraph.' }
     Use-FilePicker $visualDoc
     Assert-PreviewText @('New heading','New paragraph','Edited section','Same text') @('Canceled')
-    Open-MenuCommand '表示' '文書を直接編集'
+    Open-MenuCommand '表示' '一行テキスト編集'
     Edit-RenderedLine '段落 3 行目' 'First draft'
     [IO.File]::WriteAllText($visualDoc,'= Changed externally',$withBom)
     Open-MenuCommand 'ファイル' '文書を保存'
