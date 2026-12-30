@@ -100,6 +100,18 @@ static void ExpectElement(string expected, string actual)
 }
 var syntaxSource = "\uFEFF= 同じ\r\n\r\n同じ\n\n同じ\r\n";
 VisualSlot[] syntaxSlots = [new(0, "= ", "同じ", Kind: "heading"), new(2, "", "同じ"), new(4, "", "同じ")];
+var liveView = new VisualDocument("", syntaxSlots, 0, 2);
+try {ElementSyntax.ApplyLive(syntaxSource,liveView,[new(0,"= 題名\n\n= 重複",Operation:"replace")]);throw new Exception("Second title accepted.");}
+catch(InvalidDataException){}
+var joined = new VisualDocument("", [new(0,"","Alpha"),new(2,"","Beta"),new(4,"","Gamma")],null,0);
+ExpectElement("Al!mma",ElementSyntax.ApplyLive("Alpha\r\n\r\nBeta\n\nGamma",joined,
+    [new(0,"Al!mma",Operation:"replace"),new(2,"",Operation:"join"),new(4,"",Operation:"join")]));
+var codeView = new VisualDocument("", [new(2,"","var x = 3;\nConsole.WriteLine(x);",Kind:"code",Count:2)],null,0);
+var codeSource = "[source,csharp]\r\n----\r\nvar x = 3;\nConsole.WriteLine(x);\r\n----";
+ExpectElement(codeSource.Replace("var x","int x"),ElementSyntax.ApplyLive(codeSource,codeView,
+    [new(2,"int x = 3;\nConsole.WriteLine(x);",Operation:"code")]));
+ExpectElement(syntaxSource.Replace("= 同じ", "== 先頭").Replace("同じ\n\n", "前\r\n\r\n== 後\n\n"),
+    ElementSyntax.ApplyLive(syntaxSource,liveView,[new(2,"前\n\n== 後",Operation:"replace"),new(0,"== 先頭",Operation:"replace")]));
 ExpectElement(syntaxSource.Replace("= 同じ", "== 同じ"), ElementSyntax.Apply(syntaxSource, syntaxSlots, new(0, "== 同じ", Operation: "replace")));
 ExpectElement(syntaxSource.Replace("\n\n同じ", "\n\n* 先頭項目\r\n* 次の項目\r\n\r\n同じ"), ElementSyntax.Apply(syntaxSource, syntaxSlots, new(4, "* 先頭項目\n* 次の項目", Operation: "before")));
 ExpectElement(syntaxSource.Replace("同じ\n\n", "同じ\r\n\r\n=== 新節\n\n"), ElementSyntax.Apply(syntaxSource, syntaxSlots, new(2, "=== 新節", Operation: "after")));
@@ -143,4 +155,31 @@ try {
     ElementSyntax.Apply("[#section]\n== Section\nBody",[new(1,"== ","Section",Kind:"heading")],new(1,"Section",Operation:"replace"));
     throw new Exception("Ambiguous preceding block attribute was detached.");
 } catch (InvalidDataException) { }
+
+// The same fixtures are exercised by the real renderer in Verify-ElementSyntax.html.
+void VerifyLiveList(string source, string expected, params VisualTextEdit[] edits)
+{
+    var slots = source.Split('\n').Select((line,i) => (line,i)).Where(x=>x.line.Length>0).Select(x =>
+    {
+        var prefix = x.line.StartsWith(". ") ? ". " : x.line.StartsWith("* ") ? "* " : x.line.StartsWith("== ") ? "== " : "";
+        return new VisualSlot(x.i,prefix,x.line[prefix.Length..],Kind:prefix=="== "?"heading":prefix.Length>0?"item":"paragraph");
+    }).ToArray();
+    var actual=ElementSyntax.ApplyLive(source,new VisualDocument("",slots,null,0),edits);
+    ExpectElement(expected,actual);
+}
+VerifyLiveList("Alpha\n\nBeta\n\nAfter", ". Alpha\n\n. Beta\n\nAfter", new VisualTextEdit(0,". Alpha",Operation:"replace"),new VisualTextEdit(2,". Beta",Operation:"replace"));
+VerifyLiveList("Alpha\n\n. Beta\n\nAfter", ". Alpha\n\n. Beta\n\nAfter", new VisualTextEdit(0,". Alpha",Operation:"replace"));
+VerifyLiveList(". Alpha\n\nBeta\n\nAfter", ". Alpha\n\n. Beta\n\nAfter", new VisualTextEdit(2,". Beta",Operation:"replace"));
+VerifyLiveList(". Alpha\n. Beta\n\nAfter","Alpha\n\n. Beta\n\nAfter",new VisualTextEdit(0,"Alpha",Operation:"replace"));
+VerifyLiveList(". Alpha\n. Beta\n\nAfter",". Alpha\n\nBeta\n\nAfter",new VisualTextEdit(1,"Beta",Operation:"replace"));
+VerifyLiveList(". Alpha\n. Beta\n. Gamma\n\nAfter",". Alpha\n\n//\n\n* Beta\n\n//\n\n. Gamma\n\nAfter",new VisualTextEdit(1,"* Beta",Operation:"replace"));
+VerifyLiveList("== Alpha\n\n== Beta\n\nAfter",". Alpha\n\n. Beta\n\nAfter",new VisualTextEdit(0,". Alpha",Operation:"replace"),new VisualTextEdit(2,". Beta",Operation:"replace"));
+VerifyLiveList(". Alpha\n. Beta\n\nAfter",". Alpha\n\n. Gamma\n. Beta\n\nAfter",new VisualTextEdit(0,". Alpha\n\n. Gamma",Operation:"replace"));
+VerifyLiveList(". Alpha\n. Beta\n\nAfter","== Alpha\n\n. Beta\n\nAfter",new VisualTextEdit(0,"== Alpha",Operation:"replace"));
+VerifyLiveList(". Alpha\n. Beta\n\nAfter",". Alpha\n\n== Beta\n\nAfter",new VisualTextEdit(1,"== Beta",Operation:"replace"));
+VerifyLiveList(". Alpha\n. Beta\n\nAfter",". Alpha\n\nNew\n\n. Beta\n\nAfter",new VisualTextEdit(0,". Alpha\n\nNew",Operation:"replace"));
+VerifyLiveList(". Alpha\n. Beta","* Alpha\n* Beta",new VisualTextEdit(0,"* Alpha",Operation:"replace"),new VisualTextEdit(1,"* Beta",Operation:"replace"));
+VerifyLiveList("== Section\n\nAlpha\n\nBeta","* Section\n\nAXta",new VisualTextEdit(0,"* Section",Operation:"replace"),new VisualTextEdit(2,"AXta",Operation:"replace"),new VisualTextEdit(4,"",Operation:"join"));
+VerifyLiveList("* Section\n\nAlpha\n\nBeta","Section\n\nAXta",new VisualTextEdit(0,"Section",Operation:"replace"),new VisualTextEdit(2,"AXta",Operation:"replace"),new VisualTextEdit(4,"",Operation:"join"));
+Console.WriteLine("PASS: fourteen adjacent list and selection operations produce independent source blocks.");
 Console.WriteLine("PASS: heading-to-paragraph/list replacement preserves adjacent body and mixed newlines.");

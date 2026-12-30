@@ -13,14 +13,14 @@
             <button type="button" @onclick="OpenAsync" disabled="@busy">文書を開く</button>
             <button type="button" @onclick="ChooseFolderAsync" disabled="@busy">フォルダを開く</button>
             <button type="button" @onclick="SaveFromMenuAsync" disabled="@(busy || !Dirty)">文書を保存</button>
-            <button type="button" @onclick="BeginExport" disabled="@(busy || preview is null || editing || visual is not null)">HTML として保存</button>
+            <button type="button" @onclick="BeginExport" disabled="@(busy || preview is null || editing || visual is not null && !syntaxMode)">HTML として保存</button>
         </div>
     </div>
     <div class="menu-group">
         <button class="menu-title" type="button" disabled="@(busy || confirmOpen)" aria-expanded="false">表示</button>
         <div class="menu-dropdown">
-            <button type="button" @onclick="EnterVisualAsync" disabled="@(busy || buffer is null || visual is not null && !syntaxMode)">文書を直接編集</button>
-            <button type="button" @onclick="EnterSyntaxAsync" disabled="@(busy || buffer is null || visual is not null && syntaxMode)">要素の構文を編集・追加</button>
+            <button type="button" @onclick="EnterVisualAsync" disabled="@(busy || buffer is null || visual is not null && !syntaxMode)">一行テキスト編集</button>
+            <button type="button" @onclick="EnterSyntaxAsync" disabled="@(busy || buffer is null || visual is not null && syntaxMode)">文書を直接編集</button>
             <button type="button" @onclick="EnterSource" disabled="@(busy || buffer is null || editing)">ソース表示</button>
             <button type="button" @onclick="ShowPreviewAsync" disabled="@(busy || (!editing && visual is null))">文書のプレビュー</button>
         </div>
@@ -28,7 +28,7 @@
     <div class="menu-group">
         <button class="menu-title" type="button" disabled="@(busy || confirmOpen)" aria-expanded="false">挿入</button>
         <div class="menu-dropdown">
-            <button type="button" @onclick="() => ShowPanel(Panel.Quote)" disabled="@(busy || buffer is null || editing || visual is not null || Dirty)">コード引用</button>
+            <button type="button" @onclick="BeginQuoteAsync" disabled="@(busy || buffer is null || editing || visual is not null && !syntaxMode || Dirty)">コード引用</button>
         </div>
     </div>
     <div class="menu-group">
@@ -70,7 +70,7 @@
 }
 <div class="workspace-document">
 <div class="document-toolbar">
-    @if (!editing && visual is null && preview is not null)
+    @if (!editing && (visual is null || syntaxMode) && preview is not null)
     {
         <HtmlExport @ref="export" @key="(documentGeneration, path)" DocumentPath="@path" Html="@preview" RequiresWarning="@requiresExportWarning" Disabled="@busy" ShowLauncher="false" />
     }
@@ -109,10 +109,6 @@
             <button type="button" @onclick="CancelOpenAsync" disabled="@busy">開くのを取り消す</button>
         </section>
     }
-    @if (visual is not null && !syntaxMode)
-    {
-        <button type="button" disabled="@(busy || confirmOpen)" @onclick="EnterSyntaxAsync">要素の構文を編集・追加</button>
-    }
     @if (mountFailed && visual is not null)
     {
         <button type="button" disabled="@busy" @onclick="RetryVisual">直接編集に再接続</button>
@@ -135,7 +131,7 @@ else if (editing && buffer is not null)
 else if (visual is not null)
 {
     <article class="document-panel" aria-label="選択した文書">
-        <iframe @ref="visualFrame" class="document-frame" title="文書の直接編集" sandbox="allow-scripts" referrerpolicy="no-referrer"></iframe>
+        <iframe @ref="visualFrame" class="document-frame" title="@(syntaxMode ? "文書のプレビュー" : "文書の直接編集")" sandbox="allow-scripts" referrerpolicy="no-referrer"></iframe>
     </article>
 }
 else if (preview is not null)
@@ -152,6 +148,7 @@ else if (preview is not null)
     private enum Panel { None, Quote, Settings, About }
     private Panel panel;
     private HtmlExport? export;
+    private bool openExportAfterRender;
     private bool busy { get => CloseGuard.IsBusy; set => CloseGuard.IsBusy = value; }
     private bool requiresExportWarning, editing, confirmOpen;
     private bool Dirty => visual is null ? buffer?.IsDirty == true : visualDirty || visualSource != buffer?.Original;
@@ -160,7 +157,7 @@ else if (preview is not null)
     private string path = "";
     private int documentGeneration;
     private string? notice, preview;
-    private sealed record Draft(QuoteRequest Quote, string Suffix, string Html, string Excerpt, bool RequiresWarning);
+    private sealed record Draft(string Source, QuoteRequest Quote, string Suffix, string Html, string Excerpt, bool RequiresWarning, VisualDocument? Visual);
     private Draft? draft;
 
     private void ShowPanel(Panel target)
@@ -171,11 +168,29 @@ else if (preview is not null)
     }
     private void ClosePanel() { if (!busy) ResetPanel(); }
     private void ResetPanel() { panel = Panel.None; draft = null; }
-    private void BeginExport()
+    private async Task BeginQuoteAsync()
     {
-        if (busy) return;
-        ClosePanel();
-        export?.Begin();
+        if (busy || confirmOpen || Dirty || !await ReadVisualAsync()) return;
+        try { if (buffer?.IsDirty == false) ShowPanel(Panel.Quote); }
+        finally { await ResumeVisualAsync(); }
+    }
+
+    private async Task BeginExport()
+    {
+        if (busy || buffer is null || !await ReadVisualAsync()) return;
+        busy = true;
+        try
+        {
+            if (visual is not null)
+            {
+                var rendered = await RenderAsync(path, buffer.Current);
+                (preview, requiresExportWarning) = (rendered.Html, rendered.RequiresWarning);
+            }
+            ResetPanel();
+            openExportAfterRender = true;
+        }
+        catch (Exception) { notice = "HTML の保存用プレビューを準備できませんでした。"; }
+        finally { await ResumeVisualAsync(); busy = false; }
     }
 
     private QuoteComposerContext ComposerContext() =>
@@ -238,9 +253,10 @@ else if (preview is not null)
             {
                 using var reader = new StreamReader(nextPath, new UTF8Encoding(false, true), detectEncodingFromByteOrderMarks: false);
                 var next = await reader.ReadToEndAsync();
-                var rendered = await RenderAsync(nextPath, next);
+                var rendered = await RenderAsync(nextPath, next, visualEditing: true, syntax: true);
                 await LeaveVisualAsync();
                 (buffer, preview, quoteCount, requiresExportWarning, standaloneImage) = (new(next), rendered.Html, rendered.Count, rendered.RequiresWarning, null);
+                StartLive(rendered.Visual!, next);
             }
             (path, openedEntry) = (nextPath, target?.Entry.RelativePath);
             if (target is null) folder = null;
@@ -300,10 +316,13 @@ else if (preview is not null)
         busy = true;
         try
         {
-            var rendered = await RenderAsync(path, buffer.Current);
+            var live = syntaxMode && visual is not null;
+            var rendered = await RenderAsync(path, buffer.Current, visualEditing: live, syntax: live);
             await buffer.SaveAsync(path);
+            draft = null; // Previously rendered quotes belong to the source they previewed.
             await LeaveVisualAsync();
             (preview, quoteCount, requiresExportWarning) = (rendered.Html, rendered.Count, rendered.RequiresWarning);
+            if (live) StartLive(rendered.Visual!, buffer.Current);
             CloseGuard.IsDirty = false;
             notice = "文書を保存しました。";
             documentGeneration++;
@@ -323,10 +342,12 @@ else if (preview is not null)
         try
         {
             StateHasChanged();
+            var source = buffer.Current;
             var quote = await resolve();
-            var suffix = DocumentAppend.Block(quote, buffer.Current);
-            var rendered = await RenderAsync(path, buffer.Current + suffix, quote);
-            draft = new(quote, suffix, rendered.Html, rendered.Excerpt!, rendered.RequiresWarning);
+            var suffix = DocumentAppend.Block(quote, source);
+            var live = syntaxMode && visual is not null;
+            var rendered = await RenderAsync(path, source + suffix, quote, visualEditing: live, syntax: live);
+            draft = new(source, quote, suffix, rendered.Html, rendered.Excerpt!, rendered.RequiresWarning, rendered.Visual);
         }
         catch (InvalidDataException ex) { notice = ex.Message; }
         catch (DecoderFallbackException) { notice = "引用元は UTF-8 のテキストを指定してください。"; }
@@ -339,12 +360,21 @@ else if (preview is not null)
 
     private async Task SaveQuoteAsync()
     {
-        if (busy || draft is not { } savedDraft || buffer is not { } savedBuffer || editing || Dirty) return;
+        if (busy || draft is not { } savedDraft || buffer is not { } savedBuffer || editing || Dirty || !await ReadVisualAsync()) return;
+        if (savedBuffer.IsDirty || savedBuffer.Current != savedDraft.Source)
+        {
+            draft = null;
+            notice = "本文を保存してから、引用をもう一度プレビューしてください。";
+            await ResumeVisualAsync();
+            return;
+        }
         busy = true;
         try
         {
             await DocumentAppend.SaveAsync(path, savedBuffer.Original, savedDraft.Suffix);
+            await LeaveVisualAsync();
             buffer = new(savedBuffer.Original + savedDraft.Suffix);
+            if (savedDraft.Visual is not null) StartLive(savedDraft.Visual, buffer.Current);
             preview = savedDraft.Html;
             requiresExportWarning = savedDraft.RequiresWarning;
             quoteCount++;
@@ -354,13 +384,13 @@ else if (preview is not null)
         catch (InvalidDataException ex) { notice = ex.Message; }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DecoderFallbackException)
         { notice = "文書に追記できません。ファイルの場所と書き込み権限を確認してください。"; }
-        finally { busy = false; }
+        finally { await ResumeVisualAsync(); busy = false; }
     }
 
     private async Task<(string Html, string? Excerpt, int Count, bool RequiresWarning, VisualDocument? Visual)> RenderAsync(string filePath, string text, QuoteRequest? addition = null, bool visualEditing = false, bool syntax = false)
     {
         await using var module = await JS.InvokeAsync<IJSObjectReference>("import", "./js/file-preview.js");
-        await using var document = await module.InvokeAsync<IJSObjectReference>("prepareDocument", text.TrimStart('\uFEFF'), visualEditing);
+        await using var document = await module.InvokeAsync<IJSObjectReference>("prepareDocument", text.TrimStart('\uFEFF'), visualEditing, syntax);
         var targets = await document.InvokeAsync<string[]>("imageTargets");
         var images = new DocumentImages(filePath);
         var results = new List<string>();

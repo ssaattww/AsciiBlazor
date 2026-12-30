@@ -1,84 +1,242 @@
 <!doctype html>
-<html lang="ja"><meta charset="utf-8"><title>要素の構文編集と追加</title>
-<output>RUNNING</output>
+<meta charset="utf-8"><title>本文での連続編集</title>
+<output>RUNNING</output><button id="outside">文書の外</button>
 <script type="module">
-import { prepareDocument } from '../src/AsciiBlazor/wwwroot/js/file-preview.js';
-import { mountVisual } from '../src/AsciiBlazor/wwwroot/js/visual-document.js';
+import {prepareDocument,verifyVisual} from '../src/AsciiBlazor/wwwroot/js/file-preview.js';
+import {mountVisual} from '../src/AsciiBlazor/wwwroot/js/visual-document.js';
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
+function check(value,msg){if(!value)throw Error(msg);}
+async function until(test,msg){for(let i=0;i<200;i++){if(test())return;await wait(10);}throw Error(msg);}
+async function fixture(source){
+    const view=await prepareDocument(source,true,true);
+    const plain=await view.render([],['External']);
+    check(!plain.includes('live-block')&&!plain.includes('data-live-raw'),'export contains editor');
+    const {html,slots}=view.editable(true), f=document.createElement('iframe');
+    f.allow='focus-without-user-activation *';f.style='width:800px;height:450px';f.sandbox.add('allow-scripts','allow-same-origin');document.body.append(f);
+    const calls=[];const ctrl=mountVisual(f,html,{invokeMethodAsync:async(method,...args)=>calls.push([method,...args])},1);
+    await ctrl.read();ctrl.resume();const d=f.contentDocument;
+    await until(()=>!d.body.inert,'locked at startup');
+    const at=(line,n=0)=>d.querySelectorAll('[data-live-line="'+line+'"]')[n];
+    const key=(key,opts={})=>d.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true,...opts}));
+    const input=()=>d.querySelector('textarea');
+    const type=v=>{const i=input();i.setRangeText(v,i.selectionStart,i.selectionEnd,'end');i.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText',data:v}));};
+    const focus=(line,n=0)=>{at(line,n).focus();key('Enter');};
+    async function read(){const edits=await ctrl.read();ctrl.resume();await until(()=>!d.body.inert,'locked on read');return edits;}
+    return {d,ctrl,at,key,input,type,focus,read,slots,f,calls};
+}
 try {
-    const source = '= 題名\r\n\r\n同じ\n\n同じ\n\ninclude::Example.cs[lines=1]\n\n|===\n|保護\n|===';
-    async function fixture(source) {
-        const documentView = await prepareDocument(source, true);
-        const preview = await documentView.render([], ['外部コード']);
-        if (preview.includes('contenteditable') || preview.includes('要素の構文編集')) throw Error('preview leaked controls');
-        const html = documentView.editable(true).html;
-        // Only this test grants same-origin access to drive the embedded controls across the frame boundary.
-        const frame = document.createElement('iframe');
-        frame.sandbox.add('allow-scripts', 'allow-same-origin');
-        document.body.append(frame);
-        const requests = [];
-        const ctrl = mountVisual(frame, html, { invokeMethodAsync: async (method) => requests.push(method) }, 1);
-        await ctrl.read();
-        const doc = frame.contentDocument;
-        async function resume() {
-            ctrl.resume();
-            for (let i=0; doc.body.inert && i<100; i++) await new Promise(resolve=>setTimeout(resolve,10));
-            if (doc.body.inert) throw Error('frame stayed locked');
+    const x=await fixture('= Heading\r\n\r\nSame word\n\nSame word\n\n* One\n* Two\n\ninclude::X.cs[lines=1]');
+    const {d,at,key,input,type,focus,read}=x;
+    check(!d.querySelector('button,textarea,select'),'persistent edit form');
+    check(!x.slots.some(slot=>slot.original==='External'),'external quote writable');
+    check(x.slots.some(slot=>slot.kind==='item'&&slot.original==='One'),'simple list not mapped');
+    // Use the actual click position between characters. The offset is resolved in the production handler.
+    const text=at(4).querySelector('p').firstChild;
+    const r=d.createRange();r.setStart(text,4);r.collapse(true);const box=r.getBoundingClientRect();
+    at(4).dispatchEvent(new MouseEvent('click',{clientX:box.x+.1,clientY:box.y+box.height/2,bubbles:true}));
+    check(input()?.selectionStart===4,'click lost character offset: '+input()?.selectionStart);
+    key('Enter');type('Details');
+    key('ContextMenu');const helper=d.querySelector('select');check(helper,'local helper missing');
+    helper.value='== ';helper.dispatchEvent(new Event('change'));
+    focus(0);check(input().value==='= Heading','raw title missing');
+    await until(()=>at(4,1)?.querySelector('h2')?.textContent==='Details word','blur did not render selected block');
+    check(!d.querySelector('select'),'helper survived blur');
+    const edit=(await read())[0];check(edit.line===4&&edit.text==='Same\n\n== Details word','wrong anchored insert '+JSON.stringify(edit));
+    focus(4,1);key('z',{ctrlKey:true});check(input().value==='Details word','undo format');key('y',{ctrlKey:true});check(input().value==='== Details word','redo format');
+    key('End');input().setSelectionRange(input().value.length,input().value.length);key('Enter');
+    focus(0);await wait(10);check((await read())[0].text===edit.text,'empty draft persisted');
+    focus(0);const before=input().value;input().dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}));key('Enter',{isComposing:true});
+    check(input().value===before&&!at(0,1),'IME Enter split the heading');
+    input().dispatchEvent(new CompositionEvent('compositionend',{bubbles:true}));
+    document.querySelector('#outside').focus();await until(()=>!input(),'outside focus left raw controls');
+    const e=await fixture('');e.focus(-1);e.type('= 最初の題名');const [first]=await e.read();
+    check(first.operation==='end'&&first.text==='= 最初の題名','empty document input');
+    const styled=await fixture('文章 *強調* の続き');styled.focus(0);
+    check(styled.input()?.value==='文章 *強調* の続き','inline source lost');
+    const ext=await fixture('Alpha\n\nBeta\n\nGamma\n\n[source,csharp]\n----\nvar x = 3;\nConsole.WriteLine(x);\n----\n\ninclude::X.cs[lines=1]\n\nAfter');
+    ext.focus(2);ext.input().setSelectionRange(0,0);ext.key('Backspace');
+    check(ext.input().value==='AlphaBeta','Backspace across stored paragraphs');
+    let ops=await ext.read();check(ops.some(o=>o.line===2&&o.operation==='join'),'missing source boundary join');
+    ext.focus(0);ext.key('z',{ctrlKey:true});ext.input().blur();await wait(0);
+    const firstText=ext.at(0).querySelector('p').firstChild,last=ext.at(4).querySelector('p').firstChild;
+    const selected=ext.d.createRange();selected.setStart(firstText,2);selected.setEnd(last,2);
+    ext.d.getSelection().removeAllRanges();ext.d.getSelection().addRange(selected);
+    ext.d.body.dispatchEvent(new KeyboardEvent('keydown',{key:'!',bubbles:true,cancelable:true}));
+    check(ext.input()?.value==='Al!mma','replace cross-paragraph selection');
+    ext.key('z',{ctrlKey:true});check(ext.at(2)?.textContent==='Beta','undo multi-paragraph selection');
+    ext.focus(8);check(ext.input().value==='var x = 3;\nConsole.WriteLine(x);','local code mapping');
+    ext.input().setSelectionRange(0,3);ext.type('int');
+    ext.focus(14);
+    ops=await ext.read();check(ops.some(o=>o.operation==='code'&&o.text.startsWith('int x')),'code edit lost on blur');
+    const keyboard=await fixture('First\n\nSecond');
+    keyboard.focus(0);keyboard.input().setSelectionRange(3,5,'forward');
+    keyboard.key('ArrowRight',{shiftKey:true});keyboard.key('ArrowRight',{shiftKey:true});
+    keyboard.d.body.dispatchEvent(new KeyboardEvent('keydown',{key:'!',bubbles:true,cancelable:true}));
+    check(keyboard.input()?.value==='Fir!econd','keyboard cross-paragraph selection '+keyboard.input()?.value);
+    keyboard.key('z',{ctrlKey:true});check(keyboard.at(2)?.textContent==='Second','undo keyboard selection');
+    keyboard.ctrl.close();
+    const table=await fixture('[options="header"]\n|===\n|列 |値\n|件数 |2\n|===');
+    check([...table.d.querySelectorAll('tr')].map(r=>r.cells.length).join(',')==='2,2','native table cells were replaced');
+    check([...table.d.querySelectorAll('th,td')].map(c=>c.getAttribute('aria-label')).join('|')==='列|値|件数|2','UIA cells lost their values');
+    table.focus(3);table.input().select();table.type('総数');table.input().blur();await wait(0);
+    check(table.d.querySelector('td').getAttribute('aria-label')==='総数','changed cell has stale accessible name');
+    table.ctrl.close();
+    const title=await fixture('= Title');
+    title.focus(0);title.input().setSelectionRange(7,7);title.key('Enter');title.type('New');
+    title.key('ContextMenu');
+    check(![...title.d.querySelector('select').options].some(o=>o.value==='= '),'document title offered in the body');
+    title.key('Escape');title.key('1',{ctrlKey:true});check(title.input().value==='New','second title shortcut accepted');
+    title.ctrl.close();
+    const literal=await fixture('[quote]\n____\nQuote\n____');
+    literal.focus(2);literal.input().select();literal.type('1. First');literal.input().blur();await wait(0);
+    check(literal.d.querySelector('[role=status]')?.textContent.includes('通常の文章'),'unsafe literal draft appears valid');
+    const bad=await literal.read();check(!await verifyVisual('[quote]\n____\n1. First\n____',bad,literal.slots),'list was accepted as literal quoted paragraph');
+    literal.ctrl.close();
+    const cases=[
+        ['adjacent paragraphs','Alpha\n\nBeta\n\nAfter',[[0,'. '],[2,'. ']],'. Alpha\n\n. Beta\n\nAfter'],
+        ['new before list','Alpha\n\n. Beta\n\nAfter',[[0,'. ']],'. Alpha\n\n. Beta\n\nAfter'],
+        ['new after list','. Alpha\n\nBeta\n\nAfter',[[2,'. ']],'. Alpha\n\n. Beta\n\nAfter'],
+        ['first becomes paragraph','. Alpha\n. Beta\n\nAfter',[[0,'']],'Alpha\n\n. Beta\n\nAfter'],
+        ['last becomes paragraph','. Alpha\n. Beta\n\nAfter',[[1,'']],'. Alpha\n\nBeta\n\nAfter'],
+        ['middle switches list kind','. Alpha\n. Beta\n. Gamma\n\nAfter',[[1,'* ']],'. Alpha\n\n//\n\n* Beta\n\n//\n\n. Gamma\n\nAfter'],
+        ['neighboring headings','== Alpha\n\n== Beta\n\nAfter',[[0,'. '],[2,'. ']],'. Alpha\n\n. Beta\n\nAfter'],
+        ['split list item','. Alpha\n. Beta\n\nAfter',[[0,'SPLIT']],'. Alpha\n\n. Gamma\n. Beta\n\nAfter'],
+        ['first becomes heading','. Alpha\n. Beta\n\nAfter',[[0,'== ']],'== Alpha\n\n. Beta\n\nAfter'],
+        ['last becomes heading','. Alpha\n. Beta\n\nAfter',[[1,'== ']],'. Alpha\n\n== Beta\n\nAfter'],
+        ['end empty list continuation','. Alpha\n. Beta\n\nAfter',[[0,'EMPTY']],'. Alpha\n\nNew\n\n. Beta\n\nAfter'],
+    ];
+    function structure(d){
+        return [...d.querySelectorAll('ol,ul')].filter(n=>!n.parentElement.closest('ol,ul'))
+            .map(n=>[n.tagName,[...n.children].map(c=>c.textContent.trim())]);
+    }
+    for(const [name,source,actions,saved] of cases){
+        const x=await fixture(source);
+        for(const [line,prefix] of actions){
+            x.focus(line);
+            if(prefix==='SPLIT'||prefix==='EMPTY'){
+                x.input().setSelectionRange(x.input().value.length,x.input().value.length);
+                x.key('Enter');if(prefix==='EMPTY')x.key('Enter');x.type(prefix==='SPLIT'?'Gamma':'New');
+            }else{
+                x.key('ContextMenu');const select=x.d.querySelector('select');select.value=prefix;select.dispatchEvent(new Event('change'));
+            }
         }
-        await resume();
-        const byLabel = s => [...doc.querySelectorAll('[aria-label]')].find(el => el.getAttribute('aria-label') === s);
-        const click = s => [...doc.querySelectorAll('button,[role=button]')].find(el=>el.getAttribute('aria-label') === s || el.textContent === s).click();
-        const type = v => {const area = doc.querySelector('textarea'); area.value=v; area.dispatchEvent(new Event('input'));};
-        return { doc, ctrl, click, byLabel, type, resume, requests };
+        x.input().blur();await wait(100);
+        const delta=await x.read();
+        const typed=actions.map(([line,prefix])=>{
+            const original=source.split('\n')[line];
+            const text=prefix==='SPLIT'?original+'\n\n. Gamma':
+                prefix==='EMPTY'?original+'\n\nNew':prefix+original.replace(/^(?:={1,6}|[*.]) /,'');
+            return {line,part:0,text,operation:'replace'};
+        });
+        check(JSON.stringify(delta)===JSON.stringify(typed),name+' source edits differ '+JSON.stringify(delta));
+        const y=await fixture(saved);
+        check(JSON.stringify(structure(x.d))===JSON.stringify(structure(y.d)),name+' differs: '+JSON.stringify({actual:structure(x.d),reopen:structure(y.d)}));
+        x.ctrl.close();y.ctrl.close();
     }
-    const f = await fixture(source);
-    if (f.byLabel('構文を編集：保護（10 行目）') || [...f.doc.querySelectorAll('[role=button]')].some(el=>el.textContent==='外部コード')) throw Error('nested or external source was writable');
-    f.click('構文を編集：題名（1 行目）');
-    if (f.doc.querySelector('textarea').value !== '= 題名') throw Error('raw heading prefix missing');
-    const picker = f.byLabel('要素の種類');
-    if (picker.value !== '= ' || !f.doc.querySelector('h1').hidden) throw Error('title was not replaced in place');
-    picker.value='== '; picker.dispatchEvent(new Event('change'));
-    if (f.doc.querySelector('textarea').value !== '== 題名') throw Error('helper lost heading');
-    f.click('適用');
-    await new Promise(resolve => setTimeout(resolve,20));
-    if (!f.requests.includes('ApplyElementSyntax')) throw Error('apply did not notify host');
-    const [replace] = await f.ctrl.read();
-    if (replace.operation !== 'replace' || replace.line !== 0 || replace.text !== '== 題名') throw Error('raw replacement');
-    await f.resume();
-    f.click('構文を編集：同じ（5 行目）');
-    if (f.doc.querySelector('textarea').value !== '== 題名') throw Error('lost pending draft by clicking another element');
-    f.click('取消');
-    f.click('構文を編集：同じ（5 行目）');
-    f.click('この要素の前に追加'); f.type('* One\n* Two');
-    const [before] = await f.ctrl.read();
-    if (before.line !== 4 || before.operation !== 'before' || before.text !== '* One\n* Two') throw Error('raw insert');
-    await f.resume(); f.click('取消');
-    if ((await f.ctrl.read()).length !== 0) throw Error('cancel left a dirty draft');
-    const headed = '= Report\nJane Doe\n:product: Duck\n\nThe {product}';
-    const hv = await prepareDocument(headed, true); await hv.render([], []);
-    if (hv.editable(true).headerLine !== 0 || hv.editable(true).bodyStartLine !== 4) throw Error('wrong safe start after header');
-    const hv2 = await prepareDocument(headed.replace('The {product}', 'Intro\n\nThe {product}'));
-    const preview = new DOMParser().parseFromString(await hv2.render([], []), 'text/html');
-    if (preview.querySelector('h1')?.textContent !== 'Report' || !preview.body.textContent.includes('The Duck') || preview.body.textContent.includes('Jane Doe')) throw Error('body insertion damaged header');
-    await f.resume(); f.click('文書の末尾に要素を追加');
-    if ([...f.byLabel('要素の種類').options].some(o => o.value === '= ')) throw Error('body offered a second document title');
-    const empty = await fixture('');
-    empty.click('文書の末尾に要素を追加');
-    const select = empty.byLabel('要素の種類');
-    select.value='= '; select.dispatchEvent(new Event('change'));
-    const [first] = await empty.ctrl.read();
-    if (first.operation !== 'end' || first.text !== '= 題名') throw Error('empty document template');
-    for (const [kind, raw] of [['p','Section'],['* ','* Section']]) {
-        const section = await fixture('= Title\r\n\r\n== Section\nBody');
-        section.click('構文を編集：Section（3 行目）');
-        const selectKind = section.byLabel('要素の種類');
-        selectKind.value=kind; selectKind.dispatchEvent(new Event('change'));
-        const [edit] = await section.ctrl.read();
-        if (edit.line!==2 || edit.text!==raw || edit.operation!=='replace') throw Error('section conversion intent');
-        const separated = await fixture('= Title\r\n\r\n'+raw+'\n\r\nBody');
-        const body = separated.byLabel('構文を編集：Body（5 行目）');
-        if (body?.tagName !== 'P' || body.closest('li')) throw Error('adjacent Body absorbed after '+kind);
-        section.ctrl.close(); separated.ctrl.close();
+    for(const kind of ['', '* ']){
+        const boundary=await fixture('= Title\r\n\r\n== Section\nBody');
+        boundary.focus(2);boundary.key('ContextMenu');
+        const selection=boundary.d.querySelector('select');selection.value=kind;selection.dispatchEvent(new Event('change'));
+        const body=boundary.at(3), box=body.getBoundingClientRect();
+        const coordinates={clientX:box.x+box.width/2,clientY:box.y+box.height/2,bubbles:true,button:0};
+        // Real mouse activation blurs the former textarea on pointerdown,
+        // before pointerup/click. Keep the body under that original point.
+        body.dispatchEvent(new PointerEvent('pointerdown',coordinates));body.focus();await wait(30);
+        check(boundary.d.elementFromPoint(coordinates.clientX,coordinates.clientY)?.closest('[data-live-line]')===body,
+            'click hit moved while the previous element rendered');
+        body.dispatchEvent(new PointerEvent('pointerup',coordinates));
+        body.dispatchEvent(new MouseEvent('click',coordinates));await wait(0);
+        check(boundary.input()?.value==='Body','body did not enter its own inline editor');
+        boundary.input().setSelectionRange(4,4);boundary.type('!');boundary.key('ArrowRight');
+        check(boundary.input()?.value==='', 'right key did not enter the empty tail');
+        boundary.type('Tail');boundary.input().blur();await wait(0);
+        const edits=await boundary.read();
+        check(edits.some(e=>e.line===3&&e.text==='Body!')&&edits.some(e=>e.line===-1&&e.text==='Tail'),
+            'pointer transfer or keyboard blur lost text');
+        boundary.ctrl.close();
     }
-    empty.ctrl.close(); f.ctrl.close(); document.querySelector('output').textContent='PASS';
-} catch (e) { document.querySelector('output').textContent='FAIL: '+e.message; }
-</script></html>
+    // Context menu dispatch occurs on press on some platforms, on release on others.
+    for(const menuOnPress of [true,false]){
+        const right=await fixture('= Title\n\n== Section\nBody');
+        right.focus(2);right.input().select();right.type('Section');
+        const target=right.at(3), bounds=target.getBoundingClientRect();
+        const args={clientX:bounds.x+bounds.width/2,clientY:bounds.y+bounds.height/2,button:2,bubbles:true};
+        target.dispatchEvent(new PointerEvent('pointerdown',args));target.focus();await wait(10);
+        check(right.d.elementFromPoint(args.clientX,args.clientY)?.closest('[data-live-line]')===target,'right press moved the target');
+        if(!menuOnPress)target.dispatchEvent(new PointerEvent('pointerup',args));
+        target.dispatchEvent(new MouseEvent('contextmenu',args));
+        if(menuOnPress)target.dispatchEvent(new PointerEvent('pointerup',args));
+        await wait(0);check(right.input()?.value==='Body'&&right.d.querySelector('select'),'right activation selected another block');
+        right.ctrl.close();
+    }
+    // The middle button has no edit command: completing or abandoning it must
+    // clear the old textarea rather than leaving the document suspended.
+    for(const completion of ['pointerup','pointercancel','keyboard']){
+        const middle=await fixture('= Title\n\n== Section\nBody');
+        middle.focus(2);middle.input().select();middle.type('Section');
+        const target=middle.at(3), args={button:1,bubbles:true};
+        target.dispatchEvent(new PointerEvent('pointerdown',args));target.focus();await wait(10);
+        check(middle.input()?.value==='Section','middle gesture did not hold layout');
+        if(completion==='keyboard')middle.key('Tab');
+        else target.dispatchEvent(new PointerEvent(completion,args));
+        await until(()=>!middle.input(),'nonediting gesture left the old field open');
+        check(middle.at(2).querySelector('p')?.textContent==='Section','nonediting gesture lost input');
+        middle.ctrl.close();
+    }
+    for(const [sourceKind,newKind] of [['== ','* '],['* ','']]){
+        for(const backwards of [false,true]){
+            const drag=await fixture('= Title\n\n'+sourceKind+'Section\n\nAlpha\n\nBeta');
+            drag.focus(2);drag.key('ContextMenu');
+            const listChoice=drag.d.querySelector('select');listChoice.value=newKind;listChoice.dispatchEvent(new Event('change'));
+            const begin=drag.at(4),end=drag.at(6),start=backwards?end:begin,stop=backwards?begin:end;
+            start.dispatchEvent(new PointerEvent('pointerdown',{button:0,bubbles:true}));start.focus();await wait(0);
+            const selectedText=drag.d.getSelection(),alpha=begin.querySelector('p').firstChild,beta=end.querySelector('p').firstChild;
+            selectedText.setBaseAndExtent(backwards?beta:alpha,backwards?2:1,backwards?alpha:beta,backwards?1:2);
+            const selectedBefore=selectedText.toString();
+            stop.dispatchEvent(new PointerEvent('pointerup',{button:0,bubbles:true}));await wait(10);
+            check(selectedText.toString()===selectedBefore&&selectedText.anchorNode.parentElement.closest('[data-live-line]')===start,
+                'list relayout discarded or reversed a drag in different blocks');
+            drag.d.body.dispatchEvent(new KeyboardEvent('keydown',{key:'X',bubbles:true,cancelable:true}));
+            check(drag.input()?.value==='AXta','retained selection did not accept replacement');
+            const applied=await drag.read();
+            check(applied.some(e=>e.line===2&&e.text===newKind+'Section')&&applied.some(e=>e.line===4&&e.text==='AXta')&&
+                applied.some(e=>e.line===6&&e.operation==='join'),'wrong selection replacement source');
+            drag.key('z',{ctrlKey:true});check(drag.at(6)?.textContent==='Beta','undo lost original paragraph');
+            drag.ctrl.close();
+        }
+    }
+    const leaving=await fixture('= Title\n\n== Section\nBody');
+    leaving.focus(2);leaving.input().select();leaving.type('Section');
+    const body=leaving.at(3);
+    body.dispatchEvent(new PointerEvent('pointerdown',{button:0,bubbles:true}));body.focus();
+    await wait(10);check(leaving.input()?.value==='Section','pointer transfer did not preserve the source before leaving');
+    body.dispatchEvent(new PointerEvent('pointerout',{relatedTarget:null,buttons:1,bubbles:true}));
+    await until(()=>!leaving.input(),'pointer leaving frame kept abandoned input open');
+    check(leaving.at(2).querySelector('p')?.textContent==='Section','leaving frame lost the edit');
+    leaving.focus(3);leaving.input().setSelectionRange(4,4);leaving.type('!');
+    leaving.key('Tab');check(leaving.input()?.value==='','keyboard editing failed after outside release');
+    leaving.input().blur();await wait(0);
+    check((await leaving.read()).some(e=>e.line===3&&e.text==='Body!'),'edit following outside release lost');
+    leaving.ctrl.close();
+    const numbered=await fixture('Alpha\n\nAfter');
+    numbered.focus(0);numbered.key('ContextMenu');
+    const kinds=numbered.d.querySelector('select');kinds.value='. ';kinds.dispatchEvent(new Event('change'));
+    numbered.input().setSelectionRange(7,7);numbered.key('Enter');numbered.type('Gamma');numbered.focus(2);
+    const orderedText=v=>[...v.d.querySelectorAll('ol')].map(ol=>[...ol.children].map(li=>li.textContent).join(',')).join('|');
+    await until(()=>orderedText(numbered)==='Alpha,Gamma','new ordered list restarted numbering');
+    const [written]=await numbered.read(), numberReload=await fixture(written.text+'\n\nAfter');
+    check(orderedText(numberReload)===orderedText(numbered),'new ordered list differs after reload');
+    numbered.ctrl.close();numberReload.ctrl.close();
+    const list=await fixture('* Alpha\n* Beta');
+    list.focus(0);list.input().setSelectionRange(7,7);list.key('Enter');list.type('Gamma');
+    list.focus(1);list.input().blur();
+    await until(()=>[...list.d.querySelectorAll('ul>li')].map(n=>n.textContent).join('|')==='Alpha|Gamma|Beta','list continuation does not match saved markup');
+    const delta=await list.read();check(delta[0].text==='* Alpha\n\n* Gamma','list continuation source');
+    const reopened=await fixture(delta[0].text+'\n* Beta');
+    check([...reopened.d.querySelectorAll('ul>li')].map(n=>n.textContent).join('|')==='Alpha|Gamma|Beta','reopened list differs');
+    list.ctrl.close();reopened.ctrl.close();
+    ext.ctrl.close();
+    e.ctrl.close();styled.ctrl.close();x.ctrl.close();
+    document.querySelector('output').textContent='PASS';
+} catch(e){document.querySelector('output').textContent='FAIL: '+e.message;}
+</script>

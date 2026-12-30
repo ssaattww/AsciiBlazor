@@ -398,10 +398,49 @@ try {
     $save = Wait-Until -Description 'Pinned GitHub source ready for saving' -Condition { Get-PickerItem '文書末尾に引用を保存' }
     Assert-PreviewText @('public MainPage()') @()
     if ([IO.File]::ReadAllText($githubDoc) -cne $initial) { throw 'Preview changed the document before explicit save.' }
+    # An old quote preview is bound to the original source. Changing and saving the
+    # document invalidates it; preview again before appending to the new revision.
+    $heading = Wait-Until -Description 'Live title under the open quote panel' -Condition {
+        Find-RevealedName '見出し 1 行目' ([System.Windows.Automation.ControlType]::Group) $true
+    }
+    Click-VisibleButton $heading -Pointer
+    $rawTitle = Wait-Until -Description 'Title is editable during quote preview' -Condition { Get-PickerItem '要素の AsciiDoc 構文' $true }
+    $actualTitle = $rawTitle.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
+    if ($actualTitle -cne '= 公開コード引用の確認') { throw "Unexpected quote editor title: $actualTitle" }
+    Click-VisibleButton $rawTitle -Pointer
+    Send-OwnedMenuKey '{END}'
+    Send-OwnedMenuKey 'x'
+    $null = Wait-Until -Description 'Actual edited title before saving' -Condition {
+        $field = Get-PickerItem '要素の AsciiDoc 構文' $true
+        $field -and $field.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -ceq '= 公開コード引用の確認x'
+    }
+    Write-Host 'PASS: typed new title while quote preview was open.'
+    $null = Wait-Until -Description 'New title marks the document dirty' -Condition {
+        foreach ($root in @(Get-AppRoots)) {
+            $label = Find-DialogControl $root ([System.Windows.Automation.AutomationElement]::ClassNameProperty) 'document-name'
+            if (!$label -or $label.Current.IsOffscreen) { continue }
+            $name = Find-DialogControl $label ([System.Windows.Automation.AutomationElement]::NameProperty) 'github.adoc'
+            $marker = Find-DialogControl $label ([System.Windows.Automation.AutomationElement]::NameProperty) ' *'
+            if ($name -and $marker -and !$name.Current.IsOffscreen -and !$marker.Current.IsOffscreen) { return $true }
+        }
+    }
+    Open-MenuCommand 'ファイル' '文書を保存'
+    $initial = $initial.Replace('= 公開コード引用の確認', '= 公開コード引用の確認x')
+    $null = Wait-Until -Description 'Actual new source saved' -Condition { [IO.File]::ReadAllText($githubDoc) -ceq $initial }
+    $null = Wait-Until -Description 'Saving a new document revision discards stale quote preview' -Condition { !(Get-PickerItem '文書末尾に引用を保存') }
+    $urlField = Get-PickerItem 'GitHub ファイル URL' $true
+    if (!$urlField) {
+        Click-VisibleButton (Wait-Until -Description 'Quote module after document save' -Condition { Get-PickerItem 'GitHub からコードを引用' })
+        $urlField = Wait-Until -Description 'New quote URL field' -Condition { Get-PickerItem 'GitHub ファイル URL' $true }
+    }
+    $urlField.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($link)
+    Click-VisibleButton (Wait-PickerButton '引用をプレビュー')
+    $save = Wait-Until -Description 'Quoted source reviewed against the edited document' -Condition { Get-PickerItem '文書末尾に引用を保存' }
     Click-VisibleButton $save
     $null = Wait-Until -Description 'Quote appended' -Condition { Find-RevealedName '固定した引用を文書末尾に保存しました。' }
     $saved = [IO.File]::ReadAllText($githubDoc)
     $regex = 'include::https://raw\.githubusercontent\.com/ssaattww/AsciiBlazor/(?<sha>[0-9a-f]{40})/src/AsciiBlazor/MainPage\.xaml\.cs\[lines=7\]'
+    Assert-PreviewText @('公開コード引用の確認x', 'public MainPage()') @()
     if (!$saved.StartsWith($initial) -or $saved -cnotmatch $regex) { throw 'Missing fixed SHA or incorrect saved range.' }
     Write-Host "Saved main at $($Matches['sha']), lines=7."
     Use-FilePicker $second
@@ -792,105 +831,93 @@ try {
         Send-OwnedMenuKey '^a'
         Send-OwnedMenuKey $Keys
     }
-    # Same rendered element, source and helper: no separate whole-document editor.
+    # Open the file, click text in the document, and split at the caret without an edit/insert command.
     $syntaxPath = Join-Path $fixtures.FullName 'element-syntax.adoc'
-    $syntaxOriginal = "= Heading`r`n`r`nSame`n`nSame"
+    $syntaxOriginal = "= Heading`r`n`r`nLeftRight`n`nAfter"
     [IO.File]::WriteAllText($syntaxPath, $syntaxOriginal, $withBom)
     Use-FilePicker $syntaxPath
-    Open-MenuCommand '表示' '文書を直接編集'
-    Use-PickerItem '要素の構文を編集・追加'
-    Use-PickerItem '構文を編集：Heading（1 行目）'
-    $raw = Wait-Until -Description 'Title source in selected element' -Condition { Get-PickerItem '要素の AsciiDoc 構文' $true }
-    if ($raw.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -cne '= Heading') { throw 'Title markup is missing.' }
-    function Focus-ElementKind {
-        # UIA SetFocus on a WebView select alone can leave the native foreground
-        # empty. Activate our own textarea using the established checked pointer
-        # path, then use the user's Shift+Tab navigation to its adjacent helper.
-        $field = Wait-Until -Description 'Owned syntax textarea' -Condition { Get-PickerItem '要素の AsciiDoc 構文' $true }
-        Click-VisibleButton $field -Pointer
-        Send-OwnedMenuKey '+{TAB}'
-        $null = Wait-Until -Description 'Keyboard focus on the element kind helper' -Condition {
-            $kind = Find-RevealedName '要素の種類' ([System.Windows.Automation.ControlType]::ComboBox)
-            $kind -and $kind.Current.HasKeyboardFocus
+    function Select-LiveLine([string]$Label,[string]$Expected = '') {
+        $item=Wait-Until -Description $Label -Condition { Find-RevealedName $Label ([System.Windows.Automation.ControlType]::Group) $true }
+        Click-VisibleButton $item -Pointer
+        $null=Wait-Until -Description "Inline source focused in $Label" -Condition {
+            $current=Find-RevealedName $Label ([System.Windows.Automation.ControlType]::Group) $true
+            if (!$current) { return $false }
+            $input = Find-DialogControl $current ([System.Windows.Automation.AutomationElement]::NameProperty) '要素の AsciiDoc 構文'
+            if (!$input -or $input.Current.IsOffscreen -or $input.Current.ControlType -ne [System.Windows.Automation.ControlType]::Edit) { return $false }
+            $value=$input.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
+            if ($Expected -and $value -cne $Expected) { return $false }
+            return $true
         }
     }
-    Focus-ElementKind
-    Send-OwnedMenuKey '{HOME}'
-    Send-OwnedMenuKey '{DOWN 3}'
-    $null = Wait-Until -Description 'Heading helper preserves the title' -Condition {
-        (Get-PickerItem '要素の AsciiDoc 構文' $true).GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -ceq '== Heading'
-    }
-    $null = Assert-PreviewFillsWindow 'document-element-syntax' '文書の直接編集'
-    Use-PickerItem '適用'
-    $null = Wait-Until -Description 'Returned to the rendered elements' -Condition { !(Get-PickerItem '要素の AsciiDoc 構文' $true) }
-    Use-PickerItem '構文を編集：Same（5 行目）'
-    Set-PickerInput '要素の AsciiDoc 構文' '=== Details'
-    Use-PickerItem '適用'
-    $null = Wait-Until -Description 'Manual syntax applied to the chosen paragraph' -Condition { Get-PickerItem '構文を編集：Details（5 行目）' }
-    Use-PickerItem '構文を編集：Details（5 行目）'
-    Use-PickerItem 'この要素の前に追加'
-    Set-PickerInput '要素の AsciiDoc 構文' '* Inserted'
-    Use-PickerItem '適用'
-    $null = Wait-Until -Description 'Returned to the rendered elements' -Condition { !(Get-PickerItem '要素の AsciiDoc 構文' $true) }
-    Use-PickerItem '文書の末尾に要素を追加'
-    Focus-ElementKind
-    Send-OwnedMenuKey '{END}'
-    Send-OwnedMenuKey '{UP}'
-    $null = Wait-Until -Description 'GUI added an unordered-list template' -Condition {
-        (Get-PickerItem '要素の AsciiDoc 構文' $true).GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -ceq '* 項目'
-    }
-    Use-PickerItem '適用'
-    $null = Wait-Until -Description 'New list item applied' -Condition { !(Get-PickerItem '要素の AsciiDoc 構文' $true) }
-    Use-PickerItem '文書の末尾に要素を追加'
-    Set-PickerInput '要素の AsciiDoc 構文' 'Discard me'
-    Use-PickerItem '取消'
-    if ([IO.File]::ReadAllText($syntaxPath) -cne $syntaxOriginal) { throw 'Syntax input wrote to disk before Save.' }
+    Select-LiveLine '段落 3 行目'
+    Send-OwnedMenuKey '{HOME}{RIGHT 4}{ENTER}'
+    Send-OwnedMenuKey '^2'
+    Send-OwnedMenuKey '{END}!'
+    Select-LiveLine '見出し 1 行目'
+    $raw = Get-PickerItem '要素の AsciiDoc 構文' $true
+    if ($raw.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -cne '= Heading') { throw 'Live title lost its markup.' }
+    $null=Assert-PreviewFillsWindow 'document-element-syntax' '文書のプレビュー'
+    if ([IO.File]::ReadAllText($syntaxPath) -cne $syntaxOriginal) { throw 'Typing saved without a save command.' }
     Open-MenuCommand 'ファイル' '文書を保存'
-    $expectedSyntax = "== Heading`r`n`r`nSame`n`n* Inserted`r`n`r`n=== Details`r`n`r`n* 項目"
+    $expectedSyntax = "= Heading`r`n`r`nLeft`r`n`r`n== Right!`n`nAfter"
     $bytes = [byte[]]($withBom.GetPreamble() + $withBom.GetBytes($expectedSyntax))
-    $null = Wait-Until -Description 'Byte-exact syntax save' -Condition {
+    $null = Wait-Until -Description 'Caret edits preserved unchanged bytes' -Condition {
         [Convert]::ToBase64String([IO.File]::ReadAllBytes($syntaxPath)) -ceq [Convert]::ToBase64String($bytes)
     }
     Use-FilePicker $syntaxPath
-    Assert-PreviewText @('Heading','Same','Inserted','Details','項目') @('Discard me')
+    Assert-PreviewText @('Heading','Left','Right!','After') @('LeftRight')
     Open-MenuCommand 'ファイル' 'HTML として保存'
     $syntaxHtml = Join-Path $fixtures.FullName 'element-syntax-export.html'
     Set-PickerInput 'HTML の保存先' $syntaxHtml
     Use-PickerItem 'この場所に HTML を保存'
-    $null = Wait-Until -Description 'Reopened document has real headings and list items' -Condition {
-        if (!(Test-Path -LiteralPath $syntaxHtml)) { return $false }
-        $rendered = [IO.File]::ReadAllText($syntaxHtml)
-        $rendered -match '<h2>Heading</h2>' -and $rendered -match '<h3>Details</h3>' -and
-            $rendered -match '(?s)<li>\s*(?:<p>)?Inserted' -and $rendered -match '(?s)<li>\s*(?:<p>)?項目'
+    $null = Wait-Until -Description 'Reopened HTML contains a real heading and no live controls' -Condition {
+        if (!(Test-Path -LiteralPath $syntaxHtml)) {return $false}
+        $rendered=[IO.File]::ReadAllText($syntaxHtml)
+        $rendered -match '<h2>Right!</h2>' -and $rendered -notmatch 'live-input|data-live|textarea'
     }
-    Write-Host 'PASS: selected title markup, heading helper, raw insertion before repeated paragraph, cancellation, byte-exact save, reopened preview.'
+    # An auxiliary panel is not an editing mode: closing it must return directly to the document.
+    Open-MenuCommand 'ファイル' 'HTML として保存'
+    Use-PickerItem '保存を取り消す'
+    Select-LiveLine '見出し 1 行目'
+    Send-OwnedMenuKey '{END}a^s'
+    $null = Wait-Until -Description 'Continued writing directly after canceled export' -Condition {
+        [IO.File]::ReadAllText($syntaxPath).StartsWith('= Headinga')
+    }
+    Open-MenuCommand '挿入' 'コード引用'
+    Use-PickerItem 'パネルを閉じる'
+    Select-LiveLine '見出し 1 行目'
+    Send-OwnedMenuKey '{END}b^s'
+    $null = Wait-Until -Description 'Continued writing directly after canceled quote' -Condition {
+        [IO.File]::ReadAllText($syntaxPath).StartsWith('= Headingab')
+    }
+    Write-Host 'PASS: on-open editing, caret split, heading shortcut, blur, unchanged neighbors, BOM, save, reopen and safe export.'
 
     foreach ($kind in @('paragraph','list')) {
         $boundaryPath = Join-Path $fixtures.FullName "syntax-boundary-$kind.adoc"
         $boundaryOriginal = "= Title`r`n`r`n== Section`nBody"
         [IO.File]::WriteAllText($boundaryPath, $boundaryOriginal, $withBom)
         Use-FilePicker $boundaryPath
-        Open-MenuCommand '表示' '文書を直接編集'
-        Use-PickerItem '要素の構文を編集・追加'
-        Use-PickerItem '構文を編集：Section（3 行目）'
-        Focus-ElementKind
-        if ($kind -eq 'paragraph') {
-            Send-OwnedMenuKey '{HOME}'
-            Send-OwnedMenuKey '{DOWN}'
-            $replacement = 'Section'
-        } else {
-            Send-OwnedMenuKey '{END}'
-            Send-OwnedMenuKey '{UP}'
-            $replacement = '* Section'
+        Select-LiveLine '見出し 3 行目'
+        Send-OwnedMenuKey '+{F10}'
+        $choice = if ($kind -eq 'paragraph') { '段落' } else { '箇条書き' }
+        $option = Wait-Until -Description "Inline $choice option" -Condition {
+            Find-RevealedName $choice ([System.Windows.Automation.ControlType]::ListItem) $true
         }
+        Click-VisibleButton $option -Pointer
+        $replacement = if ($kind -eq 'paragraph') { 'Section' } else { '* Section' }
         $null = Wait-Until -Description "GUI replaced heading with $kind" -Condition {
             (Get-PickerItem '要素の AsciiDoc 構文' $true).GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -ceq $replacement
         }
-        Use-PickerItem '適用'
-        $null = Wait-Until -Description 'Adjacent body remains independently editable after syntax change' -Condition { Get-PickerItem '構文を編集：Body（5 行目）' }
+        Select-LiveLine '段落 4 行目' 'Body'
+        Send-OwnedMenuKey '{END}'
+        Send-OwnedMenuKey '!'
+        $null = Wait-Until -Description 'Adjacent Body edited without leaving the document' -Condition {
+            $raw=Get-PickerItem '要素の AsciiDoc 構文' $true
+            $raw -and $raw.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -ceq 'Body!'
+        }
         if ([IO.File]::ReadAllText($boundaryPath) -cne $boundaryOriginal) { throw 'Boundary replacement wrote before Save.' }
         Open-MenuCommand 'ファイル' '文書を保存'
-        $expectedBoundary = "= Title`r`n`r`n$replacement`n`r`nBody"
+        $expectedBoundary = "= Title`r`n`r`n$replacement`n`r`nBody!"
         $boundaryBytes = [byte[]]($withBom.GetPreamble() + $withBom.GetBytes($expectedBoundary))
         $null = Wait-Until -Description 'Boundary replacement preserves other bytes' -Condition {
             [Convert]::ToBase64String([IO.File]::ReadAllBytes($boundaryPath)) -ceq [Convert]::ToBase64String($boundaryBytes)
@@ -903,13 +930,12 @@ try {
         $null = Wait-Until -Description "Reopened $kind and Body are separate blocks" -Condition {
             if (!(Test-Path -LiteralPath $boundaryHtml)) { return $false }
             $rendered = [IO.File]::ReadAllText($boundaryHtml)
-            $rendered -match '<p>Body</p>' -and $(if ($kind -eq 'list') {
+            $rendered -match '<p>Body!</p>' -and $(if ($kind -eq 'list') {
                 $rendered -match '(?s)<li>\s*<p>Section</p>\s*</li>'
             } else { $rendered -match '<p>Section</p>' })
         }
-        Open-MenuCommand '表示' '文書を直接編集'
-        Use-PickerItem '要素の構文を編集・追加'
-        $null = Wait-Until -Description 'Independent Body remains editable after reopen' -Condition { Get-PickerItem '構文を編集：Body（5 行目）' }
+        Select-LiveLine '段落 5 行目' 'Body!'
+        Send-OwnedMenuKey '{ESC}'
     }
     Write-Host 'PASS: GUI heading-to-paragraph/list changes preserve independent adjacent Body after saving and reopening.'
 
@@ -917,7 +943,7 @@ try {
     $structured = "= Direct edit`r`n`r`n[cols=`"1,1,1`"]`n|===`n| Same  | Same | Same`r`n|===`r`n`r`n[quote,Author]`n____`nOriginal quote`n____`r`n"
     [IO.File]::WriteAllText($structuredPath, $structured, $withBom)
     Use-FilePicker $structuredPath
-    Open-MenuCommand '表示' '文書を直接編集'
+    Open-MenuCommand '表示' '一行テキスト編集'
     Edit-RenderedLine '表のセル 5 行目 1 番目' 'Canceled cell'
     Send-OwnedMenuKey '{ESC}'
     Edit-RenderedLine '表のセル 5 行目 2 番目' 'Updated cell'
@@ -962,7 +988,7 @@ try {
     [IO.File]::WriteAllText($visualDoc,$original,$withBom)
     $before = (Get-FileHash -LiteralPath $visualDoc).Hash
     Use-FilePicker $visualDoc
-    Open-MenuCommand '表示' '文書を直接編集'
+    Open-MenuCommand '表示' '一行テキスト編集'
     Edit-RenderedLine '見出し 1 行目' 'New heading'
     # Request native close immediately, without first waiting for the dirty indicator.
     $null = $process.CloseMainWindow()
@@ -977,7 +1003,7 @@ try {
     $expected = $original.Replace('= Heading','= New heading').Replace("Same text`r`n`r`n== Section","New paragraph`r`n`r`n== Section")
     $source = Wait-Until -Description 'Immediate visual edit reached source' -Condition { Get-PickerItem 'AsciiDoc ソース' $true }
     if ($source.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -cne $expected.Replace("`r`n","`n")) { throw 'Heading, paragraph, canceled edit or untouched source did not round-trip.' }
-    Open-MenuCommand '表示' '文書を直接編集'
+    Open-MenuCommand '表示' '一行テキスト編集'
     Edit-RenderedLine '見出し 7 行目' 'Edited section'
     Open-MenuCommand 'ファイル' '文書を保存'
     $null = Wait-Until -Description 'Actual visual save' -Condition { Find-RevealedName '文書を保存しました。' }
@@ -986,7 +1012,7 @@ try {
     if ([Convert]::ToBase64String([IO.File]::ReadAllBytes($visualDoc)) -cne [Convert]::ToBase64String($bytes)) { throw 'Visual save changed unexpected BOM, CRLF, LF, syntax or a repeated paragraph.' }
     Use-FilePicker $visualDoc
     Assert-PreviewText @('New heading','New paragraph','Edited section','Same text') @('Canceled')
-    Open-MenuCommand '表示' '文書を直接編集'
+    Open-MenuCommand '表示' '一行テキスト編集'
     Edit-RenderedLine '段落 3 行目' 'First draft'
     [IO.File]::WriteAllText($visualDoc,'= Changed externally',$withBom)
     Open-MenuCommand 'ファイル' '文書を保存'
