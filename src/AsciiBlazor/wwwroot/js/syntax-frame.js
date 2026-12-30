@@ -131,12 +131,24 @@ export function syntaxFrame({headerLine, empty}) {
     function finish() {
         if (!active) return;
         const {block,input}=active; block.raw=input.value;
+        const selection=getSelection();
+        const anchor=selection&&!selection.isCollapsed ? point(selection.anchorNode,selection.anchorOffset) : null;
+        const focus=anchor ? point(selection.focusNode,selection.focusOffset) : null;
         active=null; off(); paint(block);
         // An empty, newly split paragraph is only a caret position until the user types.
         if ((!block.raw || block.raw===block.placeholder) && block.group.blocks.length>1) {
             block.group.blocks.splice(block.group.blocks.indexOf(block),1);block.el.remove();
         }
-        layoutLists();dirty();
+        layoutLists();
+        // Moving blocks into a list can invalidate the DOM Range of a drag in a
+        // different block. Restore that selection by its original text offsets.
+        if(anchor&&focus&&anchor.b!==block&&focus.b!==block&&anchor.b.el.isConnected&&focus.b.el.isConnected){
+            selection.setBaseAndExtent(...domPoint(anchor.b,anchor.pos),...domPoint(focus.b,focus.pos));
+        }
+        dirty();
+    }
+    function finishUnfocused(){
+        if(active&&!composing&&!pointerTransfer&&!active.block.el.contains(document.activeElement))finish();
     }
     function snapshot(g) {return g.blocks.map(b=>b.raw);}
     function remember(changes,index,caret) {
@@ -251,7 +263,7 @@ export function syntaxFrame({headerLine, empty}) {
             composing=false;b.raw=input.value;
             if(compositionStart)record(b.group,compositionStart,snapshot(b.group),b.group.blocks.indexOf(b),input.selectionStart);
             compositionStart=null;dirty();
-            if (!pointerTransfer && !b.el.contains(document.activeElement)) finish();
+            finishUnfocused();
         });
         input.addEventListener('input',()=>{
             const old=snapshot(b.group); b.raw=input.value;
@@ -259,7 +271,7 @@ export function syntaxFrame({headerLine, empty}) {
             grow(input);dirty();
         });
         function depart(){
-            queueMicrotask(()=>{if(active?.block===b && !composing && !pointerTransfer && !b.el.contains(document.activeElement))finish();});
+            queueMicrotask(()=>{if(active?.block===b)finishUnfocused();});
         }
         input.addEventListener('blur',depart);
         input.addEventListener('keydown',e=>{
@@ -326,7 +338,7 @@ export function syntaxFrame({headerLine, empty}) {
         active.block.el.append(sel);sel.focus();
         sel.addEventListener('change',()=>changeKind(sel.value));
         sel.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();active.input.focus();off();}});
-        sel.addEventListener('blur',()=>queueMicrotask(()=>{if(helper!==sel)return;off();if(active&&!pointerTransfer&&!active.block.el.contains(document.activeElement))finish();}));
+        sel.addEventListener('blur',()=>queueMicrotask(()=>{if(helper!==sel)return;off();finishUnfocused();}));
     }
     const controls=[...document.querySelectorAll('[data-edit-line]')];
     // Asciidoctor wraps paragraphs and lists in separate anonymous divs. Flatten
@@ -402,26 +414,28 @@ export function syntaxFrame({headerLine, empty}) {
         if(key==='z'||key==='y'){e.preventDefault();history(key==='y'||e.shiftKey);}
         if(key==='s'){e.preventDefault();port?.postMessage('save-document');}
     });
-    // Native pointerdown transfers focus before pointerup/click. Rendering the
-    // old block on blur can shift the clicked block out from under the pointer.
+    // A pointer gesture moves focus before its click/contextmenu is dispatched.
+    // Hold the old layout for any button, until the activation is handled or the
+    // gesture ends. Keyboard focus and leaving the window need no such hold.
     document.addEventListener('pointerdown',e=>{
-        pointerTransfer=e.button===0 && !!active && !active.block.el.contains(e.target) ? {} : false;
+        pointerTransfer=active&&!active.block.el.contains(e.target)?{}:false;
     },true);
+    function releasePointer(){
+        pointerTransfer=false;
+        finishUnfocused();
+    }
     function completePointer(){
         if(!pointerTransfer)return;
         const transfer=pointerTransfer;
-        // The destination's click handler gets first chance to select its caret.
-        setTimeout(()=>{
-            if(pointerTransfer!==transfer)return;
-            pointerTransfer=false;
-            if(active&&!composing&&!active.block.el.contains(document.activeElement))finish();
-        },0);
+        // The browser dispatches click/contextmenu around pointerup; let the
+        // destination consume that activation before painting the old block.
+        setTimeout(()=>{if(pointerTransfer===transfer)releasePointer();},0);
     }
-    window.addEventListener('pointerup',completePointer);
-    window.addEventListener('pointercancel',completePointer);
-    // Releasing over another frame does not deliver pointerup here. Once the
-    // pointer leaves this document there is no local click to wait for.
+    for(const event of ['click','contextmenu','auxclick','pointerup','pointercancel'])
+        window.addEventListener(event,completePointer);
+    // Releasing over another frame does not deliver pointerup here.
     window.addEventListener('pointerout',e=>{if(!e.relatedTarget)completePointer();});
+    document.addEventListener('keydown',()=>{if(pointerTransfer)releasePointer();},true);
     window.addEventListener('blur',()=>{pointerTransfer=false;if (!composing && active) finish();});
     window.addEventListener('message',function connect(e){
         if(e.source!==parent||e.data!=='ascii-visual-connect'||!e.ports[0])return;

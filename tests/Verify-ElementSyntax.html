@@ -155,6 +155,56 @@ try {
             'pointer transfer or keyboard blur lost text');
         boundary.ctrl.close();
     }
+    // Context menu dispatch occurs on press on some platforms, on release on others.
+    for(const menuOnPress of [true,false]){
+        const right=await fixture('= Title\n\n== Section\nBody');
+        right.focus(2);right.input().select();right.type('Section');
+        const target=right.at(3), bounds=target.getBoundingClientRect();
+        const args={clientX:bounds.x+bounds.width/2,clientY:bounds.y+bounds.height/2,button:2,bubbles:true};
+        target.dispatchEvent(new PointerEvent('pointerdown',args));target.focus();await wait(10);
+        check(right.d.elementFromPoint(args.clientX,args.clientY)?.closest('[data-live-line]')===target,'right press moved the target');
+        if(!menuOnPress)target.dispatchEvent(new PointerEvent('pointerup',args));
+        target.dispatchEvent(new MouseEvent('contextmenu',args));
+        if(menuOnPress)target.dispatchEvent(new PointerEvent('pointerup',args));
+        await wait(0);check(right.input()?.value==='Body'&&right.d.querySelector('select'),'right activation selected another block');
+        right.ctrl.close();
+    }
+    // The middle button has no edit command: completing or abandoning it must
+    // clear the old textarea rather than leaving the document suspended.
+    for(const completion of ['pointerup','pointercancel','keyboard']){
+        const middle=await fixture('= Title\n\n== Section\nBody');
+        middle.focus(2);middle.input().select();middle.type('Section');
+        const target=middle.at(3), args={button:1,bubbles:true};
+        target.dispatchEvent(new PointerEvent('pointerdown',args));target.focus();await wait(10);
+        check(middle.input()?.value==='Section','middle gesture did not hold layout');
+        if(completion==='keyboard')middle.key('Tab');
+        else target.dispatchEvent(new PointerEvent(completion,args));
+        await until(()=>!middle.input(),'nonediting gesture left the old field open');
+        check(middle.at(2).querySelector('p')?.textContent==='Section','nonediting gesture lost input');
+        middle.ctrl.close();
+    }
+    for(const [sourceKind,newKind] of [['== ','* '],['* ','']]){
+        for(const backwards of [false,true]){
+            const drag=await fixture('= Title\n\n'+sourceKind+'Section\n\nAlpha\n\nBeta');
+            drag.focus(2);drag.key('ContextMenu');
+            const listChoice=drag.d.querySelector('select');listChoice.value=newKind;listChoice.dispatchEvent(new Event('change'));
+            const begin=drag.at(4),end=drag.at(6),start=backwards?end:begin,stop=backwards?begin:end;
+            start.dispatchEvent(new PointerEvent('pointerdown',{button:0,bubbles:true}));start.focus();await wait(0);
+            const selectedText=drag.d.getSelection(),alpha=begin.querySelector('p').firstChild,beta=end.querySelector('p').firstChild;
+            selectedText.setBaseAndExtent(backwards?beta:alpha,backwards?2:1,backwards?alpha:beta,backwards?1:2);
+            const selectedBefore=selectedText.toString();
+            stop.dispatchEvent(new PointerEvent('pointerup',{button:0,bubbles:true}));await wait(10);
+            check(selectedText.toString()===selectedBefore&&selectedText.anchorNode.parentElement.closest('[data-live-line]')===start,
+                'list relayout discarded or reversed a drag in different blocks');
+            drag.d.body.dispatchEvent(new KeyboardEvent('keydown',{key:'X',bubbles:true,cancelable:true}));
+            check(drag.input()?.value==='AXta','retained selection did not accept replacement');
+            const applied=await drag.read();
+            check(applied.some(e=>e.line===2&&e.text===newKind+'Section')&&applied.some(e=>e.line===4&&e.text==='AXta')&&
+                applied.some(e=>e.line===6&&e.operation==='join'),'wrong selection replacement source');
+            drag.key('z',{ctrlKey:true});check(drag.at(6)?.textContent==='Beta','undo lost original paragraph');
+            drag.ctrl.close();
+        }
+    }
     const leaving=await fixture('= Title\n\n== Section\nBody');
     leaving.focus(2);leaving.input().select();leaving.type('Section');
     const body=leaving.at(3);

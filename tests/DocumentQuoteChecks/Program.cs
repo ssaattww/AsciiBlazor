@@ -179,5 +179,7 @@ VerifyLiveList(". Alpha\n. Beta\n\nAfter","== Alpha\n\n. Beta\n\nAfter",new Visu
 VerifyLiveList(". Alpha\n. Beta\n\nAfter",". Alpha\n\n== Beta\n\nAfter",new VisualTextEdit(1,"== Beta",Operation:"replace"));
 VerifyLiveList(". Alpha\n. Beta\n\nAfter",". Alpha\n\nNew\n\n. Beta\n\nAfter",new VisualTextEdit(0,". Alpha\n\nNew",Operation:"replace"));
 VerifyLiveList(". Alpha\n. Beta","* Alpha\n* Beta",new VisualTextEdit(0,"* Alpha",Operation:"replace"),new VisualTextEdit(1,"* Beta",Operation:"replace"));
-Console.WriteLine("PASS: twelve adjacent list operations produce independent source blocks.");
+VerifyLiveList("== Section\n\nAlpha\n\nBeta","* Section\n\nAXta",new VisualTextEdit(0,"* Section",Operation:"replace"),new VisualTextEdit(2,"AXta",Operation:"replace"),new VisualTextEdit(4,"",Operation:"join"));
+VerifyLiveList("* Section\n\nAlpha\n\nBeta","Section\n\nAXta",new VisualTextEdit(0,"Section",Operation:"replace"),new VisualTextEdit(2,"AXta",Operation:"replace"),new VisualTextEdit(4,"",Operation:"join"));
+Console.WriteLine("PASS: fourteen adjacent list and selection operations produce independent source blocks.");
 Console.WriteLine("PASS: heading-to-paragraph/list replacement preserves adjacent body and mixed newlines.");
