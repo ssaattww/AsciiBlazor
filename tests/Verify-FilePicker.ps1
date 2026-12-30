@@ -398,10 +398,31 @@ try {
     $save = Wait-Until -Description 'Pinned GitHub source ready for saving' -Condition { Get-PickerItem '文書末尾に引用を保存' }
     Assert-PreviewText @('public MainPage()') @()
     if ([IO.File]::ReadAllText($githubDoc) -cne $initial) { throw 'Preview changed the document before explicit save.' }
+    # An old quote preview is bound to the original source. Changing and saving the
+    # document invalidates it; preview again before appending to the new revision.
+    $heading = Wait-Until -Description 'Live title under the open quote panel' -Condition {
+        Find-RevealedName '見出し 1 行目' ([System.Windows.Automation.ControlType]::Group) $true
+    }
+    Click-VisibleButton $heading -Pointer
+    $null = Wait-Until -Description 'Title is editable during quote preview' -Condition { Get-PickerItem '要素の AsciiDoc 構文' $true }
+    Send-OwnedMenuKey '{END}x^s'
+    $initial = $initial.Replace('= 公開コード引用の確認', '= 公開コード引用の確認x')
+    $null = Wait-Until -Description 'Saving a new document revision discards stale quote preview' -Condition {
+        [IO.File]::ReadAllText($githubDoc) -ceq $initial -and !(Get-PickerItem '文書末尾に引用を保存')
+    }
+    $urlField = Get-PickerItem 'GitHub ファイル URL' $true
+    if (!$urlField) {
+        Click-VisibleButton (Wait-Until -Description 'Quote module after document save' -Condition { Get-PickerItem 'GitHub からコードを引用' })
+        $urlField = Wait-Until -Description 'New quote URL field' -Condition { Get-PickerItem 'GitHub ファイル URL' $true }
+    }
+    $urlField.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($link)
+    Click-VisibleButton (Wait-PickerButton '引用をプレビュー')
+    $save = Wait-Until -Description 'Quoted source reviewed against the edited document' -Condition { Get-PickerItem '文書末尾に引用を保存' }
     Click-VisibleButton $save
     $null = Wait-Until -Description 'Quote appended' -Condition { Find-RevealedName '固定した引用を文書末尾に保存しました。' }
     $saved = [IO.File]::ReadAllText($githubDoc)
     $regex = 'include::https://raw\.githubusercontent\.com/ssaattww/AsciiBlazor/(?<sha>[0-9a-f]{40})/src/AsciiBlazor/MainPage\.xaml\.cs\[lines=7\]'
+    Assert-PreviewText @('公開コード引用の確認x', 'public MainPage()') @()
     if (!$saved.StartsWith($initial) -or $saved -cnotmatch $regex) { throw 'Missing fixed SHA or incorrect saved range.' }
     Write-Host "Saved main at $($Matches['sha']), lines=7."
     Use-FilePicker $second
@@ -844,6 +865,47 @@ try {
         [IO.File]::ReadAllText($syntaxPath).StartsWith('= Headingab')
     }
     Write-Host 'PASS: on-open editing, caret split, heading shortcut, blur, unchanged neighbors, BOM, save, reopen and safe export.'
+
+    foreach ($kind in @('paragraph','list')) {
+        $boundaryPath = Join-Path $fixtures.FullName "syntax-boundary-$kind.adoc"
+        $boundaryOriginal = "= Title`r`n`r`n== Section`nBody"
+        [IO.File]::WriteAllText($boundaryPath, $boundaryOriginal, $withBom)
+        Use-FilePicker $boundaryPath
+        Select-LiveLine '見出し 3 行目'
+        Send-OwnedMenuKey '+{F10}'
+        $choice = if ($kind -eq 'paragraph') { '段落' } else { '箇条書き' }
+        $option = Wait-Until -Description "Inline $choice option" -Condition {
+            Find-RevealedName $choice ([System.Windows.Automation.ControlType]::ListItem) $true
+        }
+        Click-VisibleButton $option -Pointer
+        $replacement = if ($kind -eq 'paragraph') { 'Section' } else { '* Section' }
+        $null = Wait-Until -Description "GUI replaced heading with $kind" -Condition {
+            (Get-PickerItem '要素の AsciiDoc 構文' $true).GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -ceq $replacement
+        }
+        Select-LiveLine '段落 4 行目'
+        if ([IO.File]::ReadAllText($boundaryPath) -cne $boundaryOriginal) { throw 'Boundary replacement wrote before Save.' }
+        Open-MenuCommand 'ファイル' '文書を保存'
+        $expectedBoundary = "= Title`r`n`r`n$replacement`n`r`nBody"
+        $boundaryBytes = [byte[]]($withBom.GetPreamble() + $withBom.GetBytes($expectedBoundary))
+        $null = Wait-Until -Description 'Boundary replacement preserves other bytes' -Condition {
+            [Convert]::ToBase64String([IO.File]::ReadAllBytes($boundaryPath)) -ceq [Convert]::ToBase64String($boundaryBytes)
+        }
+        Use-FilePicker $boundaryPath
+        Open-MenuCommand 'ファイル' 'HTML として保存'
+        $boundaryHtml = Join-Path $fixtures.FullName "syntax-boundary-$kind.html"
+        Set-PickerInput 'HTML の保存先' $boundaryHtml
+        Use-PickerItem 'この場所に HTML を保存'
+        $null = Wait-Until -Description "Reopened $kind and Body are separate blocks" -Condition {
+            if (!(Test-Path -LiteralPath $boundaryHtml)) { return $false }
+            $rendered = [IO.File]::ReadAllText($boundaryHtml)
+            $rendered -match '<p>Body</p>' -and $(if ($kind -eq 'list') {
+                $rendered -match '(?s)<li>\s*<p>Section</p>\s*</li>'
+            } else { $rendered -match '<p>Section</p>' })
+        }
+        Select-LiveLine '段落 5 行目'
+        Send-OwnedMenuKey '{ESC}'
+    }
+    Write-Host 'PASS: GUI heading-to-paragraph/list changes preserve independent adjacent Body after saving and reopening.'
 
     $structuredPath = Join-Path $fixtures.FullName 'visual-table-quote.adoc'
     $structured = "= Direct edit`r`n`r`n[cols=`"1,1,1`"]`n|===`n| Same  | Same | Same`r`n|===`r`n`r`n[quote,Author]`n____`nOriginal quote`n____`r`n"

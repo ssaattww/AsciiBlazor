@@ -26,6 +26,10 @@ export function syntaxFrame({headerLine, empty}) {
         return g.tail ? '文書末尾の入力位置' : (names[g.kind]||'本文')+' '+(g.line+1)+' 行目'+(g.part?' '+g.part+' 番目':'');
     }
     function paint(b) {
+        paintContent(b);
+        if(b.el.parentElement?.tagName==='LI')b.el.parentElement.setAttribute('aria-label',b.el.textContent);
+    }
+    function paintContent(b) {
         const g=b.group, host=b.el;
         if(g.cell)g.cell.setAttribute('aria-label',b.raw);
         host.replaceChildren();
@@ -104,6 +108,20 @@ export function syntaxFrame({headerLine, empty}) {
     // A new list item is a sibling, not a second paragraph in the old <li>. A change of kind
     // breaks the list into runs, keeping the authored list attributes on runs of the same type.
     function layoutLists() {
+        // Source paragraphs can become list items too. Group adjacent writable siblings
+        // so numbering continues across an Enter split or two neighboring source slots.
+        for(let i=0;i<groups.length;i++){
+            const g=groups[i];
+            if(g.region || g.literal || g.kind==='item' || !g.blocks.some(b=>/^[*.] /.test(b.raw)))continue;
+            const eligible=h=>h&&!h.region&&!h.literal&&h.kind!=='item'&&h.anchor.parentNode===g.anchor.parentNode;
+            let a=i,z=i;
+            while(groups[a].joinBefore && eligible(groups[a-1]))a--;
+            while(groups[z+1]?.joinBefore && eligible(groups[z+1]))z++;
+            const region={el:document.createElement('div'),groups:groups.slice(a,z+1),template:null};
+            region.groups[0].anchor.before(region.el);
+            for(const h of region.groups)h.region=region;
+            listRegions.push(region);
+        }
         for(const region of listRegions){
             const key=region.groups.flatMap(g=>g.blocks.map(b=>b.id+':'+(b.raw.match(/^[*.] /)?.[0]||''))).join(',');
             if(region.layout===key)continue;
@@ -115,10 +133,10 @@ export function syntaxFrame({headerLine, empty}) {
                     const next=b.raw.startsWith('* ')?'UL':b.raw.startsWith('. ')?'OL':'';
                     if(!next){type='';current=null;fragment.append(b.el);continue;}
                     if(next!==type){
-                        current=next===region.template.tagName?region.template.cloneNode(false):document.createElement(next);
+                        current=next===region.template?.tagName?region.template.cloneNode(false):document.createElement(next);
                         fragment.append(current);type=next;
                     }
-                    const li=document.createElement('li');li.append(b.el);current.append(li);
+                    const li=document.createElement('li');li.append(b.el);li.setAttribute('aria-label',b.el.textContent);current.append(li);
                 }
             }
             region.el.replaceChildren(fragment);region.layout=key;
@@ -188,6 +206,31 @@ export function syntaxFrame({headerLine, empty}) {
         if(!b)return null;
         const range=document.createRange();range.selectNodeContents(el);range.setEnd(node,offset);
         return {b,pos:rawOffset(b,range.toString().length)};
+    }
+    function domPoint(b,pos) {
+        const walker=document.createTreeWalker(b.el,NodeFilter.SHOW_TEXT);
+        let n, last, prior=0;
+        while((n=walker.nextNode())){
+            last=n;
+            const limit=prior+n.length;
+            if(rawOffset(b,limit)>=pos){
+                let lo=prior,hi=limit;
+                while(lo<hi){const mid=(lo+hi)>>>1;if(rawOffset(b,mid)<pos)lo=mid+1;else hi=mid;}
+                return [n,lo-prior];
+            }
+            prior=limit;
+        }
+        return last?[last,last.length]:[b.el,0];
+    }
+    // A textarea owns selection inside one block. Crossing its edge transfers that
+    // selection to the rendered document so the next edit spans the actual paragraphs.
+    function extendFromEditor(b,input,next,dir) {
+        if(!next || !(dir>0?between(b,next):between(next,b)))return false;
+        const anchor=input.selectionDirection==='backward'?input.selectionEnd:input.selectionStart;
+        finish();
+        const [node,offset]=domPoint(b,anchor),[end,pos]=domPoint(next,dir>0?0:next.raw.length);
+        getSelection().setBaseAndExtent(node,offset,end,pos);
+        return true;
     }
     function selected() {
         const sel=getSelection();if (!sel?.rangeCount||sel.isCollapsed||active)return null;
@@ -259,6 +302,13 @@ export function syntaxFrame({headerLine, empty}) {
             }
             const all=ordered(), idx=all.indexOf(b);
             const back=start===0&&end===0, forward=start===input.value.length&&start===end;
+            if(e.shiftKey && !e.ctrlKey && !e.metaKey && (e.key==='ArrowLeft'||e.key==='ArrowRight')){
+                const dir=e.key==='ArrowLeft'?-1:1;
+                const tip=input.selectionDirection==='backward'?start:end;
+                if((dir<0?tip===0:tip===input.value.length) && extendFromEditor(b,input,all[idx+dir],dir)){
+                    e.preventDefault();return;
+                }
+            }
             if(!e.shiftKey && (e.key==='Backspace'&&back || e.key==='Delete'&&forward)){
                 const left=e.key==='Backspace'?all[idx-1]:b,right=e.key==='Backspace'?b:all[idx+1];
                 if(left&&right && replaceRange(left,left.raw.length,right,(parts(right.raw)[1]||'').length,'')){e.preventDefault();return;}
@@ -310,8 +360,15 @@ export function syntaxFrame({headerLine, empty}) {
     for(const [list,region] of lists)if(region)list.remove();
     const tail=document.body.appendChild(document.createElement('p'));register(tail,true);
     document.addEventListener('keydown',e=>{
-        if(composing||e.isComposing)return;
+        if(e.defaultPrevented || composing||e.isComposing)return;
         if(!(e.ctrlKey||e.metaKey)){
+            if(e.shiftKey && (e.key==='ArrowLeft'||e.key==='ArrowRight') && selected()){
+                const sel=getSelection(), old=[sel.anchorNode,sel.anchorOffset,sel.focusNode,sel.focusOffset];
+                sel.modify('extend',e.key==='ArrowLeft'?'backward':'forward','character');
+                const span=selected();
+                if(span && !between(span[0],span[2]) || !sel.isCollapsed && !span)sel.setBaseAndExtent(...old);
+                e.preventDefault();return;
+            }
             if(!e.altKey && (e.key==='Backspace'||e.key==='Delete'||e.key.length===1) &&
                 replaceSelection(e.key.length===1?e.key:''))e.preventDefault();
             return;

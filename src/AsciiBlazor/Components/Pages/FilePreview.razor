@@ -157,7 +157,7 @@ else if (preview is not null)
     private string path = "";
     private int documentGeneration;
     private string? notice, preview;
-    private sealed record Draft(QuoteRequest Quote, string Suffix, string Html, string Excerpt, bool RequiresWarning, VisualDocument? Visual);
+    private sealed record Draft(string Source, QuoteRequest Quote, string Suffix, string Html, string Excerpt, bool RequiresWarning, VisualDocument? Visual);
     private Draft? draft;
 
     private void ShowPanel(Panel target)
@@ -319,6 +319,7 @@ else if (preview is not null)
             var live = syntaxMode && visual is not null;
             var rendered = await RenderAsync(path, buffer.Current, visualEditing: live, syntax: live);
             await buffer.SaveAsync(path);
+            draft = null; // Previously rendered quotes belong to the source they previewed.
             await LeaveVisualAsync();
             (preview, quoteCount, requiresExportWarning) = (rendered.Html, rendered.Count, rendered.RequiresWarning);
             if (live) StartLive(rendered.Visual!, buffer.Current);
@@ -341,11 +342,12 @@ else if (preview is not null)
         try
         {
             StateHasChanged();
+            var source = buffer.Current;
             var quote = await resolve();
-            var suffix = DocumentAppend.Block(quote, buffer.Current);
+            var suffix = DocumentAppend.Block(quote, source);
             var live = syntaxMode && visual is not null;
-            var rendered = await RenderAsync(path, buffer.Current + suffix, quote, visualEditing: live, syntax: live);
-            draft = new(quote, suffix, rendered.Html, rendered.Excerpt!, rendered.RequiresWarning, rendered.Visual);
+            var rendered = await RenderAsync(path, source + suffix, quote, visualEditing: live, syntax: live);
+            draft = new(source, quote, suffix, rendered.Html, rendered.Excerpt!, rendered.RequiresWarning, rendered.Visual);
         }
         catch (InvalidDataException ex) { notice = ex.Message; }
         catch (DecoderFallbackException) { notice = "引用元は UTF-8 のテキストを指定してください。"; }
@@ -359,7 +361,13 @@ else if (preview is not null)
     private async Task SaveQuoteAsync()
     {
         if (busy || draft is not { } savedDraft || buffer is not { } savedBuffer || editing || Dirty || !await ReadVisualAsync()) return;
-        if (savedBuffer.IsDirty) { await ResumeVisualAsync(); return; }
+        if (savedBuffer.IsDirty || savedBuffer.Current != savedDraft.Source)
+        {
+            draft = null;
+            notice = "本文を保存してから、引用をもう一度プレビューしてください。";
+            await ResumeVisualAsync();
+            return;
+        }
         busy = true;
         try
         {
