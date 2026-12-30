@@ -23,6 +23,8 @@ internal static class ElementSyntax
         }
         int BodyStart() => bodyStartLine is { } line ? LineOffset(line) :
             throw new InvalidDataException("ヘッダーと本文の区切りを確認できません。ソース表示で追加してください。");
+        if (edit.Operation != "code" && raw.ReplaceLineEndings("\n").Contains("\n= ", StringComparison.Ordinal))
+            throw new InvalidDataException("文書の題名は先頭に一つ置きます。本文では == で節見出しを指定してください。");
         var title = raw.StartsWith("= ", StringComparison.Ordinal);
         int start, end;
         switch (edit.Operation)

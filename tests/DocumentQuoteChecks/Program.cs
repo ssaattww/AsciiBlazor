@@ -101,6 +101,8 @@ static void ExpectElement(string expected, string actual)
 var syntaxSource = "\uFEFF= 同じ\r\n\r\n同じ\n\n同じ\r\n";
 VisualSlot[] syntaxSlots = [new(0, "= ", "同じ", Kind: "heading"), new(2, "", "同じ"), new(4, "", "同じ")];
 var liveView = new VisualDocument("", syntaxSlots, 0, 2);
+try {ElementSyntax.ApplyLive(syntaxSource,liveView,[new(0,"= 題名\n\n= 重複",Operation:"replace")]);throw new Exception("Second title accepted.");}
+catch(InvalidDataException){}
 var joined = new VisualDocument("", [new(0,"","Alpha"),new(2,"","Beta"),new(4,"","Gamma")],null,0);
 ExpectElement("Al!mma",ElementSyntax.ApplyLive("Alpha\r\n\r\nBeta\n\nGamma",joined,
     [new(0,"Al!mma",Operation:"replace"),new(2,"",Operation:"join"),new(4,"",Operation:"join")]));

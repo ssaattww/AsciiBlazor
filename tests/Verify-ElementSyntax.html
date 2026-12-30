@@ -2,7 +2,7 @@
 <meta charset="utf-8"><title>本文での連続編集</title>
 <output>RUNNING</output><button id="outside">文書の外</button>
 <script type="module">
-import {prepareDocument} from '../src/AsciiBlazor/wwwroot/js/file-preview.js';
+import {prepareDocument,verifyVisual} from '../src/AsciiBlazor/wwwroot/js/file-preview.js';
 import {mountVisual} from '../src/AsciiBlazor/wwwroot/js/visual-document.js';
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
 function check(value,msg){if(!value)throw Error(msg);}
@@ -68,6 +68,31 @@ try {
     ext.input().setSelectionRange(0,3);ext.type('int');
     ext.focus(14);
     ops=await ext.read();check(ops.some(o=>o.operation==='code'&&o.text.startsWith('int x')),'code edit lost on blur');
+    const table=await fixture('[options="header"]\n|===\n|列 |値\n|件数 |2\n|===');
+    check([...table.d.querySelectorAll('tr')].map(r=>r.cells.length).join(',')==='2,2','native table cells were replaced');
+    check([...table.d.querySelectorAll('th,td')].map(c=>c.getAttribute('aria-label')).join('|')==='列|値|件数|2','UIA cells lost their values');
+    table.focus(3);table.input().select();table.type('総数');table.input().blur();await wait(0);
+    check(table.d.querySelector('td').getAttribute('aria-label')==='総数','changed cell has stale accessible name');
+    table.ctrl.close();
+    const title=await fixture('= Title');
+    title.focus(0);title.input().setSelectionRange(7,7);title.key('Enter');title.type('New');
+    title.key('ContextMenu');
+    check(![...title.d.querySelector('select').options].some(o=>o.value==='= '),'document title offered in the body');
+    title.key('Escape');title.key('1',{ctrlKey:true});check(title.input().value==='New','second title shortcut accepted');
+    title.ctrl.close();
+    const literal=await fixture('[quote]\n____\nQuote\n____');
+    literal.focus(2);literal.input().select();literal.type('1. First');literal.input().blur();await wait(0);
+    check(literal.d.querySelector('[role=status]')?.textContent.includes('通常の文章'),'unsafe literal draft appears valid');
+    const bad=await literal.read();check(!await verifyVisual('[quote]\n____\n1. First\n____',bad,literal.slots),'list was accepted as literal quoted paragraph');
+    literal.ctrl.close();
+    const list=await fixture('* Alpha\n* Beta');
+    list.focus(0);list.input().setSelectionRange(7,7);list.key('Enter');list.type('Gamma');
+    list.focus(1);list.input().blur();
+    await until(()=>[...list.d.querySelectorAll('ul>li')].map(n=>n.textContent).join('|')==='Alpha|Gamma|Beta','list continuation does not match saved markup');
+    const delta=await list.read();check(delta[0].text==='* Alpha\n\n* Gamma','list continuation source');
+    const reopened=await fixture(delta[0].text+'\n* Beta');
+    check([...reopened.d.querySelectorAll('ul>li')].map(n=>n.textContent).join('|')==='Alpha|Gamma|Beta','reopened list differs');
+    list.ctrl.close();reopened.ctrl.close();
     ext.ctrl.close();
     e.ctrl.close();styled.ctrl.close();x.ctrl.close();
     document.querySelector('output').textContent='PASS';

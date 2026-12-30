@@ -157,7 +157,7 @@ else if (preview is not null)
     private string path = "";
     private int documentGeneration;
     private string? notice, preview;
-    private sealed record Draft(QuoteRequest Quote, string Suffix, string Html, string Excerpt, bool RequiresWarning);
+    private sealed record Draft(QuoteRequest Quote, string Suffix, string Html, string Excerpt, bool RequiresWarning, VisualDocument? Visual);
     private Draft? draft;
 
     private void ShowPanel(Panel target)
@@ -170,24 +170,27 @@ else if (preview is not null)
     private void ResetPanel() { panel = Panel.None; draft = null; }
     private async Task BeginQuoteAsync()
     {
-        if (busy || confirmOpen || Dirty) return;
-        if (visual is not null) await ShowPreviewAsync();
-        if (visual is null) ShowPanel(Panel.Quote);
+        if (busy || confirmOpen || Dirty || !await ReadVisualAsync()) return;
+        try { if (buffer?.IsDirty == false) ShowPanel(Panel.Quote); }
+        finally { await ResumeVisualAsync(); }
     }
 
     private async Task BeginExport()
     {
-        if (busy) return;
-        if (visual is not null)
+        if (busy || buffer is null || !await ReadVisualAsync()) return;
+        busy = true;
+        try
         {
-            await ShowPreviewAsync();
-            if (visual is not null) return;
+            if (visual is not null)
+            {
+                var rendered = await RenderAsync(path, buffer.Current);
+                (preview, requiresExportWarning) = (rendered.Html, rendered.RequiresWarning);
+            }
+            ResetPanel();
             openExportAfterRender = true;
-            StateHasChanged();
-            return;
         }
-        ClosePanel();
-        export?.Begin();
+        catch (Exception) { notice = "HTML の保存用プレビューを準備できませんでした。"; }
+        finally { await ResumeVisualAsync(); busy = false; }
     }
 
     private QuoteComposerContext ComposerContext() =>
@@ -340,8 +343,9 @@ else if (preview is not null)
             StateHasChanged();
             var quote = await resolve();
             var suffix = DocumentAppend.Block(quote, buffer.Current);
-            var rendered = await RenderAsync(path, buffer.Current + suffix, quote);
-            draft = new(quote, suffix, rendered.Html, rendered.Excerpt!, rendered.RequiresWarning);
+            var live = syntaxMode && visual is not null;
+            var rendered = await RenderAsync(path, buffer.Current + suffix, quote, visualEditing: live, syntax: live);
+            draft = new(quote, suffix, rendered.Html, rendered.Excerpt!, rendered.RequiresWarning, rendered.Visual);
         }
         catch (InvalidDataException ex) { notice = ex.Message; }
         catch (DecoderFallbackException) { notice = "引用元は UTF-8 のテキストを指定してください。"; }
@@ -354,12 +358,15 @@ else if (preview is not null)
 
     private async Task SaveQuoteAsync()
     {
-        if (busy || draft is not { } savedDraft || buffer is not { } savedBuffer || editing || Dirty) return;
+        if (busy || draft is not { } savedDraft || buffer is not { } savedBuffer || editing || Dirty || !await ReadVisualAsync()) return;
+        if (savedBuffer.IsDirty) { await ResumeVisualAsync(); return; }
         busy = true;
         try
         {
             await DocumentAppend.SaveAsync(path, savedBuffer.Original, savedDraft.Suffix);
+            await LeaveVisualAsync();
             buffer = new(savedBuffer.Original + savedDraft.Suffix);
+            if (savedDraft.Visual is not null) StartLive(savedDraft.Visual, buffer.Current);
             preview = savedDraft.Html;
             requiresExportWarning = savedDraft.RequiresWarning;
             quoteCount++;
@@ -369,7 +376,7 @@ else if (preview is not null)
         catch (InvalidDataException ex) { notice = ex.Message; }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DecoderFallbackException)
         { notice = "文書に追記できません。ファイルの場所と書き込み権限を確認してください。"; }
-        finally { busy = false; }
+        finally { await ResumeVisualAsync(); busy = false; }
     }
 
     private async Task<(string Html, string? Excerpt, int Count, bool RequiresWarning, VisualDocument? Visual)> RenderAsync(string filePath, string text, QuoteRequest? addition = null, bool visualEditing = false, bool syntax = false)

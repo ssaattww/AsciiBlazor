@@ -828,6 +828,21 @@ try {
         $rendered=[IO.File]::ReadAllText($syntaxHtml)
         $rendered -match '<h2>Right!</h2>' -and $rendered -notmatch 'live-input|data-live|textarea'
     }
+    # An auxiliary panel is not an editing mode: closing it must return directly to the document.
+    Open-MenuCommand 'ファイル' 'HTML として保存'
+    Use-PickerItem '保存を取り消す'
+    Select-LiveLine '見出し 1 行目'
+    Send-OwnedMenuKey '{END}a^s'
+    $null = Wait-Until -Description 'Continued writing directly after canceled export' -Condition {
+        [IO.File]::ReadAllText($syntaxPath).StartsWith('= Headinga')
+    }
+    Open-MenuCommand '挿入' 'コード引用'
+    Use-PickerItem 'パネルを閉じる'
+    Select-LiveLine '見出し 1 行目'
+    Send-OwnedMenuKey '{END}b^s'
+    $null = Wait-Until -Description 'Continued writing directly after canceled quote' -Condition {
+        [IO.File]::ReadAllText($syntaxPath).StartsWith('= Headingab')
+    }
     Write-Host 'PASS: on-open editing, caret split, heading shortcut, blur, unchanged neighbors, BOM, save, reopen and safe export.'
 
     $structuredPath = Join-Path $fixtures.FullName 'visual-table-quote.adoc'
