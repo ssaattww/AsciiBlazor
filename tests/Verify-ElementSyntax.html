@@ -133,6 +133,28 @@ try {
         check(JSON.stringify(structure(x.d))===JSON.stringify(structure(y.d)),name+' differs: '+JSON.stringify({actual:structure(x.d),reopen:structure(y.d)}));
         x.ctrl.close();y.ctrl.close();
     }
+    for(const kind of ['', '* ']){
+        const boundary=await fixture('= Title\r\n\r\n== Section\nBody');
+        boundary.focus(2);boundary.key('ContextMenu');
+        const selection=boundary.d.querySelector('select');selection.value=kind;selection.dispatchEvent(new Event('change'));
+        const body=boundary.at(3), box=body.getBoundingClientRect();
+        const coordinates={clientX:box.x+box.width/2,clientY:box.y+box.height/2,bubbles:true,button:0};
+        // Real mouse activation blurs the former textarea on pointerdown,
+        // before pointerup/click. Keep the body under that original point.
+        body.dispatchEvent(new PointerEvent('pointerdown',coordinates));body.focus();await wait(30);
+        check(boundary.d.elementFromPoint(coordinates.clientX,coordinates.clientY)?.closest('[data-live-line]')===body,
+            'click hit moved while the previous element rendered');
+        body.dispatchEvent(new PointerEvent('pointerup',coordinates));
+        body.dispatchEvent(new MouseEvent('click',coordinates));await wait(0);
+        check(boundary.input()?.value==='Body','body did not enter its own inline editor');
+        boundary.input().setSelectionRange(4,4);boundary.type('!');boundary.key('ArrowRight');
+        check(boundary.input()?.value==='', 'right key did not enter the empty tail');
+        boundary.type('Tail');boundary.input().blur();await wait(0);
+        const edits=await boundary.read();
+        check(edits.some(e=>e.line===3&&e.text==='Body!')&&edits.some(e=>e.line===-1&&e.text==='Tail'),
+            'pointer transfer or keyboard blur lost text');
+        boundary.ctrl.close();
+    }
     const numbered=await fixture('Alpha\n\nAfter');
     numbered.focus(0);numbered.key('ContextMenu');
     const kinds=numbered.d.querySelector('select');kinds.value='. ';kinds.dispatchEvent(new Event('change'));

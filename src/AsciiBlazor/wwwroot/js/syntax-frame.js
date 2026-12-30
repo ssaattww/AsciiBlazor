@@ -1,7 +1,7 @@
 // Runs inside the opaque preview frame. Only parser-issued source anchors become editable.
 export function syntaxFrame({headerLine, empty}) {
     const groups = [], undo = [], redo = [], listRegions = [];
-    let port, active, helper, composing = false, nextId = 0, revision = 0;
+    let port, active, helper, composing = false, pointerTransfer = false, nextId = 0, revision = 0;
     const pending = new Map();
     const names = {heading:'見出し', paragraph:'段落', cell:'表のセル', quote:'引用本文', item:'項目', code:'コード'};
     const parts = value => value.match(/^(={1,6} |\* |\. )?(.*)$/su);
@@ -251,7 +251,7 @@ export function syntaxFrame({headerLine, empty}) {
             composing=false;b.raw=input.value;
             if(compositionStart)record(b.group,compositionStart,snapshot(b.group),b.group.blocks.indexOf(b),input.selectionStart);
             compositionStart=null;dirty();
-            if (!b.el.contains(document.activeElement)) finish();
+            if (!pointerTransfer && !b.el.contains(document.activeElement)) finish();
         });
         input.addEventListener('input',()=>{
             const old=snapshot(b.group); b.raw=input.value;
@@ -259,7 +259,7 @@ export function syntaxFrame({headerLine, empty}) {
             grow(input);dirty();
         });
         function depart(){
-            queueMicrotask(()=>{if(active?.block===b && !composing && !b.el.contains(document.activeElement))finish();});
+            queueMicrotask(()=>{if(active?.block===b && !composing && !pointerTransfer && !b.el.contains(document.activeElement))finish();});
         }
         input.addEventListener('blur',depart);
         input.addEventListener('keydown',e=>{
@@ -326,7 +326,7 @@ export function syntaxFrame({headerLine, empty}) {
         active.block.el.append(sel);sel.focus();
         sel.addEventListener('change',()=>changeKind(sel.value));
         sel.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();active.input.focus();off();}});
-        sel.addEventListener('blur',()=>queueMicrotask(()=>{if(helper!==sel)return;off();if(active&&!active.block.el.contains(document.activeElement))finish();}));
+        sel.addEventListener('blur',()=>queueMicrotask(()=>{if(helper!==sel)return;off();if(active&&!pointerTransfer&&!active.block.el.contains(document.activeElement))finish();}));
     }
     const controls=[...document.querySelectorAll('[data-edit-line]')];
     // Asciidoctor wraps paragraphs and lists in separate anonymous divs. Flatten
@@ -402,7 +402,24 @@ export function syntaxFrame({headerLine, empty}) {
         if(key==='z'||key==='y'){e.preventDefault();history(key==='y'||e.shiftKey);}
         if(key==='s'){e.preventDefault();port?.postMessage('save-document');}
     });
-    window.addEventListener('blur',()=>{if (!composing && active) finish();});
+    // Native pointerdown transfers focus before pointerup/click. Rendering the
+    // old block on blur can shift the clicked block out from under the pointer.
+    document.addEventListener('pointerdown',e=>{
+        pointerTransfer=e.button===0 && !!active && !active.block.el.contains(e.target) ? {} : false;
+    },true);
+    function completePointer(){
+        if(!pointerTransfer)return;
+        const transfer=pointerTransfer;
+        // The destination's click handler gets first chance to select its caret.
+        setTimeout(()=>{
+            if(pointerTransfer!==transfer)return;
+            pointerTransfer=false;
+            if(active&&!composing&&!active.block.el.contains(document.activeElement))finish();
+        },0);
+    }
+    window.addEventListener('pointerup',completePointer);
+    window.addEventListener('pointercancel',completePointer);
+    window.addEventListener('blur',()=>{pointerTransfer=false;if (!composing && active) finish();});
     window.addEventListener('message',function connect(e){
         if(e.source!==parent||e.data!=='ascii-visual-connect'||!e.ports[0])return;
         window.removeEventListener('message',connect);port=e.ports[0];

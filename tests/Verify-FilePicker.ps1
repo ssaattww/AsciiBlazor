@@ -836,10 +836,18 @@ try {
     $syntaxOriginal = "= Heading`r`n`r`nLeftRight`n`nAfter"
     [IO.File]::WriteAllText($syntaxPath, $syntaxOriginal, $withBom)
     Use-FilePicker $syntaxPath
-    function Select-LiveLine([string]$Label) {
+    function Select-LiveLine([string]$Label,[string]$Expected = '') {
         $item=Wait-Until -Description $Label -Condition { Find-RevealedName $Label ([System.Windows.Automation.ControlType]::Group) $true }
         Click-VisibleButton $item -Pointer
-        $null=Wait-Until -Description 'Inline source focused' -Condition { Get-PickerItem '要素の AsciiDoc 構文' $true }
+        $null=Wait-Until -Description "Inline source focused in $Label" -Condition {
+            $current=Find-RevealedName $Label ([System.Windows.Automation.ControlType]::Group) $true
+            if (!$current) { return $false }
+            $input = Find-DialogControl $current ([System.Windows.Automation.AutomationElement]::NameProperty) '要素の AsciiDoc 構文'
+            if (!$input -or $input.Current.IsOffscreen -or $input.Current.ControlType -ne [System.Windows.Automation.ControlType]::Edit) { return $false }
+            $value=$input.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
+            if ($Expected -and $value -cne $Expected) { return $false }
+            return $true
+        }
     }
     Select-LiveLine '段落 3 行目'
     Send-OwnedMenuKey '{HOME}{RIGHT 4}{ENTER}'
@@ -900,10 +908,16 @@ try {
         $null = Wait-Until -Description "GUI replaced heading with $kind" -Condition {
             (Get-PickerItem '要素の AsciiDoc 構文' $true).GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -ceq $replacement
         }
-        Select-LiveLine '段落 4 行目'
+        Select-LiveLine '段落 4 行目' 'Body'
+        Send-OwnedMenuKey '{END}'
+        Send-OwnedMenuKey '!'
+        $null = Wait-Until -Description 'Adjacent Body edited without leaving the document' -Condition {
+            $raw=Get-PickerItem '要素の AsciiDoc 構文' $true
+            $raw -and $raw.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -ceq 'Body!'
+        }
         if ([IO.File]::ReadAllText($boundaryPath) -cne $boundaryOriginal) { throw 'Boundary replacement wrote before Save.' }
         Open-MenuCommand 'ファイル' '文書を保存'
-        $expectedBoundary = "= Title`r`n`r`n$replacement`n`r`nBody"
+        $expectedBoundary = "= Title`r`n`r`n$replacement`n`r`nBody!"
         $boundaryBytes = [byte[]]($withBom.GetPreamble() + $withBom.GetBytes($expectedBoundary))
         $null = Wait-Until -Description 'Boundary replacement preserves other bytes' -Condition {
             [Convert]::ToBase64String([IO.File]::ReadAllBytes($boundaryPath)) -ceq [Convert]::ToBase64String($boundaryBytes)
@@ -916,11 +930,11 @@ try {
         $null = Wait-Until -Description "Reopened $kind and Body are separate blocks" -Condition {
             if (!(Test-Path -LiteralPath $boundaryHtml)) { return $false }
             $rendered = [IO.File]::ReadAllText($boundaryHtml)
-            $rendered -match '<p>Body</p>' -and $(if ($kind -eq 'list') {
+            $rendered -match '<p>Body!</p>' -and $(if ($kind -eq 'list') {
                 $rendered -match '(?s)<li>\s*<p>Section</p>\s*</li>'
             } else { $rendered -match '<p>Section</p>' })
         }
-        Select-LiveLine '段落 5 行目'
+        Select-LiveLine '段落 5 行目' 'Body!'
         Send-OwnedMenuKey '{ESC}'
     }
     Write-Host 'PASS: GUI heading-to-paragraph/list changes preserve independent adjacent Body after saving and reopening.'
