@@ -49,6 +49,33 @@ internal static class ElementSyntax
                         if (nextLine < source.Length && source[nextLine] is not ('\r' or '\n'))
                             throw new InvalidDataException("題名に著者・属性などのヘッダー行が続きます。題名の内容を編集するか、ソース表示でヘッダー全体を変更してください。");
                     }
+                    var prefixLength = raw.IndexOf(' ');
+                    var singleHeading = prefixLength is >= 1 and <= 6 &&
+                        raw.AsSpan(0, prefixLength).IndexOfAnyExcept('=') < 0 &&
+                        !raw.Contains('\r') && !raw.Contains('\n');
+                    if (slot.Kind == "heading" && !singleHeading)
+                    {
+                        // A heading ends at the line break; a paragraph or list does not.
+                        // Preserve the original terminator and insert a separator only where needed.
+                        var previousStart = LineOffset(Math.Max(0, slot.Line - 1));
+                        if (slot.Line > 0 && !source.AsSpan(previousStart, start - previousStart).IsWhiteSpace())
+                        {
+                            if (!slots.Any(s => s.Line == slot.Line - 1 && s.Part == 0 && s.Kind is "heading" or "paragraph"))
+                                throw new InvalidDataException("前の行との区切りを確認できません。ソース表示で変更してください。");
+                            var separator = source[start - 1] == '\r' && eol == "\n" ? "\r" : eol;
+                            if (!raw.StartsWith('\r') && !raw.StartsWith('\n')) raw = separator + raw;
+                        }
+                        var nextStart = LineOffset(slot.Line + 1);
+                        var nextEnd = LineOffset(slot.Line + 2);
+                        if (nextStart < source.Length && !source.AsSpan(nextStart, nextEnd - nextStart).IsWhiteSpace())
+                        {
+                            var terminator = source[end..nextStart];
+                            var separator = terminator == "\r" && eol == "\n" ? "\r" : eol;
+                            var tail = raw.AsSpan(raw.LastIndexOfAny(['\r', '\n']) + 1);
+                            if (!tail.IsWhiteSpace() || raw.EndsWith('\r') && terminator == "\n")
+                                return source[..start] + raw + terminator + separator + source[nextStart..];
+                        }
+                    }
                     return source[..start] + raw + source[end..];
                 }
                 if (slot.Line == headerLine)

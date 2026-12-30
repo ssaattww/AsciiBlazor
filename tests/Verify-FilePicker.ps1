@@ -865,6 +865,54 @@ try {
     }
     Write-Host 'PASS: selected title markup, heading helper, raw insertion before repeated paragraph, cancellation, byte-exact save, reopened preview.'
 
+    foreach ($kind in @('paragraph','list')) {
+        $boundaryPath = Join-Path $fixtures.FullName "syntax-boundary-$kind.adoc"
+        $boundaryOriginal = "= Title`r`n`r`n== Section`nBody"
+        [IO.File]::WriteAllText($boundaryPath, $boundaryOriginal, $withBom)
+        Use-FilePicker $boundaryPath
+        Open-MenuCommand '表示' '文書を直接編集'
+        Use-PickerItem '要素の構文を編集・追加'
+        Use-PickerItem '構文を編集：Section（3 行目）'
+        Focus-ElementKind
+        if ($kind -eq 'paragraph') {
+            Send-OwnedMenuKey '{HOME}'
+            Send-OwnedMenuKey '{DOWN}'
+            $replacement = 'Section'
+        } else {
+            Send-OwnedMenuKey '{END}'
+            Send-OwnedMenuKey '{UP}'
+            $replacement = '* Section'
+        }
+        $null = Wait-Until -Description "GUI replaced heading with $kind" -Condition {
+            (Get-PickerItem '要素の AsciiDoc 構文' $true).GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -ceq $replacement
+        }
+        Use-PickerItem '適用'
+        $null = Wait-Until -Description 'Adjacent body remains independently editable after syntax change' -Condition { Get-PickerItem '構文を編集：Body（5 行目）' }
+        if ([IO.File]::ReadAllText($boundaryPath) -cne $boundaryOriginal) { throw 'Boundary replacement wrote before Save.' }
+        Open-MenuCommand 'ファイル' '文書を保存'
+        $expectedBoundary = "= Title`r`n`r`n$replacement`n`r`nBody"
+        $boundaryBytes = [byte[]]($withBom.GetPreamble() + $withBom.GetBytes($expectedBoundary))
+        $null = Wait-Until -Description 'Boundary replacement preserves other bytes' -Condition {
+            [Convert]::ToBase64String([IO.File]::ReadAllBytes($boundaryPath)) -ceq [Convert]::ToBase64String($boundaryBytes)
+        }
+        Use-FilePicker $boundaryPath
+        Open-MenuCommand 'ファイル' 'HTML として保存'
+        $boundaryHtml = Join-Path $fixtures.FullName "syntax-boundary-$kind.html"
+        Set-PickerInput 'HTML の保存先' $boundaryHtml
+        Use-PickerItem 'この場所に HTML を保存'
+        $null = Wait-Until -Description "Reopened $kind and Body are separate blocks" -Condition {
+            if (!(Test-Path -LiteralPath $boundaryHtml)) { return $false }
+            $rendered = [IO.File]::ReadAllText($boundaryHtml)
+            $rendered -match '<p>Body</p>' -and $(if ($kind -eq 'list') {
+                $rendered -match '(?s)<li>\s*<p>Section</p>\s*</li>'
+            } else { $rendered -match '<p>Section</p>' })
+        }
+        Open-MenuCommand '表示' '文書を直接編集'
+        Use-PickerItem '要素の構文を編集・追加'
+        $null = Wait-Until -Description 'Independent Body remains editable after reopen' -Condition { Get-PickerItem '構文を編集：Body（5 行目）' }
+    }
+    Write-Host 'PASS: GUI heading-to-paragraph/list changes preserve independent adjacent Body after saving and reopening.'
+
     $structuredPath = Join-Path $fixtures.FullName 'visual-table-quote.adoc'
     $structured = "= Direct edit`r`n`r`n[cols=`"1,1,1`"]`n|===`n| Same  | Same | Same`r`n|===`r`n`r`n[quote,Author]`n____`nOriginal quote`n____`r`n"
     [IO.File]::WriteAllText($structuredPath, $structured, $withBom)

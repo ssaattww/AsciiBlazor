@@ -67,6 +67,18 @@ try {
     select.value='= '; select.dispatchEvent(new Event('change'));
     const [first] = await empty.ctrl.read();
     if (first.operation !== 'end' || first.text !== '= 題名') throw Error('empty document template');
+    for (const [kind, raw] of [['p','Section'],['* ','* Section']]) {
+        const section = await fixture('= Title\r\n\r\n== Section\nBody');
+        section.click('構文を編集：Section（3 行目）');
+        const selectKind = section.byLabel('要素の種類');
+        selectKind.value=kind; selectKind.dispatchEvent(new Event('change'));
+        const [edit] = await section.ctrl.read();
+        if (edit.line!==2 || edit.text!==raw || edit.operation!=='replace') throw Error('section conversion intent');
+        const separated = await fixture('= Title\r\n\r\n'+raw+'\n\r\nBody');
+        const body = separated.byLabel('構文を編集：Body（5 行目）');
+        if (body?.tagName !== 'P' || body.closest('li')) throw Error('adjacent Body absorbed after '+kind);
+        section.ctrl.close(); separated.ctrl.close();
+    }
     empty.ctrl.close(); f.ctrl.close(); document.querySelector('output').textContent='PASS';
 } catch (e) { document.querySelector('output').textContent='FAIL: '+e.message; }
 </script></html>

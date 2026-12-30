@@ -129,3 +129,18 @@ foreach (var invalid in new[] {new VisualTextEdit(0,"== Report",Operation:"repla
     try { ElementSyntax.Apply(withHeader,[titleSlot],invalid,0,4); throw new Exception("An unsafe document header edit was accepted."); }
     catch (InvalidDataException) { }
 }
+
+const string sectionSource = "\uFEFF= Title\r\n\r\n== Section\nBody";
+VisualSlot[] sectionSlots = [new(0,"= ","Title",Kind:"heading"), new(2,"== ","Section",Kind:"heading"),new(3,"","Body")];
+foreach (var replacement in new[] {"Section", "* Section", ". Section"})
+{
+    ExpectElement("\uFEFF= Title\r\n\r\n"+replacement+"\n\r\nBody", ElementSyntax.Apply(sectionSource,sectionSlots,new(2,replacement,Operation:"replace"),0,2));
+    var separated = sectionSource.Replace("\nBody","\n\nBody");
+    ExpectElement(separated.Replace("== Section",replacement), ElementSyntax.Apply(separated,sectionSlots,new(2,replacement,Operation:"replace"),0,2));
+}
+ExpectElement("== First\n\n* Second\n\nBody", ElementSyntax.Apply("== First\n== Second\nBody",[new(0,"== ","First",Kind:"heading"),new(1,"== ","Second",Kind:"heading"),new(2,"","Body")],new(1,"* Second",Operation:"replace")));
+try {
+    ElementSyntax.Apply("[#section]\n== Section\nBody",[new(1,"== ","Section",Kind:"heading")],new(1,"Section",Operation:"replace"));
+    throw new Exception("Ambiguous preceding block attribute was detached.");
+} catch (InvalidDataException) { }
+Console.WriteLine("PASS: heading-to-paragraph/list replacement preserves adjacent body and mixed newlines.");
