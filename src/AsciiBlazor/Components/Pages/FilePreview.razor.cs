@@ -134,7 +134,7 @@ public partial class FilePreview : IAsyncDisposable
             if (controller is null) throw new InvalidOperationException();
             var edits = await controller.InvokeAsync<VisualTextEdit[]>("read");
             var next = syntaxMode && edits.Length > 0
-                ? edits.Length == 1 ? ElementSyntax.Apply(visualSource, visual.Slots, edits[0]) : throw new InvalidDataException("一つの要素を選んでください。")
+                ? edits.Length == 1 ? ElementSyntax.Apply(visualSource, visual.Slots, edits[0], visual.HeaderLine, visual.BodyStartLine) : throw new InvalidDataException("一つの要素を選んでください。")
                 : VisualTextEdits.Apply(visualSource, visual.Slots, edits);
             if (!syntaxMode && edits.Length > 0)
             {

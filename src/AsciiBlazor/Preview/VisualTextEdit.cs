@@ -5,7 +5,7 @@ namespace AsciiBlazor.Preview;
 
 internal sealed record VisualSlot(int Line, string Prefix, string Original, int Part = 0, int Offset = 0, string Kind = "paragraph");
 internal sealed record VisualTextEdit(int Line, string Text, int Part = 0, string? Operation = null);
-internal sealed record VisualDocument(string Html, VisualSlot[] Slots);
+internal sealed record VisualDocument(string Html, VisualSlot[] Slots, int? HeaderLine, int? BodyStartLine);
 
 internal static class VisualTextEdits
 {

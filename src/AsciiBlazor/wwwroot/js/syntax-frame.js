@@ -1,6 +1,6 @@
 // Serialized into the same opaque-origin frame as the text editor. All UI is
 // created with DOM APIs; authored syntax is always a textarea value.
-export function syntaxFrame() {
+export function syntaxFrame({headerLine, empty}) {
     const targets = [...document.querySelectorAll('[data-edit-kind="heading"],[data-edit-kind="paragraph"]')];
     let port, panel, draft, selected;
     const text = (tag, value) => Object.assign(document.createElement(tag), { textContent: value });
@@ -14,7 +14,7 @@ export function syntaxFrame() {
     const dirty = () => port?.postMessage(Boolean(changed()));
     function clear() {
         panel?.remove();
-        selected?.removeAttribute('aria-current');
+        if (selected) { selected.removeAttribute('aria-current'); selected.hidden = false; }
         panel = draft = selected = null;
         dirty();
     }
@@ -23,6 +23,7 @@ export function syntaxFrame() {
         clear();
         selected = target;
         target?.setAttribute('aria-current', 'true');
+        if (target && operation === 'replace') target.hidden = true;
         panel = document.createElement('section');
         panel.className = 'syntax-panel';
         panel.setAttribute('aria-label', operation === 'replace' ? '要素の構文編集' : '要素の追加');
@@ -37,7 +38,15 @@ export function syntaxFrame() {
         picker.setAttribute('aria-label', '要素の種類');
         const choices = [['','種類を選択'],['p','段落'],['= ','文書の題名'],['== ','見出し 1'],['=== ','見出し 2'],
             ['==== ','見出し 3'],['===== ','見出し 4'],['====== ','見出し 5'],['* ','箇条書き'],['. ','番号付きリスト']];
-        for (const [value, name] of choices) picker.add(new Option(name, value));
+        const line = target ? Number(target.dataset.editLine) : -1;
+        const canTitle = headerLine === null ? empty || operation === 'start' ||
+            line === 0 && ['before','replace'].includes(operation) : operation === 'replace' && line === headerLine;
+        for (const [value, name] of choices) if (value !== '= ' || canTitle) picker.add(new Option(name, value));
+        const syncKind = () => {
+            const prefix = input.value.match(/^(={1,6}|\*|\.) +/u)?.[1];
+            picker.value = prefix ? prefix + ' ' : !input.value || input.value.includes('\n') ? '' : 'p';
+        };
+        syncKind();
         picker.addEventListener('change', () => {
             if (!picker.value) return;
             const prefix = picker.value === 'p' ? '' : picker.value;
@@ -53,7 +62,7 @@ export function syntaxFrame() {
         };
         const cancel = () => { const origin = target ?? addStart; clear(); origin.focus(); };
         draft = { input, original, operation, line: target ? Number(target.dataset.editLine) : -1, status };
-        input.addEventListener('input', dirty);
+        input.addEventListener('input', () => { syncKind(); dirty(); });
         input.addEventListener('keydown', e => {
             if (e.isComposing) return;
             if (e.key === 'Escape') { e.preventDefault(); cancel(); }
@@ -62,17 +71,18 @@ export function syntaxFrame() {
         panel.append(text('strong', operation === 'replace' ? '要素の構文' : '新しい要素'), picker, input,
             button('適用', apply), button('取消', cancel), status);
         if (target && operation === 'replace') {
-            panel.append(button('この要素の前に追加', () => open('before', target)),
-                button('この要素の後に追加', () => open('after', target)));
+            if (line !== headerLine) panel.append(button('この要素の前に追加', () => open('before', target)));
+            panel.append(button('この要素の後に追加', () => open('after', target)));
         }
         if (target) operation === 'before' ? target.before(panel) : target.after(panel);
         else if (operation === 'start') addStart.after(panel);
         else addEnd.before(panel);
         input.focus();
     }
-    const addStart = button('文書の先頭に要素を追加', () => open('start'));
+    const addStart = button(headerLine === null ? '文書の先頭に要素を追加' : '本文の先頭に要素を追加', () => open('start'));
     const addEnd = button('文書の末尾に要素を追加', () => open('end'));
-    document.body.prepend(addStart);
+    const displayedTitle = headerLine === null ? null : document.querySelector('h1');
+    if (displayedTitle) displayedTitle.after(addStart); else document.body.prepend(addStart);
     document.body.append(addEnd);
     for (const el of targets) {
         el.tabIndex = 0; el.setAttribute('role','button');

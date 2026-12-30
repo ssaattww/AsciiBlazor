@@ -815,22 +815,46 @@ try {
     Use-PickerItem '適用'
     $null = Wait-Until -Description 'Returned to the rendered elements' -Condition { !(Get-PickerItem '要素の AsciiDoc 構文' $true) }
     Use-PickerItem '構文を編集：Same（5 行目）'
+    Set-PickerInput '要素の AsciiDoc 構文' '=== Details'
+    Use-PickerItem '適用'
+    $null = Wait-Until -Description 'Manual syntax applied to the chosen paragraph' -Condition { Get-PickerItem '構文を編集：Details（5 行目）' }
+    Use-PickerItem '構文を編集：Details（5 行目）'
     Use-PickerItem 'この要素の前に追加'
     Set-PickerInput '要素の AsciiDoc 構文' '* Inserted'
     Use-PickerItem '適用'
     $null = Wait-Until -Description 'Returned to the rendered elements' -Condition { !(Get-PickerItem '要素の AsciiDoc 構文' $true) }
     Use-PickerItem '文書の末尾に要素を追加'
+    $picker = Wait-Until -Description 'New element template picker' -Condition { Find-RevealedName '要素の種類' ([System.Windows.Automation.ControlType]::ComboBox) }
+    $picker.SetFocus()
+    Send-OwnedMenuKey '{END}'
+    Send-OwnedMenuKey '{UP}'
+    $null = Wait-Until -Description 'GUI added an unordered-list template' -Condition {
+        (Get-PickerItem '要素の AsciiDoc 構文' $true).GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -ceq '* 項目'
+    }
+    Use-PickerItem '適用'
+    $null = Wait-Until -Description 'New list item applied' -Condition { !(Get-PickerItem '要素の AsciiDoc 構文' $true) }
+    Use-PickerItem '文書の末尾に要素を追加'
     Set-PickerInput '要素の AsciiDoc 構文' 'Discard me'
     Use-PickerItem '取消'
     if ([IO.File]::ReadAllText($syntaxPath) -cne $syntaxOriginal) { throw 'Syntax input wrote to disk before Save.' }
     Open-MenuCommand 'ファイル' '文書を保存'
-    $expectedSyntax = "== Heading`r`n`r`nSame`n`n* Inserted`r`n`r`nSame"
+    $expectedSyntax = "== Heading`r`n`r`nSame`n`n* Inserted`r`n`r`n=== Details`r`n`r`n* 項目"
     $bytes = [byte[]]($withBom.GetPreamble() + $withBom.GetBytes($expectedSyntax))
     $null = Wait-Until -Description 'Byte-exact syntax save' -Condition {
         [Convert]::ToBase64String([IO.File]::ReadAllBytes($syntaxPath)) -ceq [Convert]::ToBase64String($bytes)
     }
     Use-FilePicker $syntaxPath
-    Assert-PreviewText @('Heading','Same','Inserted') @('Discard me')
+    Assert-PreviewText @('Heading','Same','Inserted','Details','項目') @('Discard me')
+    Open-MenuCommand 'ファイル' 'HTML として保存'
+    $syntaxHtml = Join-Path $fixtures.FullName 'element-syntax-export.html'
+    Set-PickerInput 'HTML の保存先' $syntaxHtml
+    Use-PickerItem 'この場所に HTML を保存'
+    $null = Wait-Until -Description 'Reopened document has real headings and list items' -Condition {
+        if (!(Test-Path -LiteralPath $syntaxHtml)) { return $false }
+        $rendered = [IO.File]::ReadAllText($syntaxHtml)
+        $rendered -match '<h2>Heading</h2>' -and $rendered -match '<h3>Details</h3>' -and
+            $rendered -match '(?s)<li>\s*(?:<p>)?Inserted' -and $rendered -match '(?s)<li>\s*(?:<p>)?項目'
+    }
     Write-Host 'PASS: selected title markup, heading helper, raw insertion before repeated paragraph, cancellation, byte-exact save, reopened preview.'
 
     $structuredPath = Join-Path $fixtures.FullName 'visual-table-quote.adoc'

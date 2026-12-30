@@ -107,6 +107,7 @@ ExpectElement("\uFEFF初め\r\n\r\n" + syntaxSource[1..], ElementSyntax.Apply(sy
 ExpectElement(syntaxSource+"\r\n末尾\r\n", ElementSyntax.Apply(syntaxSource, [], new(-1, "末尾", Operation: "end")));
 ExpectElement("\uFEFF= 空から", ElementSyntax.Apply("\uFEFF", [], new(-1, "= 空から", Operation: "end")));
 ExpectElement("A"+Environment.NewLine+Environment.NewLine+"B", ElementSyntax.Apply("A", [], new(-1, "B", Operation: "end")));
+ExpectElement("A\r\n\r\nB\r\n", ElementSyntax.Apply("A\r\n", [new(0, "", "A")], new(0, "B", Operation: "after")));
 foreach (var (source, slot, operation) in new[] {
     ("[role]\r\nP", new VisualSlot(1,"","P"), "before"),
     ("= Title\nAuthor",new VisualSlot(0,"= ","Title",Kind:"heading"),"after"),
@@ -118,3 +119,13 @@ foreach (var (source, slot, operation) in new[] {
     catch (InvalidDataException) { }
 }
 Console.WriteLine("PASS: exact element syntax replacement, duplicate positions, boundary insertion, empty file and BOM/mixed newlines.");
+
+var withHeader = "= Report\nJane Doe\n:product: Duck\n\nThe {product}";
+var titleSlot = new VisualSlot(0, "= ", "Report", Kind: "heading");
+ExpectElement(withHeader.Replace("The {product}", "Intro\n\nThe {product}"), ElementSyntax.Apply(withHeader, [titleSlot], new(-1,"Intro",Operation:"start"), 0, 4));
+ExpectElement(withHeader.Replace("The {product}", "Intro\n\nThe {product}"), ElementSyntax.Apply(withHeader, [titleSlot], new(0,"Intro",Operation:"after"), 0, 4));
+foreach (var invalid in new[] {new VisualTextEdit(0,"== Report",Operation:"replace"), new VisualTextEdit(-1,"= Second",Operation:"end"), new VisualTextEdit(0,"Intro",Operation:"before")})
+{
+    try { ElementSyntax.Apply(withHeader,[titleSlot],invalid,0,4); throw new Exception("An unsafe document header edit was accepted."); }
+    catch (InvalidDataException) { }
+}
