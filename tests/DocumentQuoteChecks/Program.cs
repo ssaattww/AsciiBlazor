@@ -93,3 +93,54 @@ foreach (var invalid in new VisualTextEdit[][] { [new(1, "Extra", 3)], [new(1, "
     catch (InvalidDataException) {}
 }
 Console.WriteLine("PASS: independent cell spans on one line and quoted paragraph with exact bytes.");
+
+static void ExpectElement(string expected, string actual)
+{
+    if (expected != actual) throw new Exception($"Unexpected element edit: [{actual}] expected [{expected}]");
+}
+var syntaxSource = "\uFEFF= 同じ\r\n\r\n同じ\n\n同じ\r\n";
+VisualSlot[] syntaxSlots = [new(0, "= ", "同じ", Kind: "heading"), new(2, "", "同じ"), new(4, "", "同じ")];
+ExpectElement(syntaxSource.Replace("= 同じ", "== 同じ"), ElementSyntax.Apply(syntaxSource, syntaxSlots, new(0, "== 同じ", Operation: "replace")));
+ExpectElement(syntaxSource.Replace("\n\n同じ", "\n\n* 先頭項目\r\n* 次の項目\r\n\r\n同じ"), ElementSyntax.Apply(syntaxSource, syntaxSlots, new(4, "* 先頭項目\n* 次の項目", Operation: "before")));
+ExpectElement(syntaxSource.Replace("同じ\n\n", "同じ\r\n\r\n=== 新節\n\n"), ElementSyntax.Apply(syntaxSource, syntaxSlots, new(2, "=== 新節", Operation: "after")));
+ExpectElement("\uFEFF初め\r\n\r\n" + syntaxSource[1..], ElementSyntax.Apply(syntaxSource, [], new(-1, "初め", Operation: "start")));
+ExpectElement(syntaxSource+"\r\n末尾\r\n", ElementSyntax.Apply(syntaxSource, [], new(-1, "末尾", Operation: "end")));
+ExpectElement("\uFEFF= 空から", ElementSyntax.Apply("\uFEFF", [], new(-1, "= 空から", Operation: "end")));
+ExpectElement("A"+Environment.NewLine+Environment.NewLine+"B", ElementSyntax.Apply("A", [], new(-1, "B", Operation: "end")));
+ExpectElement("A\r\n\r\nB\r\n", ElementSyntax.Apply("A\r\n", [new(0, "", "A")], new(0, "B", Operation: "after")));
+foreach (var (source, slot, operation) in new[] {
+    ("[role]\r\nP", new VisualSlot(1,"","P"), "before"),
+    ("= Title\nAuthor",new VisualSlot(0,"= ","Title",Kind:"heading"),"after"),
+    ("|X",new VisualSlot(0,"","X",1,1,"cell"),"replace"),
+    ("Other",new VisualSlot(0,"","Wrong"),"replace")
+})
+{
+    try { ElementSyntax.Apply(source,[slot], new(slot.Line, "X", Operation: operation)); throw new Exception("Unsafe boundary accepted."); }
+    catch (InvalidDataException) { }
+}
+Console.WriteLine("PASS: exact element syntax replacement, duplicate positions, boundary insertion, empty file and BOM/mixed newlines.");
+
+var withHeader = "= Report\nJane Doe\n:product: Duck\n\nThe {product}";
+var titleSlot = new VisualSlot(0, "= ", "Report", Kind: "heading");
+ExpectElement(withHeader.Replace("The {product}", "Intro\n\nThe {product}"), ElementSyntax.Apply(withHeader, [titleSlot], new(-1,"Intro",Operation:"start"), 0, 4));
+ExpectElement(withHeader.Replace("The {product}", "Intro\n\nThe {product}"), ElementSyntax.Apply(withHeader, [titleSlot], new(0,"Intro",Operation:"after"), 0, 4));
+foreach (var invalid in new[] {new VisualTextEdit(0,"== Report",Operation:"replace"), new VisualTextEdit(-1,"= Second",Operation:"end"), new VisualTextEdit(0,"Intro",Operation:"before")})
+{
+    try { ElementSyntax.Apply(withHeader,[titleSlot],invalid,0,4); throw new Exception("An unsafe document header edit was accepted."); }
+    catch (InvalidDataException) { }
+}
+
+const string sectionSource = "\uFEFF= Title\r\n\r\n== Section\nBody";
+VisualSlot[] sectionSlots = [new(0,"= ","Title",Kind:"heading"), new(2,"== ","Section",Kind:"heading"),new(3,"","Body")];
+foreach (var replacement in new[] {"Section", "* Section", ". Section"})
+{
+    ExpectElement("\uFEFF= Title\r\n\r\n"+replacement+"\n\r\nBody", ElementSyntax.Apply(sectionSource,sectionSlots,new(2,replacement,Operation:"replace"),0,2));
+    var separated = sectionSource.Replace("\nBody","\n\nBody");
+    ExpectElement(separated.Replace("== Section",replacement), ElementSyntax.Apply(separated,sectionSlots,new(2,replacement,Operation:"replace"),0,2));
+}
+ExpectElement("== First\n\n* Second\n\nBody", ElementSyntax.Apply("== First\n== Second\nBody",[new(0,"== ","First",Kind:"heading"),new(1,"== ","Second",Kind:"heading"),new(2,"","Body")],new(1,"* Second",Operation:"replace")));
+try {
+    ElementSyntax.Apply("[#section]\n== Section\nBody",[new(1,"== ","Section",Kind:"heading")],new(1,"Section",Operation:"replace"));
+    throw new Exception("Ambiguous preceding block attribute was detached.");
+} catch (InvalidDataException) { }
+Console.WriteLine("PASS: heading-to-paragraph/list replacement preserves adjacent body and mixed newlines.");

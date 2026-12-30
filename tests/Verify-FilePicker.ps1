@@ -792,6 +792,127 @@ try {
         Send-OwnedMenuKey '^a'
         Send-OwnedMenuKey $Keys
     }
+    # Same rendered element, source and helper: no separate whole-document editor.
+    $syntaxPath = Join-Path $fixtures.FullName 'element-syntax.adoc'
+    $syntaxOriginal = "= Heading`r`n`r`nSame`n`nSame"
+    [IO.File]::WriteAllText($syntaxPath, $syntaxOriginal, $withBom)
+    Use-FilePicker $syntaxPath
+    Open-MenuCommand '表示' '文書を直接編集'
+    Use-PickerItem '要素の構文を編集・追加'
+    Use-PickerItem '構文を編集：Heading（1 行目）'
+    $raw = Wait-Until -Description 'Title source in selected element' -Condition { Get-PickerItem '要素の AsciiDoc 構文' $true }
+    if ($raw.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -cne '= Heading') { throw 'Title markup is missing.' }
+    function Focus-ElementKind {
+        # UIA SetFocus on a WebView select alone can leave the native foreground
+        # empty. Activate our own textarea using the established checked pointer
+        # path, then use the user's Shift+Tab navigation to its adjacent helper.
+        $field = Wait-Until -Description 'Owned syntax textarea' -Condition { Get-PickerItem '要素の AsciiDoc 構文' $true }
+        Click-VisibleButton $field -Pointer
+        Send-OwnedMenuKey '+{TAB}'
+        $null = Wait-Until -Description 'Keyboard focus on the element kind helper' -Condition {
+            $kind = Find-RevealedName '要素の種類' ([System.Windows.Automation.ControlType]::ComboBox)
+            $kind -and $kind.Current.HasKeyboardFocus
+        }
+    }
+    Focus-ElementKind
+    Send-OwnedMenuKey '{HOME}'
+    Send-OwnedMenuKey '{DOWN 3}'
+    $null = Wait-Until -Description 'Heading helper preserves the title' -Condition {
+        (Get-PickerItem '要素の AsciiDoc 構文' $true).GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -ceq '== Heading'
+    }
+    $null = Assert-PreviewFillsWindow 'document-element-syntax' '文書の直接編集'
+    Use-PickerItem '適用'
+    $null = Wait-Until -Description 'Returned to the rendered elements' -Condition { !(Get-PickerItem '要素の AsciiDoc 構文' $true) }
+    Use-PickerItem '構文を編集：Same（5 行目）'
+    Set-PickerInput '要素の AsciiDoc 構文' '=== Details'
+    Use-PickerItem '適用'
+    $null = Wait-Until -Description 'Manual syntax applied to the chosen paragraph' -Condition { Get-PickerItem '構文を編集：Details（5 行目）' }
+    Use-PickerItem '構文を編集：Details（5 行目）'
+    Use-PickerItem 'この要素の前に追加'
+    Set-PickerInput '要素の AsciiDoc 構文' '* Inserted'
+    Use-PickerItem '適用'
+    $null = Wait-Until -Description 'Returned to the rendered elements' -Condition { !(Get-PickerItem '要素の AsciiDoc 構文' $true) }
+    Use-PickerItem '文書の末尾に要素を追加'
+    Focus-ElementKind
+    Send-OwnedMenuKey '{END}'
+    Send-OwnedMenuKey '{UP}'
+    $null = Wait-Until -Description 'GUI added an unordered-list template' -Condition {
+        (Get-PickerItem '要素の AsciiDoc 構文' $true).GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -ceq '* 項目'
+    }
+    Use-PickerItem '適用'
+    $null = Wait-Until -Description 'New list item applied' -Condition { !(Get-PickerItem '要素の AsciiDoc 構文' $true) }
+    Use-PickerItem '文書の末尾に要素を追加'
+    Set-PickerInput '要素の AsciiDoc 構文' 'Discard me'
+    Use-PickerItem '取消'
+    if ([IO.File]::ReadAllText($syntaxPath) -cne $syntaxOriginal) { throw 'Syntax input wrote to disk before Save.' }
+    Open-MenuCommand 'ファイル' '文書を保存'
+    $expectedSyntax = "== Heading`r`n`r`nSame`n`n* Inserted`r`n`r`n=== Details`r`n`r`n* 項目"
+    $bytes = [byte[]]($withBom.GetPreamble() + $withBom.GetBytes($expectedSyntax))
+    $null = Wait-Until -Description 'Byte-exact syntax save' -Condition {
+        [Convert]::ToBase64String([IO.File]::ReadAllBytes($syntaxPath)) -ceq [Convert]::ToBase64String($bytes)
+    }
+    Use-FilePicker $syntaxPath
+    Assert-PreviewText @('Heading','Same','Inserted','Details','項目') @('Discard me')
+    Open-MenuCommand 'ファイル' 'HTML として保存'
+    $syntaxHtml = Join-Path $fixtures.FullName 'element-syntax-export.html'
+    Set-PickerInput 'HTML の保存先' $syntaxHtml
+    Use-PickerItem 'この場所に HTML を保存'
+    $null = Wait-Until -Description 'Reopened document has real headings and list items' -Condition {
+        if (!(Test-Path -LiteralPath $syntaxHtml)) { return $false }
+        $rendered = [IO.File]::ReadAllText($syntaxHtml)
+        $rendered -match '<h2>Heading</h2>' -and $rendered -match '<h3>Details</h3>' -and
+            $rendered -match '(?s)<li>\s*(?:<p>)?Inserted' -and $rendered -match '(?s)<li>\s*(?:<p>)?項目'
+    }
+    Write-Host 'PASS: selected title markup, heading helper, raw insertion before repeated paragraph, cancellation, byte-exact save, reopened preview.'
+
+    foreach ($kind in @('paragraph','list')) {
+        $boundaryPath = Join-Path $fixtures.FullName "syntax-boundary-$kind.adoc"
+        $boundaryOriginal = "= Title`r`n`r`n== Section`nBody"
+        [IO.File]::WriteAllText($boundaryPath, $boundaryOriginal, $withBom)
+        Use-FilePicker $boundaryPath
+        Open-MenuCommand '表示' '文書を直接編集'
+        Use-PickerItem '要素の構文を編集・追加'
+        Use-PickerItem '構文を編集：Section（3 行目）'
+        Focus-ElementKind
+        if ($kind -eq 'paragraph') {
+            Send-OwnedMenuKey '{HOME}'
+            Send-OwnedMenuKey '{DOWN}'
+            $replacement = 'Section'
+        } else {
+            Send-OwnedMenuKey '{END}'
+            Send-OwnedMenuKey '{UP}'
+            $replacement = '* Section'
+        }
+        $null = Wait-Until -Description "GUI replaced heading with $kind" -Condition {
+            (Get-PickerItem '要素の AsciiDoc 構文' $true).GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -ceq $replacement
+        }
+        Use-PickerItem '適用'
+        $null = Wait-Until -Description 'Adjacent body remains independently editable after syntax change' -Condition { Get-PickerItem '構文を編集：Body（5 行目）' }
+        if ([IO.File]::ReadAllText($boundaryPath) -cne $boundaryOriginal) { throw 'Boundary replacement wrote before Save.' }
+        Open-MenuCommand 'ファイル' '文書を保存'
+        $expectedBoundary = "= Title`r`n`r`n$replacement`n`r`nBody"
+        $boundaryBytes = [byte[]]($withBom.GetPreamble() + $withBom.GetBytes($expectedBoundary))
+        $null = Wait-Until -Description 'Boundary replacement preserves other bytes' -Condition {
+            [Convert]::ToBase64String([IO.File]::ReadAllBytes($boundaryPath)) -ceq [Convert]::ToBase64String($boundaryBytes)
+        }
+        Use-FilePicker $boundaryPath
+        Open-MenuCommand 'ファイル' 'HTML として保存'
+        $boundaryHtml = Join-Path $fixtures.FullName "syntax-boundary-$kind.html"
+        Set-PickerInput 'HTML の保存先' $boundaryHtml
+        Use-PickerItem 'この場所に HTML を保存'
+        $null = Wait-Until -Description "Reopened $kind and Body are separate blocks" -Condition {
+            if (!(Test-Path -LiteralPath $boundaryHtml)) { return $false }
+            $rendered = [IO.File]::ReadAllText($boundaryHtml)
+            $rendered -match '<p>Body</p>' -and $(if ($kind -eq 'list') {
+                $rendered -match '(?s)<li>\s*<p>Section</p>\s*</li>'
+            } else { $rendered -match '<p>Section</p>' })
+        }
+        Open-MenuCommand '表示' '文書を直接編集'
+        Use-PickerItem '要素の構文を編集・追加'
+        $null = Wait-Until -Description 'Independent Body remains editable after reopen' -Condition { Get-PickerItem '構文を編集：Body（5 行目）' }
+    }
+    Write-Host 'PASS: GUI heading-to-paragraph/list changes preserve independent adjacent Body after saving and reopening.'
+
     $structuredPath = Join-Path $fixtures.FullName 'visual-table-quote.adoc'
     $structured = "= Direct edit`r`n`r`n[cols=`"1,1,1`"]`n|===`n| Same  | Same | Same`r`n|===`r`n`r`n[quote,Author]`n____`nOriginal quote`n____`r`n"
     [IO.File]::WriteAllText($structuredPath, $structured, $withBom)

@@ -84,7 +84,7 @@ export async function prepareDocument(source, visual = false) {
     copyStructure(input.content, clean, images, mapping);
     const quotes = quoteSlots.bind(clean);
     return {
-        editable: () => editableDocument(clean, css, policy, mapping),
+        editable: (syntax = false) => editableDocument(clean, css, policy, mapping, syntax),
         imageTargets: () => images.map(image => image.target),
         quoteTargets: () => quotes.requests,
         async render(results, quoteResults = []) {

@@ -4,7 +4,7 @@ $edge = Join-Path ${env:ProgramFiles(x86)} 'Microsoft/Edge/Application/msedge.ex
 
 # The browser is launched in a unique profile and only its own DevTools port is used.
 # Poll the actual output element rather than racing --dump-dom against module evaluation.
-$fixtures = @('Verify-FilePreview.html', 'Verify-VisualEditing.html', 'Verify-LocalImages.html', 'Verify-Quotes.html')
+$fixtures = @('Verify-FilePreview.html', 'Verify-VisualEditing.html', 'Verify-ElementSyntax.html', 'Verify-LocalImages.html', 'Verify-Quotes.html')
 if ($ExportedHtml) { $fixtures += $ExportedHtml }
 foreach ($fixture in $fixtures) {
     $profile = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString('N'))
@@ -15,10 +15,10 @@ foreach ($fixture in $fixtures) {
     if ($isExport) {
         $expression = @'
 (async () => {
-  if (document.readyState !== 'complete') return 'RUNNING';
+  if (document.URL !== __EXPECTED_DOCUMENT_URL__ || document.readyState !== 'complete') return 'RUNNING';
   const expected = [['赤い印',30,10],['縦長の図',14,28],['共通のタイル',24,12],['写真',21,14]];
   const imgs = [...document.images], code = [...document.querySelectorAll('pre code')].map(c => c.textContent);
-  if (document.querySelector('h1')?.textContent !== '書き出しの確認' || !document.body.textContent.includes('保存した本文。')) return 'FAIL: title or paragraph';
+  if (document.querySelector('h1')?.textContent !== '書き出しの確認' || !document.body.textContent.includes('保存した本文。')) return 'FAIL: title or paragraph (h1=' + JSON.stringify(document.querySelector('h1')?.textContent) + ', charset=' + document.characterSet + ')';
   if (code.length !== 3 || code[0] !== '// SINGLE-TAG-VISIBLE' || code[1] !== '起動基盤の段階では、ホーム画面と「AsciiBlazor について」を表示できます。') return 'FAIL: source ranges';
   if (!code[2].includes('外部引用') || document.documentElement.outerHTML.includes('fixture_redaction_canary')) return 'FAIL: external diagnostic';
   if (imgs.length !== expected.length) return 'FAIL: image count';
@@ -31,6 +31,7 @@ foreach ($fixture in $fixtures) {
   return 'PASS';
 })()
 '@
+        $expression = $expression.Replace('__EXPECTED_DOCUMENT_URL__', (ConvertTo-Json -InputObject $uri.AbsoluteUri -Compress))
     }
     $browser = Start-Process -FilePath $edge -ArgumentList @(
         '--headless', '--disable-extensions', '--disable-background-networking', '--allow-file-access-from-files',

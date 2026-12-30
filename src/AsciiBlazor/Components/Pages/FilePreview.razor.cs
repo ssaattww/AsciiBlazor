@@ -16,13 +16,27 @@ public partial class FilePreview : IAsyncDisposable
     private IJSObjectReference? controller;
     private DotNetObjectReference<FilePreview>? receiver;
 
-    private async Task EnterVisualAsync()
+    private bool syntaxMode;
+    private Task EnterVisualAsync() => SwitchVisualAsync(false);
+    private Task EnterSyntaxAsync() => SwitchVisualAsync(true);
+
+    [JSInvokable]
+    public Task ApplyElementSyntax(int session) => InvokeAsync(async () =>
     {
-        if (busy || buffer is null || visual is not null) return;
+        if (session != visualSession || !syntaxMode || confirmOpen) return;
+        await SwitchVisualAsync(true);
+        StateHasChanged();
+    });
+
+    private async Task SwitchVisualAsync(bool syntax)
+    {
+        if (busy || confirmOpen || buffer is null || !await ReadVisualAsync()) return;
         busy = true;
         try
         {
-            var result = await RenderAsync(path, buffer.Current, visualEditing: true);
+            var result = await RenderAsync(path, buffer.Current, visualEditing: true, syntax: syntax);
+            await LeaveVisualAsync();
+            syntaxMode = syntax;
             visual = result.Visual!;
             visualSource = buffer.Current;
             CloseGuard.CheckVisualClose = CheckVisualCloseAsync;
@@ -30,11 +44,11 @@ public partial class FilePreview : IAsyncDisposable
             mountFailed = false;
             visualDirty = editing = false;
             ResetPanel();
-            notice = visual.Slots.Length == 0 ? "この文書はソース表示で編集できます。" :
+            notice = syntax ? "要素を選ぶと、その場所に AsciiDoc の構文を表示します。追加位置を選んで手入力するか、種類を選んでください。" : visual.Slots.Length == 0 ? "この文書はソース表示で編集できます。" :
                 "見出し、段落、表のセル、引用本文をクリックして入力できます。Esc でその箇所を元に戻せます。";
         }
         catch (Exception) { notice = "直接編集の表示を準備できませんでした。"; }
-        finally { busy = false; }
+        finally { await ResumeVisualAsync(); busy = false; }
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
@@ -119,8 +133,10 @@ public partial class FilePreview : IAsyncDisposable
         {
             if (controller is null) throw new InvalidOperationException();
             var edits = await controller.InvokeAsync<VisualTextEdit[]>("read");
-            var next = VisualTextEdits.Apply(visualSource, visual.Slots, edits);
-            if (edits.Length > 0)
+            var next = syntaxMode && edits.Length > 0
+                ? edits.Length == 1 ? ElementSyntax.Apply(visualSource, visual.Slots, edits[0], visual.HeaderLine, visual.BodyStartLine) : throw new InvalidDataException("一つの要素を選んでください。")
+                : VisualTextEdits.Apply(visualSource, visual.Slots, edits);
+            if (!syntaxMode && edits.Length > 0)
             {
                 await using var module = await JS.InvokeAsync<IJSObjectReference>("import", "./js/file-preview.js");
                 if (!await module.InvokeAsync<bool>("verifyVisual", next.TrimStart('\uFEFF'), edits, visual.Slots))

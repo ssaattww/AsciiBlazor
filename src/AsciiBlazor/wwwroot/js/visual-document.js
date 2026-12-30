@@ -1,3 +1,4 @@
+import { syntaxFrame } from './syntax-frame.js';
 import { Html5Converter } from '../vendor/asciidoctor-4.4.0/index.js';
 
 // Read only plain PSV tables. Each separator in the source must account for exactly
@@ -35,6 +36,7 @@ function tableSlots(table, lines, allowed) {
 // A marker exists only during this conversion. Static HTML and pasted markup cannot grant an edit slot.
 export function visualMapping(source) {
     const lines = source.split(/\r\n|\r|\n/);
+    const structure = { headerLine: null, bodyStartLine: 0, empty: source.trim() === '' };
     const key = 'data-ab-' + crypto.randomUUID();
     const slots = new Map();
     const allowed = /^[\p{L}\p{N}（「『(][\p{L}\p{M}\p{N} （）「」『』()、。！？・，．,.!?]*$/u;
@@ -64,6 +66,15 @@ export function visualMapping(source) {
     }
     class MappedHtml extends Html5Converter {
         async convert_embedded(n) {
+            if (n.hasHeader()) {
+                structure.headerLine = (n.header?.sourceLocation?.lineno ?? 1) - 1;
+                // Insert before the first body block's attributes, never before the document header.
+                const firstBody = n.getBlocks()[0];
+                const stop = firstBody ? (firstBody.sourceLocation?.lineno ?? 1) - 1 : lines.length;
+                let line = structure.headerLine + 1;
+                while (line < stop && lines[line]?.trim() !== '') line++;
+                structure.bodyStartLine = line < stop ? line + 1 : firstBody ? null : lines.length;
+            }
             const html = await super.convert_embedded(n);
             return n.hasHeader() ? mark(html, /^<h1\b/, n.header?.sourceLocation?.lineno - 1, true, n) : html;
         }
@@ -98,7 +109,7 @@ export function visualMapping(source) {
     }
     const nodes = new Map();
     return {
-        converter: MappedHtml,
+        converter: MappedHtml, structure,
         remember(input, output) {
             if (!input.hasAttribute(key)) return;
             const slot = slots.get(Number(input.getAttribute(key)));
@@ -116,6 +127,7 @@ export function visualMapping(source) {
                 if (duplicate.has(slot.line + ':' + slot.part)) continue;
                 node.dataset.editPart = String(slot.part);
                 node.dataset.editKind = slot.kind;
+                node.dataset.syntaxPrefix = slot.prefix;
                 node.setAttribute('data-edit-line', String(slot.line));
                 result.push(slot);
             }
@@ -162,14 +174,15 @@ function frameEditor() {
     parent.postMessage('ascii-visual-ready', '*');
 }
 
-export function editableDocument(clean, baseCss, policy, mapping) {
+export function editableDocument(clean, baseCss, policy, mapping, syntax = false) {
     const slots = mapping.decorate();
     const nonce = crypto.randomUUID().replaceAll('-', '');
     const html = '<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="' +
         policy + "; script-src 'nonce-" + nonce + "'; connect-src 'none'" + '"><style>' + baseCss +
+        '.syntax-panel{display:flex;align-items:center;gap:.4em;flex-wrap:wrap;border-inline-start:3px solid #467ab2;padding:.6em .8em;margin:.5em 0;background:#f5f9fd}.syntax-panel button,.syntax-panel select{font:inherit;padding:.15em .45em}.syntax-panel textarea:focus{outline:2px solid #467ab2;outline-offset:0}.syntax-panel textarea{display:block;width:100%;min-height:4em;box-sizing:border-box;font:1rem/1.5 monospace}[data-edit-line][role=button]{cursor:pointer}[aria-current=true]{outline:2px solid #467ab2}' +
         '[contenteditable]:focus{outline:2px solid #467ab2;outline-offset:2px}</style></head><body>' + clean.innerHTML +
-        '<script nonce="' + nonce + '">(' + frameEditor.toString() + ')()</' + 'script></body></html>';
-    return { html, slots };
+        '<script nonce="' + nonce + '">(' + (syntax ? syntaxFrame : frameEditor).toString() + ')(' + (syntax ? JSON.stringify(mapping.structure) : '') + ')</' + 'script></body></html>';
+    return { html, slots, headerLine: mapping.structure.headerLine, bodyStartLine: mapping.structure.bodyStartLine };
 }
 
 const mounts = new WeakMap();
@@ -180,6 +193,7 @@ export function mountVisual(frame, html, dotnet, generation) {
     const { port1, port2 } = new MessageChannel();
     const ready = new Promise((resolve) => {
         port1.onmessage = e => {
+            if (e.data === 'apply-element') { dotnet.invokeMethodAsync('ApplyElementSyntax', generation).catch(() => {}); return; }
             if (typeof e.data !== 'boolean') return;
             resolve();
             dotnet.invokeMethodAsync('VisualDirty', generation, e.data).catch(() => {});

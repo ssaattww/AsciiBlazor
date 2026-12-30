@@ -19,5 +19,6 @@
 | TASK-013 | P05 | 表の通常テキストセルと自文書の引用本文を直接編集・保存できる | [完了](../reports/issue-27-table-quote-editing.md) |
 | TASK-014 | P06 | フォルダ内の文書・画像を一覧し、対象文書を開き保存できる | [完了](../reports/issue-29-folder-workspace.md) |
 | TASK-015 | P07 | Windows の実アプリで仕様を検証し、レビューと初版公開判断を行う | [技術受入完了・初版配布判断待ち](../reports/issue-22-desktop-menu.md) |
+| TASK-016 | P05 | 選択要素の構文を直接・GUIで変更し、要素を追加して保存できる | [実装・Windows検証](../reports/issue-32-element-syntax.md) |
 
 検証・レビューの結果は reports/ に記録する。技術要件を守り、各作業の具体的な実装方式は対応範囲に合わせて決める。
