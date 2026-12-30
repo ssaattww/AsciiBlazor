@@ -21,4 +21,6 @@
 | TASK-015 | P07 | Windows の実アプリで仕様を検証し、レビューと初版公開判断を行う | [技術受入完了・初版配布判断待ち](../reports/issue-22-desktop-menu.md) |
 | TASK-016 | P05 | 選択要素の構文を直接・GUIで変更し、要素を追加して保存できる | [実装・Windows検証](../reports/issue-32-element-syntax.md) |
 
+| TASK-017 | P05 | [Issue #34](https://github.com/ssaattww/AsciiBlazor/issues/34)：文書内の連続編集とカーソル位置からの構文・要素追加、既存機能の保持 | 進行中 |
+
 検証・レビューの結果は reports/ に記録する。技術要件を守り、各作業の具体的な実装方式は対応範囲に合わせて決める。
