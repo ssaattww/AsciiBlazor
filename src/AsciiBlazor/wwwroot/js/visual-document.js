@@ -1,3 +1,4 @@
+import { syntaxFrame } from './syntax-frame.js';
 import { Html5Converter } from '../vendor/asciidoctor-4.4.0/index.js';
 
 // Read only plain PSV tables. Each separator in the source must account for exactly
@@ -116,6 +117,7 @@ export function visualMapping(source) {
                 if (duplicate.has(slot.line + ':' + slot.part)) continue;
                 node.dataset.editPart = String(slot.part);
                 node.dataset.editKind = slot.kind;
+                node.dataset.syntaxPrefix = slot.prefix;
                 node.setAttribute('data-edit-line', String(slot.line));
                 result.push(slot);
             }
@@ -162,13 +164,14 @@ function frameEditor() {
     parent.postMessage('ascii-visual-ready', '*');
 }
 
-export function editableDocument(clean, baseCss, policy, mapping) {
+export function editableDocument(clean, baseCss, policy, mapping, syntax = false) {
     const slots = mapping.decorate();
     const nonce = crypto.randomUUID().replaceAll('-', '');
     const html = '<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="' +
         policy + "; script-src 'nonce-" + nonce + "'; connect-src 'none'" + '"><style>' + baseCss +
+        '.syntax-panel{border:1px solid #7894ad;padding:.5em;background:#f5f9fd}.syntax-panel textarea{display:block;width:100%;min-height:4em;box-sizing:border-box;font:1rem/1.5 monospace}.syntax-panel>*{margin:.15em}[data-edit-line][role=button]{cursor:pointer}[aria-current=true]{outline:2px solid #467ab2}' +
         '[contenteditable]:focus{outline:2px solid #467ab2;outline-offset:2px}</style></head><body>' + clean.innerHTML +
-        '<script nonce="' + nonce + '">(' + frameEditor.toString() + ')()</' + 'script></body></html>';
+        '<script nonce="' + nonce + '">(' + (syntax ? syntaxFrame : frameEditor).toString() + ')()</' + 'script></body></html>';
     return { html, slots };
 }
 
@@ -180,6 +183,7 @@ export function mountVisual(frame, html, dotnet, generation) {
     const { port1, port2 } = new MessageChannel();
     const ready = new Promise((resolve) => {
         port1.onmessage = e => {
+            if (e.data === 'apply-element') { dotnet.invokeMethodAsync('ApplyElementSyntax', generation).catch(() => {}); return; }
             if (typeof e.data !== 'boolean') return;
             resolve();
             dotnet.invokeMethodAsync('VisualDirty', generation, e.data).catch(() => {});
