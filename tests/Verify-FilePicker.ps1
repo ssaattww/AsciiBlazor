@@ -404,12 +404,30 @@ try {
         Find-RevealedName '見出し 1 行目' ([System.Windows.Automation.ControlType]::Group) $true
     }
     Click-VisibleButton $heading -Pointer
-    $null = Wait-Until -Description 'Title is editable during quote preview' -Condition { Get-PickerItem '要素の AsciiDoc 構文' $true }
-    Send-OwnedMenuKey '{END}x^s'
-    $initial = $initial.Replace('= 公開コード引用の確認', '= 公開コード引用の確認x')
-    $null = Wait-Until -Description 'Saving a new document revision discards stale quote preview' -Condition {
-        [IO.File]::ReadAllText($githubDoc) -ceq $initial -and !(Get-PickerItem '文書末尾に引用を保存')
+    $rawTitle = Wait-Until -Description 'Title is editable during quote preview' -Condition { Get-PickerItem '要素の AsciiDoc 構文' $true }
+    $actualTitle = $rawTitle.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
+    if ($actualTitle -cne '= 公開コード引用の確認') { throw "Unexpected quote editor title: $actualTitle" }
+    Click-VisibleButton $rawTitle -Pointer
+    Send-OwnedMenuKey '{END}'
+    Send-OwnedMenuKey 'x'
+    $null = Wait-Until -Description 'Actual edited title before saving' -Condition {
+        $field = Get-PickerItem '要素の AsciiDoc 構文' $true
+        $field -and $field.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -ceq '= 公開コード引用の確認x'
     }
+    Write-Host 'PASS: typed new title while quote preview was open.'
+    $null = Wait-Until -Description 'New title marks the document dirty' -Condition {
+        foreach ($root in @(Get-AppRoots)) {
+            $label = Find-DialogControl $root ([System.Windows.Automation.AutomationElement]::ClassNameProperty) 'document-name'
+            if (!$label -or $label.Current.IsOffscreen) { continue }
+            $name = Find-DialogControl $label ([System.Windows.Automation.AutomationElement]::NameProperty) 'github.adoc'
+            $marker = Find-DialogControl $label ([System.Windows.Automation.AutomationElement]::NameProperty) ' *'
+            if ($name -and $marker -and !$name.Current.IsOffscreen -and !$marker.Current.IsOffscreen) { return $true }
+        }
+    }
+    Open-MenuCommand 'ファイル' '文書を保存'
+    $initial = $initial.Replace('= 公開コード引用の確認', '= 公開コード引用の確認x')
+    $null = Wait-Until -Description 'Actual new source saved' -Condition { [IO.File]::ReadAllText($githubDoc) -ceq $initial }
+    $null = Wait-Until -Description 'Saving a new document revision discards stale quote preview' -Condition { !(Get-PickerItem '文書末尾に引用を保存') }
     $urlField = Get-PickerItem 'GitHub ファイル URL' $true
     if (!$urlField) {
         Click-VisibleButton (Wait-Until -Description 'Quote module after document save' -Condition { Get-PickerItem 'GitHub からコードを引用' })

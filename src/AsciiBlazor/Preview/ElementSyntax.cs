@@ -3,7 +3,7 @@ namespace AsciiBlazor.Preview;
 // Positions are resolved against the frozen source, never against generated HTML.
 internal static class ElementSyntax
 {
-    internal static string Apply(string source, IReadOnlyList<VisualSlot> slots, VisualTextEdit edit, int? headerLine = null, int? bodyStartLine = 0)
+    internal static string Apply(string source, IReadOnlyList<VisualSlot> slots, VisualTextEdit edit, int? headerLine = null, int? bodyStartLine = 0, IReadOnlyDictionary<int, VisualTextEdit>? liveEdits = null)
     {
         var body = source.StartsWith('\uFEFF') ? 1 : 0;
         var firstBreak = source.IndexOfAny(['\r', '\n']);
@@ -84,32 +84,57 @@ internal static class ElementSyntax
                         if (nextLine < source.Length && source[nextLine] is not ('\r' or '\n'))
                             throw new InvalidDataException("題名に著者・属性などのヘッダー行が続きます。題名の内容を編集するか、ソース表示でヘッダー全体を変更してください。");
                     }
-                    var prefixLength = raw.IndexOf(' ');
-                    var singleHeading = prefixLength is >= 1 and <= 6 &&
-                        raw.AsSpan(0, prefixLength).IndexOfAnyExcept('=') < 0 &&
-                        !raw.Contains('\r') && !raw.Contains('\n');
-                    if (slot.Kind == "heading" && !singleHeading)
+                    // The editor's blocks are separated in the source as well: ordinary
+                    // adjacent blocks need a blank line, whereas two different list
+                    // kinds need the AsciiDoc list separator (blank lines alone nest them).
+                    static int Kind(string line) => line.StartsWith(". ") ? 1 : line.StartsWith("* ") ? 2 :
+                        System.Text.RegularExpressions.Regex.IsMatch(line, "^={1,6} ") ? 3 : 0;
+                    static bool ListKind(int kind) => kind is 1 or 2;
+                    static bool Mixed(int left, int right) => ListKind(left) && ListKind(right) && left != right;
+                    static bool NeedBlank(int left, int right) => !(left == right && ListKind(left)) && !(left == 3 && right == 3);
+                    var pieces = raw.ReplaceLineEndings("\n").Split("\n\n");
+                    var firstKind = Kind(pieces[0]);
+                    var lastKind = Kind(pieces[^1]);
+                    for (var i = 1; i < pieces.Length; i++)
+                        if (Mixed(Kind(pieces[i - 1]), Kind(pieces[i]))) pieces[i - 1] += "\n\n//";
+                    if (pieces.Length > 1) raw = string.Join("\n\n", pieces).ReplaceLineEndings(eol);
+
+                    var previous = slots.Where(s => s.Line < slot.Line && s.Part == 0 && s.Kind is "heading" or "paragraph" or "item").MaxBy(s => s.Line);
+                    var previousStart = LineOffset(Math.Max(0, slot.Line - 1));
+                    var previousKind = previous is not null && liveEdits?.TryGetValue(previous.Line, out var priorEdit) == true
+                        ? Kind(priorEdit.Text.ReplaceLineEndings("\n").Split("\n\n")[^1])
+                        : previous is null ? 0 : Kind(previous.Prefix + previous.Original);
+                    var adjacentPrevious = previous is not null && source.AsSpan(LineOffset(previous.Line + 1), start - LineOffset(previous.Line + 1)).IsWhiteSpace();
+                    var addBefore = adjacentPrevious && Mixed(previousKind, firstKind);
+                    var firstChanged = Kind(slot.Prefix + slot.Original) != firstKind;
+                    var lastChanged = Kind(slot.Prefix + slot.Original) != lastKind || pieces.Length > 1;
+                    if (slot.Line > 0 && !source.AsSpan(previousStart, start - previousStart).IsWhiteSpace() &&
+                        (firstChanged && NeedBlank(previousKind, firstKind) || addBefore))
                     {
-                        // A heading ends at the line break; a paragraph or list does not.
-                        // Preserve the original terminator and insert a separator only where needed.
-                        var previousStart = LineOffset(Math.Max(0, slot.Line - 1));
-                        if (slot.Line > 0 && !source.AsSpan(previousStart, start - previousStart).IsWhiteSpace())
-                        {
-                            if (!slots.Any(s => s.Line == slot.Line - 1 && s.Part == 0 && s.Kind is "heading" or "paragraph"))
-                                throw new InvalidDataException("前の行との区切りを確認できません。ソース表示で変更してください。");
-                            var separator = source[start - 1] == '\r' && eol == "\n" ? "\r" : eol;
-                            if (!raw.StartsWith('\r') && !raw.StartsWith('\n')) raw = separator + raw;
-                        }
-                        var nextStart = LineOffset(slot.Line + 1);
-                        var nextEnd = LineOffset(slot.Line + 2);
-                        if (nextStart < source.Length && !source.AsSpan(nextStart, nextEnd - nextStart).IsWhiteSpace())
-                        {
-                            var terminator = source[end..nextStart];
-                            var separator = terminator == "\r" && eol == "\n" ? "\r" : eol;
-                            var tail = raw.AsSpan(raw.LastIndexOfAny(['\r', '\n']) + 1);
-                            if (!tail.IsWhiteSpace() || raw.EndsWith('\r') && terminator == "\n")
-                                return source[..start] + raw + terminator + separator + source[nextStart..];
-                        }
+                        if (!adjacentPrevious)
+                            throw new InvalidDataException("前の行との区切りを確認できません。ソース表示で変更してください。");
+                        var separator = source[start - 1] == '\r' && eol == "\n" ? "\r" : eol;
+                        if (!raw.StartsWith('\r') && !raw.StartsWith('\n')) raw = separator + raw;
+                    }
+                    if (addBefore) raw = eol + "//" + eol + eol + raw.TrimStart('\r','\n');
+
+                    var next = slots.Where(s => s.Line > slot.Line && s.Part == 0 && s.Kind is "heading" or "paragraph" or "item").MinBy(s => s.Line);
+                    var nextStart = LineOffset(slot.Line + 1);
+                    var nextEnd = LineOffset(slot.Line + 2);
+                    var nextKind = next is null ? 0 : Kind(next.Prefix + next.Original);
+                    // When both sides change, the right-side edit (applied first) owns
+                    // the mixed-list separator so the earlier replacement cannot add it twice.
+                    var addAfter = next is not null && liveEdits?.ContainsKey(next.Line) != true &&
+                        source.AsSpan(nextStart, LineOffset(next.Line) - nextStart).IsWhiteSpace() && Mixed(lastKind,nextKind);
+                    if (addAfter) raw += eol + eol + "//" + (Separated(source.AsSpan(end), true) ? "" : eol);
+                    else if (lastChanged && nextStart < source.Length && !source.AsSpan(nextStart, nextEnd - nextStart).IsWhiteSpace() &&
+                        NeedBlank(lastKind, Kind(source[nextStart..nextEnd].TrimEnd('\r', '\n'))))
+                    {
+                        var terminator = source[end..nextStart];
+                        var separator = terminator == "\r" && eol == "\n" ? "\r" : eol;
+                        var tail = raw.AsSpan(raw.LastIndexOfAny(['\r', '\n']) + 1);
+                        if (!tail.IsWhiteSpace() || raw.EndsWith('\r') && terminator == "\n")
+                            return source[..start] + raw + terminator + separator + source[nextStart..];
                     }
                     return source[..start] + raw + source[end..];
                 }
@@ -149,8 +174,9 @@ internal static class ElementSyntax
         if (blocks.GroupBy(e => e.Line).Any(g => g.Count() != 1) ||
             blocks.Any(e => e.Part != 0 || !(e.Operation == "end" && e.Line == -1 || e.Operation is ("replace" or "code" or "join") && e.Line >= 0)))
             throw new InvalidDataException("編集位置を確認できません。");
+        var byLine = blocks.ToDictionary(e => e.Line);
         foreach (var edit in blocks.OrderByDescending(e => e.Operation == "end" ? int.MaxValue : e.Line))
-            result = Apply(result, view.Slots, edit, view.HeaderLine, view.BodyStartLine);
+            result = Apply(result, view.Slots, edit, view.HeaderLine, view.BodyStartLine, byLine);
         return result;
     }
 

@@ -92,6 +92,47 @@ try {
     check(literal.d.querySelector('[role=status]')?.textContent.includes('通常の文章'),'unsafe literal draft appears valid');
     const bad=await literal.read();check(!await verifyVisual('[quote]\n____\n1. First\n____',bad,literal.slots),'list was accepted as literal quoted paragraph');
     literal.ctrl.close();
+    const cases=[
+        ['adjacent paragraphs','Alpha\n\nBeta\n\nAfter',[[0,'. '],[2,'. ']],'. Alpha\n\n. Beta\n\nAfter'],
+        ['new before list','Alpha\n\n. Beta\n\nAfter',[[0,'. ']],'. Alpha\n\n. Beta\n\nAfter'],
+        ['new after list','. Alpha\n\nBeta\n\nAfter',[[2,'. ']],'. Alpha\n\n. Beta\n\nAfter'],
+        ['first becomes paragraph','. Alpha\n. Beta\n\nAfter',[[0,'']],'Alpha\n\n. Beta\n\nAfter'],
+        ['last becomes paragraph','. Alpha\n. Beta\n\nAfter',[[1,'']],'. Alpha\n\nBeta\n\nAfter'],
+        ['middle switches list kind','. Alpha\n. Beta\n. Gamma\n\nAfter',[[1,'* ']],'. Alpha\n\n//\n\n* Beta\n\n//\n\n. Gamma\n\nAfter'],
+        ['neighboring headings','== Alpha\n\n== Beta\n\nAfter',[[0,'. '],[2,'. ']],'. Alpha\n\n. Beta\n\nAfter'],
+        ['split list item','. Alpha\n. Beta\n\nAfter',[[0,'SPLIT']],'. Alpha\n\n. Gamma\n. Beta\n\nAfter'],
+        ['first becomes heading','. Alpha\n. Beta\n\nAfter',[[0,'== ']],'== Alpha\n\n. Beta\n\nAfter'],
+        ['last becomes heading','. Alpha\n. Beta\n\nAfter',[[1,'== ']],'. Alpha\n\n== Beta\n\nAfter'],
+        ['end empty list continuation','. Alpha\n. Beta\n\nAfter',[[0,'EMPTY']],'. Alpha\n\nNew\n\n. Beta\n\nAfter'],
+    ];
+    function structure(d){
+        return [...d.querySelectorAll('ol,ul')].filter(n=>!n.parentElement.closest('ol,ul'))
+            .map(n=>[n.tagName,[...n.children].map(c=>c.textContent.trim())]);
+    }
+    for(const [name,source,actions,saved] of cases){
+        const x=await fixture(source);
+        for(const [line,prefix] of actions){
+            x.focus(line);
+            if(prefix==='SPLIT'||prefix==='EMPTY'){
+                x.input().setSelectionRange(x.input().value.length,x.input().value.length);
+                x.key('Enter');if(prefix==='EMPTY')x.key('Enter');x.type(prefix==='SPLIT'?'Gamma':'New');
+            }else{
+                x.key('ContextMenu');const select=x.d.querySelector('select');select.value=prefix;select.dispatchEvent(new Event('change'));
+            }
+        }
+        x.input().blur();await wait(100);
+        const delta=await x.read();
+        const typed=actions.map(([line,prefix])=>{
+            const original=source.split('\n')[line];
+            const text=prefix==='SPLIT'?original+'\n\n. Gamma':
+                prefix==='EMPTY'?original+'\n\nNew':prefix+original.replace(/^(?:={1,6}|[*.]) /,'');
+            return {line,part:0,text,operation:'replace'};
+        });
+        check(JSON.stringify(delta)===JSON.stringify(typed),name+' source edits differ '+JSON.stringify(delta));
+        const y=await fixture(saved);
+        check(JSON.stringify(structure(x.d))===JSON.stringify(structure(y.d)),name+' differs: '+JSON.stringify({actual:structure(x.d),reopen:structure(y.d)}));
+        x.ctrl.close();y.ctrl.close();
+    }
     const numbered=await fixture('Alpha\n\nAfter');
     numbered.focus(0);numbered.key('ContextMenu');
     const kinds=numbered.d.querySelector('select');kinds.value='. ';kinds.dispatchEvent(new Event('change'));

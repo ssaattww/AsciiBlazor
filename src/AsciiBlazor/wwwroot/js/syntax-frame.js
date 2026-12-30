@@ -108,20 +108,6 @@ export function syntaxFrame({headerLine, empty}) {
     // A new list item is a sibling, not a second paragraph in the old <li>. A change of kind
     // breaks the list into runs, keeping the authored list attributes on runs of the same type.
     function layoutLists() {
-        // Source paragraphs can become list items too. Group adjacent writable siblings
-        // so numbering continues across an Enter split or two neighboring source slots.
-        for(let i=0;i<groups.length;i++){
-            const g=groups[i];
-            if(g.region || g.literal || g.kind==='item' || !g.blocks.some(b=>/^[*.] /.test(b.raw)))continue;
-            const eligible=h=>h&&!h.region&&!h.literal&&h.kind!=='item'&&h.anchor.parentNode===g.anchor.parentNode;
-            let a=i,z=i;
-            while(groups[a].joinBefore && eligible(groups[a-1]))a--;
-            while(groups[z+1]?.joinBefore && eligible(groups[z+1]))z++;
-            const region={el:document.createElement('div'),groups:groups.slice(a,z+1),template:null};
-            region.groups[0].anchor.before(region.el);
-            for(const h of region.groups)h.region=region;
-            listRegions.push(region);
-        }
         for(const region of listRegions){
             const key=region.groups.flatMap(g=>g.blocks.map(b=>b.id+':'+(b.raw.match(/^[*.] /)?.[0]||''))).join(',');
             if(region.layout===key)continue;
@@ -133,7 +119,7 @@ export function syntaxFrame({headerLine, empty}) {
                     const next=b.raw.startsWith('* ')?'UL':b.raw.startsWith('. ')?'OL':'';
                     if(!next){type='';current=null;fragment.append(b.el);continue;}
                     if(next!==type){
-                        current=next===region.template?.tagName?region.template.cloneNode(false):document.createElement(next);
+                        current=next===g.listTemplate?.tagName?g.listTemplate.cloneNode(false):document.createElement(next);
                         fragment.append(current);type=next;
                     }
                     const li=document.createElement('li');li.append(b.el);li.setAttribute('aria-label',b.el.textContent);current.append(li);
@@ -343,22 +329,61 @@ export function syntaxFrame({headerLine, empty}) {
         sel.addEventListener('blur',()=>queueMicrotask(()=>{if(helper!==sel)return;off();if(active&&!active.block.el.contains(document.activeElement))finish();}));
     }
     const controls=[...document.querySelectorAll('[data-edit-line]')];
+    // Asciidoctor wraps paragraphs and lists in separate anonymous divs. Flatten
+    // only the wrappers proven to contain that block alone, never a section,
+    // table, or unrelated content. Regions then model consecutive source slots,
+    // independent of the list type currently being edited.
+    function unwrapBlock(node){
+        const wrapper=node.parentElement;
+        if(wrapper?.tagName==='DIV' && !wrapper.attributes.length &&
+           [...wrapper.childNodes].every(n=>n===node || n.nodeType===Node.TEXT_NODE&&!n.textContent.trim()))
+            wrapper.replaceWith(node);
+    }
     const lists=new Map();
     for(const el of controls){
+        if(el.dataset.editKind==='paragraph')unwrapBlock(el);
         const list=el.dataset.editKind==='item'?el.closest('ol,ul'):null;
         if(list&&!lists.has(list)){
             const simple=[...list.children].every(li=>li.tagName==='LI'&&li.children.length===1&&li.firstElementChild.dataset.editKind==='item');
-            if(simple){
-                const region={el:document.createElement('div'),groups:[],template:list.cloneNode(false)};
-                lists.set(list,region);list.before(region.el);listRegions.push(region);
-            }else lists.set(list,null);
+            if(simple){unwrapBlock(list);lists.set(list,list.cloneNode(false));}
+            else lists.set(list,null);
         }
-        const g=register(el),region=lists.get(list);
-        if(region){g.region=region;region.groups.push(g);}
+        const g=register(el);
+        if(list&&lists.get(list)){
+            g.listTemplate=lists.get(list);
+            list.before(g.anchor,...g.blocks.map(b=>b.el));
+        }
+    }
+    for(const [list,template] of lists)if(template)list.remove();
+    // Section wrappers are presentation-only in the sanitized document. A section
+    // consisting entirely of these editable flow blocks can also be flattened.
+    // A wrapper containing any uneditable content stays in its original place.
+    const flowNodes=new Set(groups.filter(g=>!g.literal&&(g.kind!=='item'||g.listTemplate)).flatMap(g=>[g.anchor,...g.blocks.map(b=>b.el)]));
+    for(const wrapper of [...document.querySelectorAll('div:not([class])')].reverse()){
+        if(!wrapper.attributes.length&&wrapper.childNodes.length&&
+            [...wrapper.childNodes].every(n=>flowNodes.has(n)||n.nodeType===Node.TEXT_NODE&&!n.textContent.trim()))
+            wrapper.replaceWith(...Array.from(wrapper.childNodes));
+    }
+    const tail=document.body.appendChild(document.createElement('p'));register(tail,true);
+    const writable=g=>!g.literal && (g.kind!=='item'||g.listTemplate);
+    function adjacent(left,right){
+        if(!right.joinBefore || left.anchor.parentNode!==right.anchor.parentNode)return false;
+        let n=left.blocks.at(-1).el.nextSibling;
+        while(n&&n.nodeType===Node.TEXT_NODE&&!n.textContent.trim())n=n.nextSibling;
+        return n===right.anchor;
+    }
+    for(let i=0;i<groups.length;){
+        const first=groups[i];
+        if(!writable(first)){i++;continue;}
+        let end=i+1;
+        while(end<groups.length&&writable(groups[end])&&adjacent(groups[end-1],groups[end]))end++;
+        const region={el:document.createElement('div'),groups:groups.slice(i,end)};
+        first.anchor.before(region.el);
+        for(const g of region.groups)g.region=region;
+        listRegions.push(region);
+        i=end;
     }
     layoutLists();
-    for(const [list,region] of lists)if(region)list.remove();
-    const tail=document.body.appendChild(document.createElement('p'));register(tail,true);
     document.addEventListener('keydown',e=>{
         if(e.defaultPrevented || composing||e.isComposing)return;
         if(!(e.ctrlKey||e.metaKey)){

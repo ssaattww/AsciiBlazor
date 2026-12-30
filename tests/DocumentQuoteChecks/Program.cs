@@ -155,4 +155,29 @@ try {
     ElementSyntax.Apply("[#section]\n== Section\nBody",[new(1,"== ","Section",Kind:"heading")],new(1,"Section",Operation:"replace"));
     throw new Exception("Ambiguous preceding block attribute was detached.");
 } catch (InvalidDataException) { }
+
+// The same fixtures are exercised by the real renderer in Verify-ElementSyntax.html.
+void VerifyLiveList(string source, string expected, params VisualTextEdit[] edits)
+{
+    var slots = source.Split('\n').Select((line,i) => (line,i)).Where(x=>x.line.Length>0).Select(x =>
+    {
+        var prefix = x.line.StartsWith(". ") ? ". " : x.line.StartsWith("* ") ? "* " : x.line.StartsWith("== ") ? "== " : "";
+        return new VisualSlot(x.i,prefix,x.line[prefix.Length..],Kind:prefix=="== "?"heading":prefix.Length>0?"item":"paragraph");
+    }).ToArray();
+    var actual=ElementSyntax.ApplyLive(source,new VisualDocument("",slots,null,0),edits);
+    ExpectElement(expected,actual);
+}
+VerifyLiveList("Alpha\n\nBeta\n\nAfter", ". Alpha\n\n. Beta\n\nAfter", new VisualTextEdit(0,". Alpha",Operation:"replace"),new VisualTextEdit(2,". Beta",Operation:"replace"));
+VerifyLiveList("Alpha\n\n. Beta\n\nAfter", ". Alpha\n\n. Beta\n\nAfter", new VisualTextEdit(0,". Alpha",Operation:"replace"));
+VerifyLiveList(". Alpha\n\nBeta\n\nAfter", ". Alpha\n\n. Beta\n\nAfter", new VisualTextEdit(2,". Beta",Operation:"replace"));
+VerifyLiveList(". Alpha\n. Beta\n\nAfter","Alpha\n\n. Beta\n\nAfter",new VisualTextEdit(0,"Alpha",Operation:"replace"));
+VerifyLiveList(". Alpha\n. Beta\n\nAfter",". Alpha\n\nBeta\n\nAfter",new VisualTextEdit(1,"Beta",Operation:"replace"));
+VerifyLiveList(". Alpha\n. Beta\n. Gamma\n\nAfter",". Alpha\n\n//\n\n* Beta\n\n//\n\n. Gamma\n\nAfter",new VisualTextEdit(1,"* Beta",Operation:"replace"));
+VerifyLiveList("== Alpha\n\n== Beta\n\nAfter",". Alpha\n\n. Beta\n\nAfter",new VisualTextEdit(0,". Alpha",Operation:"replace"),new VisualTextEdit(2,". Beta",Operation:"replace"));
+VerifyLiveList(". Alpha\n. Beta\n\nAfter",". Alpha\n\n. Gamma\n. Beta\n\nAfter",new VisualTextEdit(0,". Alpha\n\n. Gamma",Operation:"replace"));
+VerifyLiveList(". Alpha\n. Beta\n\nAfter","== Alpha\n\n. Beta\n\nAfter",new VisualTextEdit(0,"== Alpha",Operation:"replace"));
+VerifyLiveList(". Alpha\n. Beta\n\nAfter",". Alpha\n\n== Beta\n\nAfter",new VisualTextEdit(1,"== Beta",Operation:"replace"));
+VerifyLiveList(". Alpha\n. Beta\n\nAfter",". Alpha\n\nNew\n\n. Beta\n\nAfter",new VisualTextEdit(0,". Alpha\n\nNew",Operation:"replace"));
+VerifyLiveList(". Alpha\n. Beta","* Alpha\n* Beta",new VisualTextEdit(0,"* Alpha",Operation:"replace"),new VisualTextEdit(1,"* Beta",Operation:"replace"));
+Console.WriteLine("PASS: twelve adjacent list operations produce independent source blocks.");
 Console.WriteLine("PASS: heading-to-paragraph/list replacement preserves adjacent body and mixed newlines.");

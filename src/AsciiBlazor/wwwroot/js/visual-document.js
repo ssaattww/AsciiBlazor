@@ -92,9 +92,9 @@ export function visualMapping(source, live = false) {
                 const item=parsed[i], line=item.sourceLocation?.lineno-1;
                 const raw=lines[line], prefix=raw?.match(/^(?:\*|\.) +/u)?.[0];
                 const target=list.children[i].firstElementChild;
-                if (!prefix || !target || target.tagName!=='P' || item.hasBlocks() || item.sourceLocation?.file) continue;
+                if (!prefix || !target || target.tagName!=='P' || item.hasBlocks() || item.sourceLocation?.file) return html;
                 const original=raw.slice(prefix.length);
-                if (target.textContent!==original) continue;
+                if (target.textContent!==original || target.childNodes.length!==1 || target.firstChild.nodeType!==Node.TEXT_NODE) return html;
                 target.setAttribute(key,register({line,prefix,original,kind:'item',part:0,offset:0}));
             }
             return tpl.innerHTML;
