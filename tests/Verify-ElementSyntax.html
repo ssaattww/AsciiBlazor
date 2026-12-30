@@ -155,6 +155,19 @@ try {
             'pointer transfer or keyboard blur lost text');
         boundary.ctrl.close();
     }
+    const leaving=await fixture('= Title\n\n== Section\nBody');
+    leaving.focus(2);leaving.input().select();leaving.type('Section');
+    const body=leaving.at(3);
+    body.dispatchEvent(new PointerEvent('pointerdown',{button:0,bubbles:true}));body.focus();
+    await wait(10);check(leaving.input()?.value==='Section','pointer transfer did not preserve the source before leaving');
+    body.dispatchEvent(new PointerEvent('pointerout',{relatedTarget:null,buttons:1,bubbles:true}));
+    await until(()=>!leaving.input(),'pointer leaving frame kept abandoned input open');
+    check(leaving.at(2).querySelector('p')?.textContent==='Section','leaving frame lost the edit');
+    leaving.focus(3);leaving.input().setSelectionRange(4,4);leaving.type('!');
+    leaving.key('Tab');check(leaving.input()?.value==='','keyboard editing failed after outside release');
+    leaving.input().blur();await wait(0);
+    check((await leaving.read()).some(e=>e.line===3&&e.text==='Body!'),'edit following outside release lost');
+    leaving.ctrl.close();
     const numbered=await fixture('Alpha\n\nAfter');
     numbered.focus(0);numbered.key('ContextMenu');
     const kinds=numbered.d.querySelector('select');kinds.value='. ';kinds.dispatchEvent(new Event('change'));

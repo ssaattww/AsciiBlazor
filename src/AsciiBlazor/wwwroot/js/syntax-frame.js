@@ -419,6 +419,9 @@ export function syntaxFrame({headerLine, empty}) {
     }
     window.addEventListener('pointerup',completePointer);
     window.addEventListener('pointercancel',completePointer);
+    // Releasing over another frame does not deliver pointerup here. Once the
+    // pointer leaves this document there is no local click to wait for.
+    window.addEventListener('pointerout',e=>{if(!e.relatedTarget)completePointer();});
     window.addEventListener('blur',()=>{pointerTransfer=false;if (!composing && active) finish();});
     window.addEventListener('message',function connect(e){
         if(e.source!==parent||e.data!=='ascii-visual-connect'||!e.ports[0])return;
