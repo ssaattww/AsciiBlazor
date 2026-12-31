@@ -42,7 +42,7 @@ try{
     const again=doc.editable(true);
     if(again.slots.length!==doc.editable(true).slots.length)throw Error('編集面の再生成で原文帯が重複');
     const exported=await doc.render([],[]);
-    if(/data-(?:live-raw|edit-line|source-only|source-drawer)|条件が偽のときにだけ見える段落です。/.test(exported))throw Error('編集専用情報がHTML出力に混入');
+    if(/data-(?:live-raw|edit-line|source-only|source-drawer|source-owner|source-panel)|条件が偽のときにだけ見える段落です。/.test(exported))throw Error('編集専用情報がHTML出力に混入');
     const frame=document.createElement('iframe');
     frame.style='width:900px;height:500px';
     frame.allow='focus-without-user-activation *';
@@ -201,6 +201,17 @@ try{
         leave.focus();
         if(panel.open||panel.getBoundingClientRect().height)throw Error('選択を外すと閉じる');
     }
+    // Undo from outside the panel returns to the right physical source line.
+    const codeAttr=d.querySelector('[data-live-line="168"]'),codePanel=codeAttr.closest('details');
+    selectOwner(codePanel);codePanel.querySelector('summary').click();codeAttr.focus();key(codeAttr,'Enter');
+    const raw=codeAttr.querySelector('textarea');
+    if(raw?.value!=='[source,csharp]')throw Error('コードの言語行が見つからない');
+    raw.value='[source,java]';raw.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText'}));
+    leave.focus();key(leave,'z',{ctrlKey:true});
+    if(d.activeElement?.value!=='[source,csharp]'||!codePanel.open||codePanel.hidden)throw Error('非表示になった属性へUndoで戻れない');
+    key(d.activeElement,'y',{ctrlKey:true});
+    if(d.activeElement?.value!=='[source,java]')throw Error('属性のRedoが別の箇所を変更した');
+    key(d.activeElement,'z',{ctrlKey:true});leave.focus();
     for(const slot of again.slots){
         const byLine=Array.from(d.querySelectorAll('[data-live-line="'+slot.line+'"]'));
         const host=slot.part?byLine.find(b=>b.getAttribute('aria-label').endsWith(' '+slot.part+' 番目')):byLine[0];
