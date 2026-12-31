@@ -1060,65 +1060,150 @@ try {
             [Convert]::ToBase64String([IO.File]::ReadAllBytes($gridPath)) -ceq $bytes
         }
     }
-    function Hover-GridBoundary([string]$Cell,[string]$Neighbor,[string]$Label,[switch]$Top) {
-        $client=[AppSmokeInput+RECT]::new();$origin=[AppSmokeInput+POINT]::new()
-        if (![AppSmokeInput]::GetClientRect($AppHandle,[ref]$client) -or ![AppSmokeInput]::ClientToScreen($AppHandle,[ref]$origin)) {
-            throw 'Could not measure the app client area.'
+    function Move-GridPointer($point,$area,$ownedPids) {
+        [uint32]$pidAtPoint=0
+        $null=[AppSmokeInput]::GetWindowThreadProcessId([AppSmokeInput]::WindowFromPoint($point),[ref]$pidAtPoint)
+        if ($pidAtPoint -notin $ownedPids -or [AppSmokeInput]::GetForegroundWindow() -ne $AppHandle -or
+            !$area.Contains([System.Windows.Point]::new($point.X,$point.Y))) { throw 'Grid input is outside the owned visible preview.' }
+        # Unlike simply moving the cursor position, inject an actual native mouse-move input.
+        $virtual=[Windows.Forms.SystemInformation]::VirtualScreen
+        $x=[uint32][Math]::Round(($point.X-$virtual.Left)*65535.0/($virtual.Width-1))
+        $y=[uint32][Math]::Round(($point.Y-$virtual.Top)*65535.0/($virtual.Height-1))
+        [AppSmokeInput]::mouse_event(0xC001,$x,$y,0,[UIntPtr]::Zero)
+        Start-Sleep -Milliseconds 150
+        $actual=[AppSmokeInput+POINT]::new()
+        if (![AppSmokeInput]::GetCursorPos([ref]$actual) -or [Math]::Abs($actual.X-$point.X) -gt 1 -or [Math]::Abs($actual.Y-$point.Y) -gt 1) {
+            throw "Injected mouse move did not reach the expected coordinate: $($point.X),$($point.Y) / $($actual.X),$($actual.Y)"
         }
+        Write-Host "Native mouse move: requested=$($point.X),$($point.Y) actual=$($actual.X),$($actual.Y)"
+    }
+    function Capture-GridPreview($area,[string]$Name) {
+        if ([AppSmokeInput]::GetForegroundWindow() -ne $AppHandle) { throw 'Grid screenshot lost foreground.' }
+        $bitmap=[Drawing.Bitmap]::new([int]$area.Width,[int]$area.Height)
+        $graphics=[Drawing.Graphics]::FromImage($bitmap)
+        try {
+            $graphics.CopyFromScreen([int]$area.Left,[int]$area.Top,0,0,$bitmap.Size)
+            if ([AppSmokeInput]::GetForegroundWindow() -ne $AppHandle) { throw 'Grid screenshot lost foreground during capture.' }
+            if ($ExportEvidencePath) {
+                $dir=[IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($ExportEvidencePath))
+                $null=[IO.Directory]::CreateDirectory($dir)
+                $bitmap.Save((Join-Path $dir "$Name.png"),[Drawing.Imaging.ImageFormat]::Png)
+            }
+            return $bitmap
+        } catch { $bitmap.Dispose();throw } finally {$graphics.Dispose()}
+    }
+    function Find-GridRasterButton($before,$after,$area,$edge,[double]$Scale) {
+        # The CSS handle is a 1.35rem (21.6 CSS-pixel) circle with a light face,
+        # dark border and dark plus glyph. Require a changed, centred, correctly
+        # sized square around the exact edge; a text caret or unrelated repaint
+        # is not a valid mouse target.
+        $radius=[int][Math]::Ceiling(20*$Scale)
+        $cx=[int]($edge.X-$area.Left);$cy=[int]($edge.Y-$area.Top)
+        $minX=$after.Width;$minY=$after.Height;$maxX=-1;$maxY=-1;$count=0;$face=0;$darkCenter=0
+        for($y=[Math]::Max(0,$cy-$radius);$y -le [Math]::Min($after.Height-1,$cy+$radius);$y++){
+            for($x=[Math]::Max(0,$cx-$radius);$x -le [Math]::Min($after.Width-1,$cx+$radius);$x++){
+                $old=$before.GetPixel($x,$y);$new=$after.GetPixel($x,$y)
+                if($old.ToArgb() -eq $new.ToArgb()){continue}
+                $count++;$minX=[Math]::Min($minX,$x);$maxX=[Math]::Max($maxX,$x);$minY=[Math]::Min($minY,$y);$maxY=[Math]::Max($maxY,$y)
+                if([Math]::Abs([int]$new.R-[int]$new.G) -le 12 -and [Math]::Abs([int]$new.G-[int]$new.B) -le 12 -and
+                    $new.R -ge 180 -and $new.R -le 250){$face++}
+                if([Math]::Abs($x-$cx) -le 6*$Scale -and [Math]::Abs($y-$cy) -le 6*$Scale -and
+                    $new.R -lt 100 -and $new.G -lt 100 -and $new.B -lt 100){$darkCenter++}
+            }
+        }
+        $w=$maxX-$minX+1;$h=$maxY-$minY+1
+        Write-Host "Boundary raster diff: changed=$count face=$face darkCentre=$darkCenter bounds=$minX,$minY,$w,$h centre=$cx,$cy"
+        $localMatches=$count -ge 45*$Scale*$Scale -and $face -ge 20*$Scale*$Scale -and $darkCenter -ge 3 -and
+            $w -ge 17*$Scale -and $w -le 27*$Scale -and $h -ge 17*$Scale -and $h -le 27*$Scale -and
+            [Math]::Abs($w-$h) -le 4*$Scale -and [Math]::Abs(($minX+$maxX)/2-$cx) -le 5*$Scale -and
+            [Math]::Abs(($minY+$maxY)/2-$cy) -le 5*$Scale
+        # Sample the rest of the preview: a scroll, resize or broader repaint
+        # invalidates the local raster comparison. Log its extent even when
+        # no local handle was visible; the full images remain in the artifact.
+        $outside=0;$ox=$after.Width;$oy=$after.Height;$ex=-1;$ey=-1
+        for($y=0;$y -lt $after.Height;$y+=6){
+            for($x=0;$x -lt $after.Width;$x+=6){
+                if([Math]::Abs($x-$cx) -le $radius -and [Math]::Abs($y-$cy) -le $radius){continue}
+                if($before.GetPixel($x,$y).ToArgb() -ne $after.GetPixel($x,$y).ToArgb()) {
+                    $outside++;$ox=[Math]::Min($ox,$x);$oy=[Math]::Min($oy,$y);$ex=[Math]::Max($ex,$x);$ey=[Math]::Max($ey,$y)
+                }
+            }
+        }
+        Write-Host "Boundary sampled outside changes: count=$outside bounds=$ox,$oy,$ex,$ey"
+        if(!$localMatches -or $outside -gt 0){return}
+        $point=[AppSmokeInput+POINT]::new()
+        $point.X=[int]($area.Left+($minX+$maxX)/2);$point.Y=[int]($area.Top+($minY+$maxY)/2)
+        return $point
+    }
+    function Invoke-GridBoundary([string]$Cell,[string]$Neighbor,[string]$Label,[switch]$Top) {
+        Add-Type -AssemblyName System.Drawing
+        $client=[AppSmokeInput+RECT]::new();$origin=[AppSmokeInput+POINT]::new()
+        if (![AppSmokeInput]::GetClientRect($AppHandle,[ref]$client) -or ![AppSmokeInput]::ClientToScreen($AppHandle,[ref]$origin)) {throw 'Could not measure the app client area.'}
         $area=[System.Windows.Rect]::new($origin.X,$origin.Y,$client.Right-$client.Left,$client.Bottom-$client.Top)
         $work=[Windows.Forms.Screen]::FromHandle($AppHandle).WorkingArea
         $area.Intersect([System.Windows.Rect]::new($work.Left,$work.Top,$work.Width,$work.Height))
         $area.Intersect((Find-VisibleName '文書のプレビュー').Current.BoundingRectangle)
         $ownedPids=@($process.Id)+@(Get-CimInstance Win32_Process -Filter "Name = 'msedgewebview2.exe'" | Where-Object { $_.CommandLine -like "*$userData*" } | ForEach-Object { $_.ProcessId })
-        $cellItem=Get-GridCell $Cell
-        $otherItem=Get-GridCell $Neighbor
-        $cellRect=$cellItem.Current.BoundingRectangle
-        $otherRect=$otherItem.Current.BoundingRectangle
-        Write-Host "Grid boundary $Label : $Cell=$cellRect, $Neighbor=$otherRect, visible=$area"
-        # Try the two adjoining sides of exactly this boundary, starting just within each cell.
-        # UIA rectangles are physical pixels, while CSS's hover threshold is device-scaled.
+        $scale=[AppSmokeInput]::GetDpiForWindow($AppHandle)/96.0
+        $cellItem=Get-GridCell $Cell;$otherItem=Get-GridCell $Neighbor
+        $cellRect=$cellItem.Current.BoundingRectangle;$otherRect=$otherItem.Current.BoundingRectangle
+        Write-Host "Grid boundary $Label : $Cell=$cellRect, $Neighbor=$otherRect, visible=$area scale=$scale"
+        $axis=if($Top){'row'}else{'column'}
         foreach ($side in 0,1) {
             $item=if ($side -eq 0) {$cellItem} else {$otherItem}
             $rect=$item.Current.BoundingRectangle
             if ($rect.IsEmpty -or !$area.Contains($rect) -or $item.Current.IsOffscreen) { throw 'Boundary cell is not fully visible.' }
+            # Preserve the already examined 1..5 px boundary range; change only the input and evidence.
             foreach ($offset in 1,2,3,4,5) {
                 $center=[AppSmokeInput+POINT]::new()
                 $center.X=[int]($rect.Left+$rect.Width/2);$center.Y=[int]($rect.Top+$rect.Height/2)
-                $point=[AppSmokeInput+POINT]::new()
-                $point.X=$center.X;$point.Y=$center.Y
-                if ($Top) { $point.Y=if ($side -eq 0) {[int]$rect.Top+$offset} else {[int]$rect.Bottom-$offset} }
-                else { $point.X=if ($side -eq 0) {[int]$rect.Right-$offset} else {[int]$rect.Left+$offset} }
-                foreach ($p in @($center,$point)) {
-                    [uint32]$pidAtPoint=0
-                    $null=[AppSmokeInput]::GetWindowThreadProcessId([AppSmokeInput]::WindowFromPoint($p),[ref]$pidAtPoint)
-                    if ($pidAtPoint -notin $ownedPids -or [AppSmokeInput]::GetForegroundWindow() -ne $AppHandle -or
-                        !$area.Contains([System.Windows.Point]::new($p.X,$p.Y)) -or $item.Current.BoundingRectangle -ne $rect) {
-                        throw 'Table boundary is outside the owned visible preview.'
-                    }
-                    if (![AppSmokeInput]::SetCursorPos($p.X,$p.Y)) { throw 'Cannot hover the owned table boundary.' }
-                    Start-Sleep -Milliseconds 100
+                $point=[AppSmokeInput+POINT]::new();$point.X=$center.X;$point.Y=$center.Y
+                $edge=[AppSmokeInput+POINT]::new();$edge.X=$center.X;$edge.Y=$center.Y
+                if ($Top) {
+                    $edge.Y=if ($side -eq 0) {[int]$rect.Top} else {[int]$rect.Bottom}
+                    $point.Y=$edge.Y+$(if($side -eq 0){$offset}else{-$offset})
+                } else {
+                    $edge.X=if ($side -eq 0) {[int]$rect.Right} else {[int]$rect.Left}
+                    $point.X=$edge.X+$(if($side -eq 0){-$offset}else{$offset})
                 }
-                $hit=[System.Windows.Automation.AutomationElement]::FromPoint([System.Windows.Point]::new($point.X,$point.Y))
-                Write-Host "Hover $Label : point=$($point.X),$($point.Y) hit=$($hit.Current.Name)/$($hit.Current.ControlType.ProgrammaticName)"
-                $until=[DateTime]::UtcNow.AddMilliseconds(900)
-                do {
-                    $button=Find-VisibleName $Label
-                    if ($button -and $button.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button -and
-                        $button.Current.IsEnabled -and $area.Contains($button.Current.BoundingRectangle)) {
-                        Write-Host "Boundary button visible: $($button.Current.BoundingRectangle)"
-                        return $button
-                    }
-                    Start-Sleep -Milliseconds 100
-                } while ([DateTime]::UtcNow -lt $until)
+                if($item.Current.BoundingRectangle -ne $rect){throw 'Boundary cell moved before native input.'}
+                Move-GridPointer $center $area $ownedPids
+                $before=Capture-GridPreview $area "grid-$axis-$side-$offset-centre"
+                try{
+                    Move-GridPointer $point $area $ownedPids
+                    $hit=[System.Windows.Automation.AutomationElement]::FromPoint([System.Windows.Point]::new($point.X,$point.Y))
+                    Write-Host "Hover $Label : point=$($point.X),$($point.Y) hit=$($hit.Current.Name)/$($hit.Current.ControlType.ProgrammaticName)"
+                    $until=[DateTime]::UtcNow.AddMilliseconds(900);$button=$null
+                    do{
+                        $candidate=Find-VisibleName $Label
+                        if($candidate -and $candidate.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button -and
+                            $candidate.Current.IsEnabled -and $area.Contains($candidate.Current.BoundingRectangle)){$button=$candidate;break}
+                        Start-Sleep -Milliseconds 100
+                    }while([DateTime]::UtcNow -lt $until)
+                    $after=Capture-GridPreview $area "grid-$axis-$side-$offset-hover"
+                    try{
+                        if($button){
+                            Write-Host "Boundary button visible via UIA: $($button.Current.BoundingRectangle)"
+                            Click-VisibleButton $button -Pointer;return
+                        }
+                        $target=Find-GridRasterButton $before $after $area $edge $scale
+                        if($null -ne $target){
+                            Write-Host "Boundary button visible in raster, absent from UIA: $($target.X),$($target.Y)"
+                            Move-GridPointer $target $area $ownedPids
+                            [AppSmokeInput]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
+                            [AppSmokeInput]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
+                            return
+                        }
+                    }finally{$after.Dispose()}
+                }finally{$before.Dispose()}
             }
         }
-        throw "Native hover did not expose $Label on either adjoining cell."
+        throw "Native hover exposed neither an accessible nor a visually proven $Label on either adjoining cell."
     }
-    $add=Hover-GridBoundary 'Left' 'Right' '2 列目に空列を挿入'
-    Click-VisibleButton $add -Pointer
+    Invoke-GridBoundary 'Left' 'Right' '2 列目に空列を挿入'
     $null=Get-GridCell '空のセル (2 行 2 列)'
-    $add=Hover-GridBoundary 'Left' 'Name' '2 行目に空行を挿入' -Top
-    Click-VisibleButton $add -Pointer
+    Invoke-GridBoundary 'Left' 'Name' '2 行目に空行を挿入' -Top
+    $null=Get-GridCell '空のセル (2 行 1 列)'
     Open-MenuCommand 'ファイル' '文書を保存'
     $gridEmpty=$gridBefore.Replace('cols="1,1"','cols="1,1,1"').Replace('|Name|Value','|Name||Value').Replace('|Left|Right',"|||`r`n|Left||Right")
     Assert-GridBytes $gridEmpty
