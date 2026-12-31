@@ -78,6 +78,8 @@ try{
         if(!input||input.value!==slot.prefix+slot.original)throw Error('表示本文と原文の対応ずれ: '+line);
         if(slot.kind==='block-text'){
             input.setRangeText('追',input.value.length,input.value.length,'end');input.dispatchEvent(new InputEvent('input',{bubbles:true}));
+            // Inert frames may release focus. The next Undo must work with the textarea detached.
+            input.blur();await Promise.resolve();
             const literal=await readEdits(), newSource=[...lines];
             newSource[line-1]=lines[line-1].slice(0,slot.offset)+slot.original+'追';
             if(literal.length!==1||literal[0].part!==1||literal[0].text!==slot.original+'追'||!await verifyVisual(newSource.join('\n'),literal,again.slots))

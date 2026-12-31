@@ -171,9 +171,20 @@ export function visualMapping(source, live = false, quoteLine = ()=>undefined) {
                 if(authored!==it.text&&!(authored==='{empty}'&&it.text===''))return;
                 let root=n;
                 while(root.parent?.context==='list_item'&&['ulist','olist'].includes(root.parent.parent?.context))root=root.parent.parent;
+                const attachments=it.getBlocks().filter(child=>!['ulist','olist'].includes(child.context));
+                let through=line;
+                // Authorize a physical extent only when every attachment is a
+                // parser-owned paragraph immediately after a literal continuation.
+                const proven=attachments.every(child=>{
+                    const first=child.sourceLocation?.lineno-1;
+                    if(child.context!=='paragraph'||child.sourceLocation?.file||first!==through+2||
+                        lines[through+1]!=='+'||!child.lines?.length||
+                        !child.lines.every((value,j)=>value===lines[first+j]))return false;
+                    through=first+child.lines.length-1;return true;
+                });
                 const structure={listPrefix:m[0],listMarker:it.marker,listRootLine:root.sourceLocation?.lineno-1,
                     listParentLine:n.parent?.context==='list_item'?n.parent.sourceLocation?.lineno-1:null,
-                    listHasContinuation:it.getBlocks().some(child=>!['ulist','olist'].includes(child.context))};
+                    listHasContinuation:attachments.length>0,listAttachedThrough:attachments.length&&proven?through:null};
                 if (simple)label.setAttribute(key,register({line,prefix:m[0],original:it.text,kind:'item',part:0,offset:0,tableContext:context,...structure}));
                 else listLabel(label,line,1,m[0].length,authored,m[4]?(it.hasAttribute('checked')?'✓ ':'❏ '):'',structure);
             });

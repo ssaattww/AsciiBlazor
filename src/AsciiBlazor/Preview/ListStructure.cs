@@ -151,17 +151,27 @@ internal static class ListStructure
                     selectAll = true;
                     break;
                 }
-                if (!Contiguous(subtree) || subtree.Any(i => i.HasContinuation))
-                    throw Invalid("継続ブロックを持つ項目は、構文で追加してください。");
+                var through = line - 1;
+                foreach (var entry in subtree)
+                {
+                    if (entry.Line != through + 1) throw Invalid("項目の原文の範囲を特定できません。");
+                    through = entry.Line;
+                    if (!entry.HasContinuation) continue;
+                    var extent = slots.First(s => s.Line == entry.Line && s.ListMarker == entry.Marker).ListAttachedThrough;
+                    if (extent is not int endLine || endLine < entry.Line + 2 || endLine >= rows.Count ||
+                        rows[entry.Line + 1].Text != "+")
+                        throw Invalid("継続ブロックの範囲を特定できません。要素の構文で編集してください。");
+                    through = endLine;
+                }
                 ChangeText(item, oldText[..start]);
                 var right = oldText[end..];
                 var prefix = Regex.Replace(item.Prefix, @"\[(?:x|X|\*)\]", "[ ]");
-                var tail = Position(subtree[^1].Line);
+                var tail = Position(through);
                 var lastRow = rows[tail];
                 var separator = lastRow.Ending.Length == 0 ? rows.Select(r => r.Ending).FirstOrDefault(e => e.Length > 0) ?? "\n" : lastRow.Ending;
                 rows[tail] = lastRow with { Ending = separator };
                 rows.Insert(tail + 1, new(-1, prefix + (right.Length == 0 ? Empty : right), lastRow.Ending));
-                items.Add(-1, item with { Line = -1, Prefix = prefix, Text = right.Length == 0 ? Empty : right });
+                items.Add(-1, item with { Line = -1, Prefix = prefix, HasContinuation = false, Text = right.Length == 0 ? Empty : right });
                 focusId = -1;
                 focusOffset = 0;
                 selectAll = right.Length == 0;

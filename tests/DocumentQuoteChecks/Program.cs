@@ -252,6 +252,12 @@ try {
     Require(!ListStructure.Verify(deeper, [..nestedTree[..3],Item(3,2,"..","D"),nestedTree[4]]), "Lost continuation ownership was not detected.");
     var shallower = ListStructure.Apply(deeper.Source, nestedTree, 1, "outdent", 1, 1);
     Require(shallower.Source == mixed && ListStructure.Verify(shallower, tree), "Shift+Tab restores the exact mixed list bytes.");
+    const string attached = "\uFEFF* Start\r\n+\nKept\r\nsecond line\n* Neighbor";
+    var attachment = Item(0,null,"*","Start",continuation:true) with { ListAttachedThrough = 3 };
+    var continuation = ListStructure.Apply(attached, [attachment,Item(4,null,"*","Neighbor")], 0, "enter", 2, 2);
+    Require(continuation.Source == "\uFEFF* St\r\n+\nKept\r\nsecond line\n* art\n* Neighbor" &&
+        ListStructure.Verify(continuation, [attachment with { Original = "St" },Item(4,null,"*","art"),Item(5,null,"*","Neighbor")]) &&
+        continuation.Focus == new ListFocus(4,0), "Enter inserts the next sibling after the exact attached paragraph.");
     var task = ListStructure.Apply("* [x] Done", [Item(0,null,"*","Done","* [x] ")], 0, "enter", 4, 4);
     Require(task.Source == "* [x] Done\n* [ ] {empty}", "The new checklist item must be unchecked.");
     var exit = ListStructure.Apply("* A\r\n* {empty}\r\n", [Item(0,null,"*","A"), Item(1,null,"*","{empty}")], 1, "enter", 0, 0);

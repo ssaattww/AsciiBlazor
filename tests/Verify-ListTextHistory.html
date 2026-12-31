@@ -10,6 +10,10 @@ try{
         const expected=[[0,null,'*',false],[1,parent,marker,false],[2,1,'.',false],[3,2,'..',true],[6,null,'*',false]];
         if(JSON.stringify(shapes)!==JSON.stringify(expected))throw Error('混在リストの子や継続段落の所属が変わった');
     }
+    for(const [text,extent] of [['* Start\n+\nKept\nsecond line\n* Neighbor',3],['* Start\n+\n----\ncode\n----\n* Neighbor',null]]){
+        const [item]=await listStructureSlots(text);
+        if(!item.listHasContinuation||item.listAttachedThrough!==extent)throw Error('継続ブロックの物理範囲の証明が誤っている: '+JSON.stringify(item));
+    }
     const initial='* A\n* B', deep='* A\n** B';let source='',session=0,controller,redo,hasStructuralRedo=false;
     const host={async invokeMethodAsync(method,generation,...args){
         if(generation!==session)return false;

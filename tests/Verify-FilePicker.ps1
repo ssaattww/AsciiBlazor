@@ -1178,6 +1178,25 @@ try {
     Select-LiveLine '項目本文 3 行目 1 番目' 'Child' -RenderedText
     Write-Host 'PASS: real Windows list structure: Tab and Shift+Tab, structural undo/redo, Enter insert, exact save and reopen.'
 
+    # Enter inserts after the complete attached paragraph.
+    $attachedPath=Join-Path $fixtures.FullName 'list-attached.adoc'
+    $attachedSource="* Start`r`n+`nKept`r`nsecond line`n* Neighbor"
+    [IO.File]::WriteAllText($attachedPath,$attachedSource,$withBom)
+    Use-FilePicker $attachedPath
+    Select-LiveLine '項目本文 1 行目 1 番目' 'Start' -RenderedText
+    Send-OwnedMenuKey '{HOME}{RIGHT 2}{ENTER}'
+    $null=Wait-Until -Description 'Split item opens a sibling after its attached paragraph' -Condition {
+        (Read-ListEditor '項目本文 5 行目 1 番目') -ceq 'art'
+    }
+    Open-MenuCommand 'ファイル' '文書を保存'
+    $expectedAttached="* St`r`n+`nKept`r`nsecond line`n* art`n* Neighbor"
+    $null=Wait-Until -Description 'List continuation and neighboring lines retain exact bytes' -Condition {
+        [Convert]::ToBase64String([IO.File]::ReadAllBytes($attachedPath)) -ceq
+            [Convert]::ToBase64String([byte[]]($withBom.GetPreamble()+$withBom.GetBytes($expectedAttached)))
+    }
+    Use-FilePicker $attachedPath
+    Select-LiveLine '項目本文 5 行目 1 番目' 'art' -RenderedText
+
     # A structural remount must hand the following character edit back to the editor.
     $mixedPath=Join-Path $fixtures.FullName 'mixed-list-history.adoc'
     [IO.File]::WriteAllText($mixedPath,$structureSource,$withBom)
@@ -1449,7 +1468,7 @@ try {
     $original="= Metadata`r`n:station: East`r`n`r`nLoc: {station}`n`n// Same`r`n`r`n// Same`r`n`r`nEnd"
     [IO.File]::WriteAllText($sourceEdit,$original,$withBom)
     Use-FilePicker $sourceEdit
-    $documentSettings=Wait-Until -Description 'Document source disclosure' -Condition { Find-RevealedName '文書設定・非表示の原文' -PreviewOnly $true }
+    $documentSettings=Wait-Until -Description 'Document source disclosure' -Condition { Find-RevealedName '文書設定・非表示の原文' ([System.Windows.Automation.ControlType]::Button) $true }
     Click-VisibleButton $documentSettings -Pointer
     Select-LiveLine '原文 2 行目' ':station: East'
     Send-OwnedMenuKey '{END}{BACKSPACE 4}West'
