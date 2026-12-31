@@ -35,7 +35,7 @@
   </Target>
   <Target Name="PublishBundledQuotePlugin" BeforeTargets="ComputeFilesToPublish" DependsOnTargets="ResolveProjectReferences">
     <ItemGroup>
-      <ResolvedFileToPublish Include="@(BundledQuotePlugin)" RelativePath="plugins/%(Filename)%(Extension)" CopyToPublishDirectory="PreserveNewest" />
+      <ResolvedFileToPublish Include="@(BundledQuotePlugin)" RelativePath="plugins/AsciiBlazor.GitHub.dll" CopyToPublishDirectory="PreserveNewest" />
     </ItemGroup>
   </Target>
 </Project>

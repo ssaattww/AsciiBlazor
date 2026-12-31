@@ -1,5 +1,5 @@
 ﻿# Called from Verify-WindowsApp.ps1 after the app has opened in its isolated profile.
-param([IntPtr]$AppHandle, [string]$ExportEvidencePath)
+param([IntPtr]$AppHandle, [string]$ExportEvidencePath, [switch]$PluginUnavailable)
 
 function Send-OwnedMenuKey([string]$Key) {
     $focus = [AppSmokeInput]::ForegroundFocus()
@@ -198,6 +198,26 @@ try {
     [IO.File]::WriteAllText($second, "= 次の文書`n`n二件目の段落。")
     [IO.File]::WriteAllBytes($invalid, [byte[]]@(0xc3, 0x28))
 
+    if ($PluginUnavailable) {
+        Open-MenuCommand "設定" "引用元の設定"
+        $close = Wait-Until -Description "Settings panel opened" -Condition { Find-VisibleName "パネルを閉じる" }
+        if (Find-VisibleName "GitHub 認証設定") { throw "Disabled or unavailable DLL contributed settings." }
+        Click-VisibleButton $close
+        [IO.File]::WriteAllText((Join-Path $fixtures.FullName "local.cs"), "before`nLOCAL-EXCERPT`nafter")
+        $source = "= 文書`n`n[source]`n----`ninclude::local.cs[lines=2]`n----`n`n[source]`n----`ninclude::https://raw.githubusercontent.com/a/b/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/c[lines=1]`n----`n"
+        [IO.File]::WriteAllText($first, $source)
+        Use-FilePicker $first
+        $null = Wait-Until -Description "Local quote still renders" -Condition { Find-RevealedName "LOCAL-EXCERPT" }
+        $null = Wait-Until -Description "Missing module diagnostic" -Condition { Find-RevealedName "［外部引用: この引用元に対応するプラグインを登録してください。］" }
+        Open-MenuCommand "表示" "ソース表示"
+        $field = Wait-Until -Description "Local document remains editable" -Condition { Get-PickerItem "AsciiDoc ソース" $true }
+        $updated = $source.Replace("= 文書", "= 編集済みの文書")
+        $field.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($updated)
+        Open-MenuCommand "ファイル" "文書を保存"
+        $null = Wait-Until -Description "Local edit saved without module" -Condition { [IO.File]::ReadAllText($first) -ceq $updated }
+        Write-Host "PASS: no GitHub settings; local quote and source edit/save work with plugin unavailable."
+        return
+    }
     Use-FilePicker $first
     foreach ($expected in @('first.adoc', '最初の文書', '一件目の見出し')) {
         $null = Wait-Until -Description "First selected document: $expected" -Condition { Find-RevealedName $expected }

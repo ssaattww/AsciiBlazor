@@ -7,6 +7,7 @@ using Microsoft.Extensions.Logging;
 using QuoteHostChecks;
 
 await ExportActions.RunAsync();
+if (args.Length == 1) await InstalledPluginChecks.RunAsync(args[0]);
 
 foreach (bool register in new[] { false, true })
 {

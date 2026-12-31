@@ -21,7 +21,7 @@ jobs:
       - name: Verify local, public and authenticated GitHub source ranges
         run: dotnet run --project tests/DocumentQuoteChecks -c Release
       - name: Exercise the actual quote plugin outlet with an optional second module
-        run: dotnet run --project tests/QuoteHostChecks -c Release
+        run: dotnet run --project tests/QuoteHostChecks -c Release -- src/AsciiBlazor.GitHub/bin/Release/net10.0/AsciiBlazor.GitHub.dll
       - name: Install MAUI Windows workload
         run: dotnet workload install maui-windows --skip-manifest-update
       - name: Publish unpackaged Windows app
@@ -35,7 +35,7 @@ jobs:
           -o artifacts/windows
       - name: Exercise actual Windows app
         shell: powershell
-        run: ./tests/Verify-WindowsApp.ps1 -ExePath artifacts/windows/AsciiBlazor.exe -CheckGitHubCredential -ExportEvidencePath artifacts/verification/export.html
+        run: ./tests/Verify-PluginPackage.ps1 -BuildDirectory artifacts/windows
       - name: Verify representative HTML structure in Edge
         if: ${{ !cancelled() }}
         shell: pwsh
@@ -47,6 +47,13 @@ jobs:
         with:
           name: asciiblazor-windows-test-build
           path: artifacts/windows
+          retention-days: 7
+      - name: Save independently installable GitHub plugin
+        uses: actions/upload-artifact@v4
+        with:
+          name: asciiblazor-github-plugin
+          path: artifacts/AsciiBlazor.GitHub.zip
+          if-no-files-found: error
           retention-days: 7
       - name: Save public verification evidence
         if: ${{ always() && (hashFiles('artifacts/verification/export.html') != '' || hashFiles('artifacts/verification/*.png') != '') }}

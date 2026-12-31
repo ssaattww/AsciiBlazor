@@ -1,4 +1,4 @@
-﻿param([Parameter(Mandatory)][string]$ExePath, [switch]$CheckGitHubCredential, [string]$ExportEvidencePath)
+﻿param([Parameter(Mandatory)][string]$ExePath, [switch]$CheckGitHubCredential, [string]$ExportEvidencePath, [switch]$PluginUnavailable)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
@@ -186,7 +186,7 @@ try {
     Write-Host 'PASS: Clicking About again hid application information.'
 
     if (Find-VisibleName "サンプルを表示") { throw "Development-only sample button is still visible." }
-    & (Join-Path $PSScriptRoot "Verify-FilePicker.ps1") -AppHandle ([IntPtr]$window.Current.NativeWindowHandle) -ExportEvidencePath $ExportEvidencePath
+    & (Join-Path $PSScriptRoot "Verify-FilePicker.ps1") -AppHandle ([IntPtr]$window.Current.NativeWindowHandle) -ExportEvidencePath $ExportEvidencePath -PluginUnavailable:$PluginUnavailable
 }
 catch {
     if ($checkingCredentials) { throw 'GitHub credential UI check failed. UI dump suppressed.' }
