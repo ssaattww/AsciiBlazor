@@ -1,0 +1,10 @@
+<Project>
+  <Target Name="CopyBundledQuotePlugin" AfterTargets="CopyFilesToOutputDirectory">
+    <Copy SourceFiles="@(BundledQuotePlugin)" DestinationFolder="$(TargetDir)plugins" />
+  </Target>
+  <Target Name="PublishBundledQuotePlugin" BeforeTargets="ComputeFilesToPublish" DependsOnTargets="ResolveProjectReferences">
+    <ItemGroup>
+      <ResolvedFileToPublish Include="@(BundledQuotePlugin)" RelativePath="plugins/%(BundledQuotePlugin.Filename)%(BundledQuotePlugin.Extension)" CopyToPublishDirectory="PreserveNewest" />
+    </ItemGroup>
+  </Target>
+</Project>
