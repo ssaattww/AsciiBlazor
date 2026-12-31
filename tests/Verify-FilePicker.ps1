@@ -1572,6 +1572,31 @@ try {
     $null=Get-GridCell 'RightX'
     Write-Host 'PASS: native table boundary +, empty-column save/reopen, direct cell input, outside and inside hover, direct local source and exact bytes.'
 
+    # Open only the second of two identical code blocks' source attributes.
+    $attributeFile=Join-Path $fixtures.FullName 'context-attributes.adoc'
+    $attributeOriginal="= Note`r`n`r`nBefore`n`n[source,csharp]`n----`r`nvar a = 6;`n----`r`n`r`n[source,csharp]`n----`nvar a = 6;`r`n----"
+    [IO.File]::WriteAllText($attributeFile,$attributeOriginal,$withBom)
+    Use-FilePicker $attributeFile
+    Select-LiveLine '段落 3 行目' 'Before'
+    if (Find-RevealedName '属性・区切り' ([System.Windows.Automation.ControlType]::Button) $true) {throw 'Inactive attribute control visible.'}
+    Select-LiveLine 'コード 12 行目' 'var a = 6;'
+    $entry=Wait-Until -Description 'Selected listing attributes' -Condition { Find-RevealedName '属性・区切り' ([System.Windows.Automation.ControlType]::Button) $true }
+    Click-VisibleButton $entry -Pointer
+    Select-LiveLine '原文 10 行目' '[source,csharp]'
+    Send-OwnedMenuKey '{END}{LEFT}{BACKSPACE 6}java'
+    Select-LiveLine '段落 3 行目' 'Before'
+    if (Find-RevealedName '属性・区切り' ([System.Windows.Automation.ControlType]::Button) $true) {throw 'Attribute control stayed on unrelated paragraph.'}
+    Open-MenuCommand 'ファイル' '文書を保存'
+    $attributeExpected=$attributeOriginal.Replace("[source,csharp]`n----`n","[source,java]`n----`n")
+    $null=Wait-Until -Description 'Only the second attribute changed; original BOM and EOL' -Condition {
+        [Convert]::ToBase64String([IO.File]::ReadAllBytes($attributeFile)) -ceq [Convert]::ToBase64String([byte[]]($withBom.GetPreamble()+$withBom.GetBytes($attributeExpected)))
+    }
+    Use-FilePicker $attributeFile
+    Select-LiveLine 'コード 12 行目' 'var a = 6;'
+    Send-OwnedMenuKey '%{ENTER}'
+    Select-LiveLine '原文 10 行目' '[source,java]'
+    Write-Host 'PASS: selected listing attributes via pointer/keyboard, exact save and reopen.'
+
     # A hidden attribute and duplicate comments are physical source in the same editor.
     $sourceEdit=Join-Path $fixtures.FullName 'catalog-local-source.adoc'
     $original="= Metadata`r`n:station: East`r`n`r`nLoc: {station}`n`n// Same`r`n`r`n// Same`r`n`r`nEnd"

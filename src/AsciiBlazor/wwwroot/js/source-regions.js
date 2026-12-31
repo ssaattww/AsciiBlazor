@@ -34,10 +34,19 @@ export function attachSourceRegions(root,lines,nodes,slots,anchors,units){
     // always-visible copy to the document. Only an immediately adjacent parser
     // owner receives element metadata. Other source stays in the document drawer.
     const drawers=new Map(),metadata=line=>/^(?:\[[^\n]*\]|\.[^\s.].*)$/.test(line);
+    function safePlacement(node){
+        let outer=safeNeighbor(node);
+        for(let p=outer.parentElement;p&&p!==root;p=p.parentElement)
+            if(p.matches('table,ul,ol,dl,li,blockquote,figure,pre,p,[data-edit-line]'))outer=p;
+        return outer;
+    }
     function nearestOwner(line,from,to){
         let target;
         if(lines[line]==='+'){
+            // A continuation belongs to its own item even if Asciidoctor
+            // nests that list inside another list (such as Q&A).
             target=places.find(p=>p.line===line-1&&p.node.closest('li'));
+            return target?.node.closest('li')??null;
         }else if(metadata(lines[line])){
             let body=line+1;while(body<lines.length&&metadata(lines[body]))body++;
             target=places.find(p=>p.line===body);
@@ -47,19 +56,25 @@ export function attachSourceRegions(root,lines,nodes,slots,anchors,units){
             target=places.find(p=>p.line>=from&&p.line<to);
         }
         if(!target)return null;
-        let outer=safeNeighbor(target.node);
-        // No disclosure under a paragraph, a table row or a future editable clone.
-        for(let p=outer.parentElement;p&&p!==root;p=p.parentElement)
-            if(p.matches('table,ul,ol,dl,li,blockquote,figure,pre,p,[data-edit-line]'))outer=p;
-        return outer;
+        return safePlacement(target.node);
     }
     function drawer(owner){
         if(drawers.has(owner))return drawers.get(owner);
         const el=document.createElement('details'), label=document.createElement('summary');
         el.dataset.sourceDrawer=owner?'element':'document';
-        label.textContent=owner?'この要素の属性・区切り':'文書設定・非表示の原文';
+        if(!owner)label.textContent='文書設定・非表示の原文';
         el.append(label);
-        if(owner)owner.before(el);else root.append(el);
+        if(owner){
+            const key=String(drawers.size);
+            owner.dataset.sourceOwner=key;
+            // An outer owner can consist entirely of nested owners (e.g. Q&A).
+            if(!owner.hasAttribute('data-edit-line'))owner.tabIndex=0;
+            el.dataset.sourcePanel=key;
+            el.hidden=true;
+            label.textContent='属性・区切り';
+            // Keep the panel outside the list/table even for an individual item.
+            safePlacement(owner).before(el);
+        }else root.append(el);
         drawers.set(owner,el);return el;
     }
     for(const [from,to] of units){

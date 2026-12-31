@@ -42,7 +42,7 @@ try{
     const again=doc.editable(true);
     if(again.slots.length!==doc.editable(true).slots.length)throw Error('編集面の再生成で原文帯が重複');
     const exported=await doc.render([],[]);
-    if(/data-(?:live-raw|edit-line|source-only|source-drawer)|条件が偽のときにだけ見える段落です。/.test(exported))throw Error('編集専用情報がHTML出力に混入');
+    if(/data-(?:live-raw|edit-line|source-only|source-drawer|source-owner|source-panel)|条件が偽のときにだけ見える段落です。/.test(exported))throw Error('編集専用情報がHTML出力に混入');
     const frame=document.createElement('iframe');
     frame.style='width:900px;height:500px';
     frame.allow='focus-without-user-activation *';
@@ -183,11 +183,52 @@ try{
     if(!documentSource||documentSource.open||!documentSource.querySelector('[data-live-line="212"]'))throw Error('偽条件の本文は文書の非表示原文で扱う');
     const metadata=d.querySelector('[data-live-line="104"]')?.closest('details');
     if(!metadata||metadata.open||metadata.dataset.sourceDrawer!=='element'||!(metadata.nextElementSibling?.matches('[data-live-line="105"]')||metadata.nextElementSibling?.querySelector('[data-live-line="105"]')))throw Error('図の見出しは画像の位置から操作する');
+    // Each source-only range remains reachable from its own rendered element.
+    const panels=[...d.querySelectorAll('details[data-source-panel]')];
+    const leave=d.querySelector('[data-live-line="-1"]');
+    leave.focus();
+    if(!panels.length||panels.some(panel=>panel.getBoundingClientRect().height))throw Error('通常表示に属性の専用行が残る');
+    function selectOwner(panel){
+        const owner=[...d.querySelectorAll('[data-source-owner="'+panel.dataset.sourcePanel+'"]')].find(el=>el.tabIndex>=0&&el.getClientRects().length&&!el.closest('[data-source-drawer]'));
+        if(!owner)throw Error('対象要素が存在しない: '+panel.dataset.sourcePanel);
+        owner.focus();
+        if(!panel.querySelector('summary').getClientRects().length||panels.some(other=>other!==panel&&!other.hidden))throw Error('選択した要素だけに入口を表示: '+panel.dataset.sourcePanel);
+        return owner;
+    }
+    for(const panel of panels){
+        const owner=selectOwner(panel);key(owner,'Enter',{altKey:true});
+        if(!panel.open||d.activeElement!==panel.querySelector('summary'))throw Error('選択した属性をキーボードで開く');
+        leave.focus();
+        if(panel.open||panel.getBoundingClientRect().height)throw Error('選択を外すと閉じる');
+    }
+    // The Q&A attribute belongs to the question and answer, and the
+    // continuation marker belongs only to the nested item and its paragraph.
+    for(const [body,part,line,expected] of [[75,0,74,'[qanda]'],[75,1,74,'[qanda]'],[78,0,79,'+'],[80,0,79,'+']]){
+        const target=d.querySelectorAll('[data-live-line="'+(body-1)+'"]')[part];
+        const raw=d.querySelector('[data-live-line="'+(line-1)+'"]');
+        const panel=raw.closest('details');
+        target.focus();key(target,'Enter',{altKey:true});
+        if(!panel.open||panels.some(p=>p!==panel&&!p.hidden))throw Error('別のリスト要素の属性を開いた: '+body+' '+part);
+        raw.focus();key(raw,'Enter');
+        if(d.activeElement.value!==expected)throw Error('リスト要素と原文の対応: '+body+' '+part);
+        leave.focus();await Promise.resolve();
+    }
+    // Undo from outside the panel returns to the right physical source line.
+    const codeAttr=d.querySelector('[data-live-line="168"]'),codePanel=codeAttr.closest('details');
+    selectOwner(codePanel);codePanel.querySelector('summary').click();codeAttr.focus();key(codeAttr,'Enter');
+    const raw=codeAttr.querySelector('textarea');
+    if(raw?.value!=='[source,csharp]')throw Error('コードの言語行が見つからない');
+    raw.value='[source,java]';raw.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText'}));
+    leave.focus();key(leave,'z',{ctrlKey:true});
+    if(d.activeElement?.value!=='[source,csharp]'||!codePanel.open||codePanel.hidden)throw Error('非表示になった属性へUndoで戻れない');
+    key(d.activeElement,'y',{ctrlKey:true});
+    if(d.activeElement?.value!=='[source,java]')throw Error('属性のRedoが別の箇所を変更した');
+    key(d.activeElement,'z',{ctrlKey:true});leave.focus();
     for(const slot of again.slots){
         const byLine=Array.from(d.querySelectorAll('[data-live-line="'+slot.line+'"]'));
         const host=slot.part?byLine.find(b=>b.getAttribute('aria-label').endsWith(' '+slot.part+' 番目')):byLine[0];
         if(!host)throw Error('操作可能な箇所がない: '+slot.kind+' '+slot.line+':'+slot.part);
-        const drawer=host.closest('details[data-source-drawer]');if(drawer&&!drawer.open)drawer.querySelector('summary').click();
+        const drawer=host.closest('details[data-source-drawer]');if(drawer&&!drawer.open){if(drawer.hasAttribute('data-source-panel'))selectOwner(drawer);drawer.querySelector('summary').click();}
         host.focus();key(host,'Enter');
         const input=host.querySelector('textarea'), initial=slot.prefix+slot.original;
         if(!input||input.value!==initial)throw Error('別の要素が開いた: '+slot.kind+' '+slot.line);

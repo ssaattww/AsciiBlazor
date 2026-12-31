@@ -25,11 +25,40 @@ async function fixture(source,assets={}){
     const key=(key,opts={})=>d.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true,...opts}));
     const input=()=>d.querySelector('textarea');
     const type=v=>{const i=input();i.setRangeText(v,i.selectionStart,i.selectionEnd,'end');i.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText',data:v}));};
-    const focus=(line,n=0)=>{const target=at(line,n), drawer=target.closest('details[data-source-drawer]');if(drawer&&!drawer.open)drawer.querySelector('summary').click();target.focus();key('Enter');};
+    const focus=(line,n=0)=>{const target=at(line,n), drawer=target.closest('details[data-source-drawer]');if(drawer&&!drawer.open){if(drawer.hidden)d.querySelector('.live-block[data-source-owner="'+drawer.dataset.sourcePanel+'"]')?.focus();drawer.querySelector('summary').click();}target.focus();key('Enter');};
     async function read(){const edits=await ctrl.read();ctrl.resume();await until(()=>!d.body.inert,'locked on read');return edits;}
     return {d,ctrl,at,key,input,type,focus,read,slots,f,calls};
 }
 try {
+    {
+        const x=await fixture('Before\n\n[.lead]\nAlpha\n\nAfter');
+        const panel=x.d.querySelector('[data-source-panel]'), attr=x.at(2);
+        x.focus(0);x.input().setSelectionRange(6,6);x.key('ArrowRight');
+        check(x.d.activeElement.value==='Alpha'&&!panel.open,'ordinary right arrow entered closed attributes');
+        x.key('ArrowLeft');check(x.d.activeElement.value==='Before'&&panel.hidden,'ordinary left arrow entered closed attributes');
+        x.key('ArrowRight');x.key('Enter',{altKey:true});
+        check(panel.open,'Alpha attributes inaccessible');
+        attr.focus();x.key('Enter');check(x.d.activeElement.value==='[.lead]','intentional source access lost');
+        x.input().setSelectionRange(7,7);x.key('ArrowRight');check(x.d.activeElement.value==='Alpha','cannot move from open attribute to body');
+        x.input().setSelectionRange(5,5);x.key('Enter');x.type('Beta');
+        check(x.d.activeElement.value==='Beta'&&panel.hidden,'split paragraph inherited Alpha attributes');
+        x.key('Enter',{altKey:true});check(panel.hidden&&x.d.activeElement.value==='Beta','Alt+Enter on unrelated paragraph changed input');
+        const edits=await x.read();
+        check(edits.length===1&&edits[0].text==='Alpha\n\nBeta','split generated unrelated source edits');
+        x.key('z',{ctrlKey:true});x.key('z',{ctrlKey:true});
+        check(x.d.activeElement.value==='Alpha'&&!panel.hidden,'Undo split did not restore owner');
+        x.key('y',{ctrlKey:true});x.key('y',{ctrlKey:true});
+        check(x.d.activeElement.value==='Beta'&&panel.hidden,'Redo split restored wrong owner');
+        const reopened=await fixture('Before\n\n[.lead]\n'+edits[0].text+'\n\nAfter');
+        reopened.focus(5);
+        check(reopened.d.activeElement.value==='Beta'&&reopened.d.querySelector('[data-source-panel]').hidden,'split owner differs after reopening');
+        // Removing an empty leading split leaves the attribute on the remaining body.
+        x.key('z',{ctrlKey:true});x.key('z',{ctrlKey:true});
+        x.input().setSelectionRange(0,0);x.key('Enter');
+        x.at(3,0).focus();x.key('Enter');x.at(5).focus();await Promise.resolve();
+        x.focus(3);check(x.d.activeElement.value==='Alpha'&&!panel.hidden,'remaining source paragraph lost attribute after deleting empty leader');
+        x.ctrl.close();x.f.remove();reopened.ctrl.close();reopened.f.remove();
+    }
     {
         const x=await fixture('* Parent\n** Child\n*** Grandchild\n* Sibling\n* Last');
         const sibling=x.slots.find(s=>s.line===3&&s.listPrefix);
@@ -269,6 +298,46 @@ try {
         const result=await x.read();
         if(op){check(result.length===1&&result[0].operation===op&&result[0].text===(where==='before'?'== 見出し\n\nimage::a.svg[Photo]':'image::a.svg[Photo]\n\n== 見出し'),'wrong image boundary '+where);}
         else check(!result.length,'mid-macro insertion changed source');
+        x.ctrl.close();x.f.remove();
+    }
+    {
+        const x=await fixture('[square]\n* Alpha\n* Last');
+        const panel=x.d.querySelector('[data-source-panel]');
+        x.focus(1);x.input().setSelectionRange(x.input().value.length,x.input().value.length);
+        x.key('Enter');x.type('Beta');
+        check(!panel.hidden,'new sibling of the same list lost list attributes');
+        x.key('Enter',{altKey:true});check(panel.open,'new list sibling cannot access list attributes');
+        x.at(1,1).focus();x.key('Enter');
+        x.input().setSelectionRange(x.input().value.length,x.input().value.length);
+        await x.ctrl.insertElement('heading');
+        await until(()=>x.at(1,2),'list boundary heading inserted');
+        x.at(1,2).focus();x.key('Enter',{altKey:true});
+        check(panel.hidden&&!panel.open,'non-list heading inherited list attributes');
+        x.at(2).focus();x.key('Enter',{altKey:true});
+        check(panel.hidden&&!panel.open,'separate list after heading inherited first list attributes');
+        x.ctrl.close();x.f.remove();
+    }
+    for(const kind of ['heading','ulist','olist','code','quote','image','table']){
+        const x=await fixture('= T\n\n.Caption\nimage::a.svg[Photo]\n\nFollowing');
+        const panel=x.d.querySelector('[data-source-panel]');
+        x.focus(3);x.input().setSelectionRange(x.input().value.length,x.input().value.length);
+        await x.ctrl.insertElement(kind);
+        if(kind==='table'){
+            await until(()=>x.d.querySelector('fieldset.insert-table'),'insert table options');
+            x.d.querySelector('fieldset.insert-table button').click();
+        }
+        await until(()=>x.at(3,1),'inserted element absent: '+kind);
+        x.at(3,1).focus();x.key('Enter',{altKey:true});
+        check(panel.hidden&&!panel.open,'independent inserted element inherited image caption: '+kind);
+        const edits=await x.read();
+        check(edits.length===1&&edits[0].text.startsWith('image::a.svg[Photo]\n\n'),'image or caption changed: '+kind);
+        x.key('z',{ctrlKey:true});check(x.at(3,1)===undefined&&!panel.hidden,'Undo lost original image ownership: '+kind);
+        x.key('y',{ctrlKey:true});x.at(3,1).focus();x.key('Enter',{altKey:true});
+        check(panel.hidden&&!panel.open,'Redo inherited image caption: '+kind);
+        x.at(3).focus();x.key('Enter',{altKey:true});
+        check(panel.open,'original image lost its caption: '+kind);
+        x.at(2).focus();x.key('Enter');
+        check(x.d.activeElement.value==='.Caption','image caption range incorrect: '+kind);
         x.ctrl.close();x.f.remove();
     }
     for(const route of ['menu','context']){

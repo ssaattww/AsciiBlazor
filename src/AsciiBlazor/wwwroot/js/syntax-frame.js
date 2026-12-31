@@ -344,6 +344,19 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
         b.el.append(menu);menu.tabIndex=-1;(menu.querySelector('button:enabled')??menu).focus({preventScroll:true});
     }
 
+    function refreshSourceOwners(g){
+        if(g.sourceOwner===undefined)return;
+        // Source attributes precede the first authored block. Splits and
+        // insertions may share its editing group, not its attributes. Only a
+        // contiguous run of same-kind list items still constitutes one list.
+        const listMarker=b=>b?.raw.match(/^[*.] /)?.[0];
+        const marker=listMarker(g.blocks[0]);
+        let sameList=!!marker;
+        for(const [i,b] of g.blocks.entries()){
+            sameList=sameList&&listMarker(b)===marker;
+            b.el.dataset.sourceOwner=i===0||sameList?g.sourceOwner:'';
+        }
+    }
     function add(g,raw,at,state=null) {
         const el=document.createElement(g.literal&&g.kind!=='range'?'span':'div');
         el.className='live-block'; el.tabIndex=0;
@@ -354,7 +367,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
         if (g.blocks[at]) g.blocks[at].el.before(el);
         else if (at) g.blocks[at-1].el.after(el);
         else g.anchor.after(el);
-        g.blocks.splice(at,0,b); paint(b);
+        g.blocks.splice(at,0,b);refreshSourceOwners(g);paint(b);
         el.addEventListener('click',event=>{
             if(helper?.contains(event.target)||active?.block===b&&(active.inline?active.inline.holder.contains(event.target):active.cellStart===undefined||event.target===active.input))return;
             if (!getSelection().isCollapsed) return;
@@ -425,7 +438,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
     }
     function register(target,tail=false) {
         const original=tail?'':(target.dataset.liveRaw ?? target.dataset.syntaxPrefix+target.textContent);
-        const g={line:tail?-1:Number(target.dataset.editLine),part:Number(target.dataset.editPart||0),
+        const g={sourceOwner:target.dataset.sourceOnly?undefined:target.closest('[data-source-owner]')?.dataset.sourceOwner,line:tail?-1:Number(target.dataset.editLine),part:Number(target.dataset.editPart||0),
             original,termDelimiter:target.dataset.termDelimiter,callout:target.dataset.callout==='true',definition:target.dataset.definition==='true',codeFormat:target.dataset.codeFormat ? JSON.parse(target.dataset.codeFormat) : null,listPrefix:target.dataset.listPrefix||null,paragraphRange:target.dataset.paragraphRange==='true',tableRange:target.dataset.tableRange==='true',kind:target.dataset.editKind,beforeMetadata:target.dataset.beforeMetadata==='true',sourceOnly:target.dataset.sourceOnly==='true',regionLabel:target.getAttribute('aria-label')||'',tableContext:tail?tailTableContext:(target.dataset.tableContext?JSON.parse(target.dataset.tableContext):null),imagesDir:target.dataset.imagesDir||'',tail,joinBefore:target.dataset.joinBefore==='true',blocks:[],anchor:document.createComment('source')};
         g.literal=['cell','quote','code','range','list-text','block-text'].includes(g.kind);
         if(g.kind==='cell'){
@@ -445,10 +458,25 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
     }
     // A new list item is a sibling, not a second paragraph in the old <li>. A change of kind
     // breaks the list into runs, keeping the authored list attributes on runs of the same type.
+    function assignListSourceOwners(region){
+        // Several original item slots can belong to one list. If an inserted
+        // heading separates that list, only its first resulting block/run
+        // remains adjacent to the authored attributes.
+        const firstRuns=new Map();
+        for(const g of region.groups){
+            if(!g.listTemplate||g.sourceOwner===undefined)continue;
+            for(const b of g.blocks){
+                const parent=b.el.parentElement;
+                const run=parent?.tagName==='LI'?parent.parentElement:b.el;
+                if(!firstRuns.has(g.sourceOwner))firstRuns.set(g.sourceOwner,run);
+                b.el.dataset.sourceOwner=firstRuns.get(g.sourceOwner)===run?g.sourceOwner:'';
+            }
+        }
+    }
     function layoutLists() {
         for(const region of listRegions){
             const key=region.groups.flatMap(g=>g.blocks.map(b=>b.id+':'+(b.raw.match(/^[*.] /)?.[0]||''))).join(',');
-            if(region.layout===key)continue;
+            if(region.layout===key){assignListSourceOwners(region);continue;}
             const fragment=document.createDocumentFragment();
             let current=null, type='';
             for(const g of region.groups){
@@ -463,7 +491,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
                     const li=document.createElement('li');li.append(b.el);li.setAttribute('aria-label',b.el.textContent);current.append(li);
                 }
             }
-            region.el.replaceChildren(fragment);region.layout=key;
+            region.el.replaceChildren(fragment);region.layout=key;assignListSourceOwners(region);
         }
     }
     function finish(keepTable=false) {
@@ -493,8 +521,10 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
         else if(keepTable&&cellStart!==undefined){const cell=input.closest('td,th');input.replaceWith(document.createTextNode(input.value));if(cell)cell.setAttribute('aria-label',cellName(cell,input.value));}else paint(block);
         // An empty, newly split paragraph is only a caret position until the user types.
         if ((!block.raw || block.raw===block.placeholder) && block.group.blocks.length>1) {
-            block.group.blocks.splice(block.group.blocks.indexOf(block),1);block.el.remove();
+            const g=block.group,index=g.blocks.indexOf(block);
+            g.blocks.splice(index,1);block.el.remove();
         }
+        refreshSourceOwners(block.group);
         layoutLists();
         // Moving blocks into a list can invalidate the DOM Range of a drag in a
         // different block. Restore that selection by its original text offsets.
@@ -760,6 +790,9 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
     function edit(b,offset,imageIndex=null) {
         if(active?.block===b&&(active.cellStart===undefined||composing))return;
         finish();
+        // Undo/Redo may return to a source row after its owner lost focus.
+        const panel=b.el.closest('[data-source-panel]');
+        if(panel){selectSourceOwner(panel);panel.open=true;}
         const input=document.createElement('textarea');input.rows=1;input.spellcheck=false;
         input.className='live-input';
         const prior=b.el.firstElementChild;
@@ -822,7 +855,10 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
                 layoutLists();record(g,old,snapshot(g),index,start);
                 edit(next,right.length-value.slice(end).length);dirty();return;
             }
-            const all=ordered(), idx=all.indexOf(b);
+            const all=ordered().filter(block=>{
+                const drawer=block.el.closest('details[data-source-drawer]');
+                return block===b||!drawer||drawer.open&&!drawer.hidden;
+            }), idx=all.indexOf(b);
             const back=start===0&&end===0, forward=start===input.value.length&&start===end;
             if(e.shiftKey && !e.ctrlKey && !e.metaKey && (e.key==='ArrowLeft'||e.key==='ArrowRight')){
                 const dir=e.key==='ArrowLeft'?-1:1;
@@ -1016,6 +1052,30 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
         sel.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();active.input.focus();off();}});
         sel.addEventListener('blur',()=>queueMicrotask(()=>{if(helper!==sel)return;off();finishUnfocused();}));
     }
+    // The parser has paired each source panel with its owner. Keep that
+    // identity through live-block replacement; rendered labels aren't unique.
+    const sourcePanels=new Map([...document.querySelectorAll('[data-source-panel]')].map(el=>[el.dataset.sourcePanel,el]));
+    let selectedPanel=null;
+    function selectSourceOwner(target){
+        const anchor=target?.closest?.('[data-source-panel],[data-source-owner]');
+        const panel=sourcePanels.get(anchor?.dataset.sourcePanel??anchor?.dataset.sourceOwner)??null;
+        if(panel===selectedPanel){
+            if(panel&&!panel.contains(target))panel.open=false;
+            return;
+        }
+        if(selectedPanel){selectedPanel.open=false;selectedPanel.hidden=true;}
+        selectedPanel=panel;
+        if(panel)panel.hidden=false;
+    }
+    document.addEventListener('focusin',e=>selectSourceOwner(e.target));
+    document.addEventListener('click',e=>selectSourceOwner(e.target.isConnected?e.target:document.activeElement));
+    window.addEventListener('blur',()=>selectSourceOwner(null));
+    document.addEventListener('keydown',e=>{
+        if(e.altKey&&e.key==='Enter'&&!e.isComposing&&!composing){
+            e.preventDefault();e.stopPropagation();
+            if(selectedPanel){selectedPanel.open=true;selectedPanel.querySelector('summary').focus();}
+        }
+    },true);
     const controls=[...document.querySelectorAll('[data-edit-line]')];
     // Asciidoctor wraps paragraphs and lists in separate anonymous divs. Flatten
     // only the wrappers proven to contain that block alone, never a section,
