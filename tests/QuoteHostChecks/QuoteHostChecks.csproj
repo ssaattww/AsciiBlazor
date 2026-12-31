@@ -23,6 +23,8 @@
     <Compile Include="../../src/AsciiBlazor/Preview/ListStructure.cs" />
     <Compile Include="../../src/AsciiBlazor/Preview/FolderWorkspace.cs" />
     <Compile Include="../../src/AsciiBlazor/Preview/VisualTextEdit.cs" />
+    <Compile Include="../../src/AsciiBlazor/Preview/SourceRegions.cs" />
+    <None Include="../../samples/element-catalog/element-catalog.adoc" Link="element-catalog.adoc" CopyToOutputDirectory="PreserveNewest" />
     <Compile Include="../../src/AsciiBlazor/Preview/DocumentExport.cs" />
     <Compile Include="../../src/AsciiBlazor.GitHub/GitHubQuotes.cs" />
     <Compile Include="../../src/AsciiBlazor.GitHub/GitHubCredential.cs" />

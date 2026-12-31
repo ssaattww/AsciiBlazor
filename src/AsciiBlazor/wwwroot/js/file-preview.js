@@ -133,9 +133,9 @@ function fragmentAttributes(source,context){
     }
     return attrs;
 }
-export async function prepareDocument(source, visual = false, live = false, imagesDir = '', context=null) {
+export async function prepareDocument(source, visual = false, live = false, imagesDir = '', context=null, units=null) {
     const quoteSlots = createQuoteSlots();
-    const mapping = visual ? visualMapping(source, live, quoteSlots.localLine) : null;
+    const mapping = visual ? visualMapping(source, live, quoteSlots.localLine, units) : null;
     // Keep parser metadata separate from document markup. Only the active converter can issue a key.
     const key='data-src-'+crypto.randomUUID(), formats=[];
     class ListingMetadata extends (mapping?.converter ?? Html5Converter) {
@@ -207,18 +207,14 @@ export async function prepareDocument(source, visual = false, live = false, imag
 }
 
 // Reparse without resolving a single file or network resource. A literal edit must remain its original block kind.
-export async function verifyVisual(source, edits, previous) {
+export async function verifyVisual({source, live, checks, units}) {
     const key = slot => slot.line + ':' + (slot.part ?? 0);
-    const before = new Map(previous.map(slot => [key(slot), slot]));
-    // List labels exist only in the live parser map. Reproduce that map for their
-    // save check; the one-line editor keeps its original literal-only contract.
-    const live = edits.some(edit => ['block-text','list-text'].includes(before.get(key(edit))?.kind));
-    const prepared = await prepareDocument(source, true, live);
+    const prepared = await prepareDocument(source, true, live, '', null, units);
     const slots = prepared.editable(live).slots;
     const after = new Map(slots.map(slot => [key(slot), slot]));
-    return edits.every(edit => {
-        const old = before.get(key(edit)), slot = after.get(key(edit));
-        return old && slot && slot.original === edit.text && slot.prefix === old.prefix && slot.kind === old.kind;
+    return checks.every(check => {
+        const slot = after.get(key(check));
+        return slot && slot.original === check.text && slot.prefix === check.prefix && slot.kind === check.kind;
     });
 }
 
@@ -235,33 +231,23 @@ export function tableMatches(document,expected){
     return tables.length===1&&JSON.stringify(tableSignature(tables[0]))===JSON.stringify(expected);
 }
 
-export async function verifyTableRanges(edits,slots,candidate=null,placements=null){
-    const count=edits.reduce((n,e)=>n+(e.tableChecks?.length??0),0);
-    if(count&&candidate===null)return false;
-    if(candidate!==null){
-        if(!placements||placements.length!==count)return false;
-        if(count){
-            try{
-                const prepared=await prepareDocument(candidate.replace(/^\uFEFF/,''),true,true);
-                const view=prepared.editable(true),doc=new DOMParser().parseFromString(view.html,'text/html');
-                const used=new Set();
-                for(const {line,check} of placements){
-                    if(used.has(line))return false;used.add(line);
-                    const owned=view.slots.filter(s=>s.tableRange&&s.line===line&&s.original===check.raw);
-                    const tables=doc.querySelectorAll('table[data-edit-line="'+line+'"]');
-                    if(owned.length!==1||tables.length!==1||JSON.stringify(tableSignature(tables[0]))!==JSON.stringify(check.expected))return false;
-                }
-            }catch{return false;}
-        }
+export async function verifyTableRanges({candidate,placements,ranges,units}){
+    if(placements.length){
+        if(typeof candidate!=='string')return false;
+        try{
+            const prepared=await prepareDocument(candidate.replace(/^\uFEFF/,''),true,true,'',null,units);
+            const view=prepared.editable(true),doc=new DOMParser().parseFromString(view.html,'text/html');
+            for(const {line,raw,expected} of placements){
+                const owned=view.slots.filter(s=>s.tableRange&&s.line===line&&s.original===raw);
+                const tables=doc.querySelectorAll('table[data-edit-line="'+line+'"]');
+                if(owned.length!==1||tables.length!==1||JSON.stringify(tableSignature(tables[0]))!==JSON.stringify(expected))return false;
+            }
+        }catch{return false;}
     }
-    const starts=new Set(slots.filter(s=>s.tableRange).map(s=>s.line));
-    const bySlot=new Map(slots.map(s=>[s.line+':'+(s.part??0),s]));
-    for(const edit of edits){
-        const context=bySlot.get(edit.line+':'+(edit.part??0))?.tableContext;
-        if(!starts.has(edit.line))continue;
-        const local=await prepareDocument(edit.text,true,true,'',context);
+    for(const {raw,context,units} of ranges){
+        const local=await prepareDocument(raw,true,true,'',context,units);
         const owned=local.editable(true).slots;
-        if(owned.length!==1||!owned[0].tableRange||owned[0].line!==0||owned[0].original!==edit.text)return false;
+        if(owned.length!==1||!owned[0].tableRange||owned[0].line!==0||owned[0].original!==raw)return false;
     }
     return true;
 }

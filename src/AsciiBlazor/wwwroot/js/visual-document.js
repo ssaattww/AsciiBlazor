@@ -36,7 +36,7 @@ function tableSlots(table, lines, allowed) {
 }
 
 // A marker exists only during this conversion. Static HTML and pasted markup cannot grant an edit slot.
-export function visualMapping(source, live = false, quoteLine = ()=>undefined) {
+export function visualMapping(source, live = false, quoteLine = ()=>undefined, units=null) {
     const lines = source.split(/\r\n|\r|\n/);
     const structure = { headerLine: null, bodyStartLine: 0, empty: source.trim() === '' };
     const key = 'data-ab-' + crypto.randomUUID();
@@ -405,7 +405,7 @@ export function visualMapping(source, live = false, quoteLine = ()=>undefined) {
                     if (lines.slice(prev.line+1,slot.line).every(line=>!line.trim())) el.dataset.joinBefore='true';
                 }
             }
-            if(live)attachSourceRegions(clean,lines,editableNodes,result,editableAnchors);
+            if(live)attachSourceRegions(clean,lines,editableNodes,result,editableAnchors,units);
             return {clean,slots:result};
         }
     };

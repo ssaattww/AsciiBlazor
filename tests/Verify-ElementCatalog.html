@@ -1,7 +1,11 @@
 <!doctype html>
 <html lang="ja"><meta charset="utf-8"><title>通常の文書として開く要素見本</title>
 <body><output>RUNNING</output><script type="module">
-import { prepareDocument, verifyVisual, listStructureSlots } from '../src/AsciiBlazor/wwwroot/js/file-preview.js';
+import { prepareDocument, verifyVisual as verifyVisualPlan, listStructureSlots } from './PreviewFixture.js';
+import { visualVerification } from './VisualVerificationFixture.js';
+import { physicalUnits } from './SourceRegionFixture.js';
+import { prepareDocument as managedDocument } from '../src/AsciiBlazor/wwwroot/js/file-preview.js';
+const verifyVisual=(source,edits,slots)=>verifyVisualPlan(visualVerification(source,edits,slots));
 import {mountVisual} from '../src/AsciiBlazor/wwwroot/js/visual-document.js';
 const out=document.querySelector('output');
 try{
@@ -10,7 +14,10 @@ try{
     const source=await read('element-catalog.adoc');
     const catalogItems=await listStructureSlots(source),continued=catalogItems.find(i=>i.line===77);
     if(!continued||continued.listParentLine!==null||continued.listOwnerLine!==75)throw Error('説明リスト内の継続付き項目の所有範囲');
-    const doc=await prepareDocument(source,true,true);
+    const managed=await (await fetch('../artifacts/verification/source-regions.json')).json();
+    if(managed[0].source!==source||managed.some(c=>JSON.stringify(physicalUnits(c.source.split(/\r\n|\r|\n/)))!==JSON.stringify(c.units)))
+        throw Error('C#の原文区間が従来の編集範囲と異なる');
+    const doc=await managedDocument(source,true,true,'',null,managed[0].units);
     const images=doc.imageTargets();
     if(images.join('|')!=='assets/window.svg|assets/window.svg')throw Error('画像の参照先: '+images.join('|'));
     const targets=doc.quoteTargets();

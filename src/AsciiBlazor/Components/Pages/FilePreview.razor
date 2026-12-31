@@ -438,7 +438,9 @@ else if (preview is not null)
     private async Task<(string Html, string? Excerpt, int Count, bool RequiresWarning, VisualDocument? Visual)> RenderAsync(string filePath, string text, QuoteRequest? addition = null, bool visualEditing = false, bool syntax = false)
     {
         await using var module = await JS.InvokeAsync<IJSObjectReference>("import", "./js/file-preview.js");
-        await using var document = await module.InvokeAsync<IJSObjectReference>("prepareDocument", text.TrimStart('\uFEFF'), visualEditing, syntax);
+        var source = text.TrimStart('\uFEFF');
+        await using var document = await module.InvokeAsync<IJSObjectReference>("prepareDocument", source, visualEditing, syntax, "", null,
+            visualEditing && syntax ? SourceRegions.Partition(source) : null);
         var targets = await document.InvokeAsync<string[]>("imageTargets");
         var images = new DocumentImages(filePath);
         var results = new List<string>();

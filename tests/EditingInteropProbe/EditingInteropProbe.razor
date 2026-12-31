@@ -1,0 +1,49 @@
+@namespace AsciiBlazor.Components.Pages
+@using AsciiBlazor.Preview
+@using System.Diagnostics
+@using System.Text.Json
+@inject IJSRuntime JS
+
+<p>AsciiBlazor interop measurement</p>
+
+@code {
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        var path = Environment.GetEnvironmentVariable("ASCIIBLAZOR_PROBE_OUTPUT") ??
+            throw new InvalidOperationException("Missing measurement output.");
+        try
+        {
+            using var receiver = DotNetObjectReference.Create(this);
+            await using var module = await JS.InvokeAsync<IJSObjectReference>("import","./js/editing-interop-probe.js");
+            using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(7));
+            var report = await module.InvokeAsync<JsonElement>("measure", timeout.Token, receiver);
+            await WriteResult(path, report.GetRawText());
+        }
+        catch (Exception ex)
+        {
+            await WriteResult(path,JsonSerializer.Serialize(new { error=ex.ToString() }));
+        }
+    }
+
+    private static async Task WriteResult(string path,string json)
+    {
+        var temporary = path + ".tmp";
+        await File.WriteAllTextAsync(temporary,json);
+        File.Move(temporary,path,true);
+    }
+
+    [JSInvokable]
+    public int[][] ProbeUnits(string source) => SourceRegions.Partition(source);
+
+    [JSInvokable]
+    public object ProbeTableSource(string? source, int rows, int cols)
+    {
+        var start=Stopwatch.GetTimestamp();
+        var text=ProbeTable.Create(source,rows,cols);
+        return new { text, microseconds=Stopwatch.GetElapsedTime(start).TotalMicroseconds };
+    }
+
+    [JSInvokable]
+    public void VisualDirty(int generation, bool dirty) { }
+}

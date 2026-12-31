@@ -1,5 +1,5 @@
 <!doctype html><html lang="ja"><meta charset="utf-8"><title>構造と文字の操作履歴</title><output>RUNNING</output><body><script type="module">
-import {prepareDocument,listStructureSlots} from '../src/AsciiBlazor/wwwroot/js/file-preview.js';
+import {prepareDocument,listStructureSlots} from './PreviewFixture.js';
 import {mountVisual} from '../src/AsciiBlazor/wwwroot/js/visual-document.js';
 const frame=document.createElement('iframe');frame.sandbox.add('allow-scripts','allow-same-origin');frame.allow='focus-without-user-activation *';document.body.append(frame);
 const until=async fn=>{for(let n=0;n<100;n++){if(fn())return;await new Promise(r=>setTimeout(r,15));}throw Error('timeout: '+fn);};
@@ -46,12 +46,16 @@ try{
         await controller.focusListItem({line:1,offset:1},localRedo);
     }
     const field=()=>frame.contentDocument.querySelector('[data-live-line="1"] textarea');
-    const key=(name,params={})=>field().dispatchEvent(new KeyboardEvent('keydown',{key:name,bubbles:true,cancelable:true,...params}));
+    // History is a document shortcut even if reading the candidate temporarily
+    // makes the frame inert and releases the text area's focus.
+    const key=(name,params={})=>(params.ctrlKey?frame.contentDocument.activeElement:field())
+        .dispatchEvent(new KeyboardEvent('keydown',{key:name,bubbles:true,cancelable:true,...params}));
     async function edits(){const a=await controller.read();controller.resume();await until(()=>!frame.contentDocument.body.inert);return a;}
     await mount(initial);await until(()=>field());key('Tab');await until(()=>session===2&&field()?.value==='B');
     field().setRangeText('X',1,1,'end');field().dispatchEvent(new InputEvent('input',{bubbles:true,data:'X',inputType:'insertText'}));
     const expect=await edits();if(expect[0]?.text!=='BX')throw Error('B入力');
     key('z',{ctrlKey:true});if((await edits()).length)throw Error('B取消');
+    field()?.blur();await until(()=>!field());
     key('z',{ctrlKey:true});await until(()=>session===3&&field()?.value==='* B');
     if((await edits()).length || source!==initial)throw Error('A取消');
     key('y',{ctrlKey:true});await until(()=>session===4&&field()?.value==='B');
