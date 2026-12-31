@@ -85,6 +85,14 @@ try {
         const table='[cols="1,1,1"]\n|===\n|セル1・1 |セル1・2 |セル1・3\n|セル2・1 |セル2・2 |セル2・3\n|===';
         const actual=await x.read();check(actual[0]?.text==='Left\n\n'+table+'\n\nRight','table missed caret: '+route+' '+JSON.stringify(actual));
         await until(()=>x.at(2,1)?.querySelectorAll('td,th').length===6,'table preview '+route);
+        const target=x.at(2,1).querySelectorAll('td,th')[4];target.click();
+        const cell=target.querySelector('textarea');check(cell?.value==='セル2・2','inserted cell not directly editable '+route);
+        cell.select();x.type('Edited');
+        const other=x.at(2,1).querySelectorAll('td,th')[5];other.click();
+        check(other.querySelector('textarea')?.value==='セル2・3','neighbor cell did not take edit focus '+route);
+        other.querySelector('textarea').blur();await wait(0);
+        const changed=await x.read();check(changed[0]?.text==='Left\n\n'+table.replace('セル2・2','Edited')+'\n\nRight','inserted table edit affected neighbor '+route);
+        x.key('z',{ctrlKey:true});check((await x.read())[0]?.text.includes(table),'inserted cell undo '+route);
         x.key('z',{ctrlKey:true});check((await x.read()).length===0,'table undo '+route);
         x.key('y',{ctrlKey:true});check((await x.read())[0]?.text.includes(table),'table redo '+route);
         x.ctrl.close();x.f.remove();
