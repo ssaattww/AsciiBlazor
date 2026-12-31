@@ -865,9 +865,43 @@ try {
     $syntaxOriginal = "= Heading`r`n`r`nLeftRight`n`nAfter"
     [IO.File]::WriteAllText($syntaxPath, $syntaxOriginal, $withBom)
     Use-FilePicker $syntaxPath
-    function Select-LiveLine([string]$Label,[string]$Expected = '') {
+    function Select-LiveLine([string]$Label,[string]$Expected = '',[switch]$RenderedText) {
         $item=Wait-Until -Description $Label -Condition { Find-RevealedName $Label ([System.Windows.Automation.ControlType]::Group) $true }
-        Click-VisibleButton $item -Pointer
+        if ($RenderedText) {
+            # Offscreen=False can also describe a clipped item. Hit-test the actual
+            # glyph bounds against this row/part identity before sending mouse input.
+            $target = Wait-Until -Description "Painted list text under pointer: $Label ($Expected)" -Condition {
+                $group = Find-RevealedName $Label ([System.Windows.Automation.ControlType]::Group) $true
+                if (!$group) { return $false }
+                $textNode = Find-DialogControl $group ([System.Windows.Automation.AutomationElement]::NameProperty) $Expected
+                if (!$textNode -or $textNode.Current.ControlType -ne [System.Windows.Automation.ControlType]::Text) { return $false }
+                $rect = $textNode.Current.BoundingRectangle
+                if (!$rect.IsEmpty -and !$textNode.Current.IsOffscreen) {
+                    $p = [System.Windows.Point]::new([int]($rect.Left + $rect.Width/2), [int]($rect.Top + $rect.Height/2))
+                    $hit = [System.Windows.Automation.AutomationElement]::FromPoint($p)
+                    $walker = [System.Windows.Automation.TreeWalker]::RawViewWalker
+                    for ($ancestor = $hit; $ancestor; $ancestor = $walker.GetParent($ancestor)) {
+                        if ([System.Windows.Automation.Automation]::Compare($ancestor,$group)) {
+                            Write-Host "Hit $Label / $Expected at $p ($($hit.Current.ControlType.ProgrammaticName))."
+                            return $textNode
+                        }
+                    }
+                    Write-Host "Clipped $Label at $p; actual hit: $($hit.Current.ControlType.ProgrammaticName) $($hit.Current.Name)."
+                }
+                foreach ($preview in @(Get-PreviewRoots)) {
+                    $pattern = $null
+                    if ($preview.TryGetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern,[ref]$pattern)) {
+                        try { $pattern.RangeFromChild($textNode).ScrollIntoView($true); return $false }
+                        catch [System.ArgumentException] { continue }
+                    }
+                }
+                Scroll-OwnedPreview
+                return $false
+            }
+            Click-VisibleButton $target -Pointer
+        } else {
+            Click-VisibleButton $item -Pointer
+        }
         $null=Wait-Until -Description "Inline source focused in $Label" -Condition {
             $current=Find-RevealedName $Label ([System.Windows.Automation.ControlType]::Group) $true
             if (!$current) { return $false }
@@ -924,7 +958,7 @@ try {
     # Click the actual rendered labels (including nested ones), then save/reopen with the production app.
     $listPath = Join-Path $fixtures.FullName 'list-inline.adoc'
     $sample = [IO.File]::ReadAllLines((Join-Path $PSScriptRoot '../samples/element-catalog/element-catalog.adoc'))
-    $listLines = @($sample[54..79]) + @('', '//', '', '* Same', '** Same', '*** Same', '* Same')
+    $listLines = @($sample[54..79]) + @('', '//', '', '* Same', '** Same', '*** Same', '* Same', '** = Title-like', '** . Bullet-like')
     function Join-TestList($rows) {
         $buffer = [Text.StringBuilder]::new()
         for ($i=0; $i -lt $rows.Count; $i++) {
@@ -940,11 +974,11 @@ try {
         @(8,1,'電源を入れる'), @(11,1,'二回目'), @(13,1,'終了したこと'), @(14,1,'これからすること'),
         @(16,1,'温度'), @(16,2,'摂氏で記録します。'), @(18,2,'起床時に測ります。'),
         @(21,1,'いつ測りますか？'), @(21,2,'毎朝です。'), @(24,1,'継続付き項目'), @(26,1,'項目に属する二つ目の段落です。'),
-        @(32,1,'Same')
+        @(34,1,'= Title-like'), @(35,1,'. Bullet-like'), @(32,1,'Same')
     )
     foreach ($case in $cases) {
         $line,$part,$before = $case
-        Select-LiveLine "項目本文 $line 行目 $part 番目" $before
+        Select-LiveLine "項目本文 $line 行目 $part 番目" $before -RenderedText
         Send-OwnedMenuKey '{END}X'
         $listLines[$line-1] = $listLines[$line-1].Replace($before,${before}+'X')
     }
