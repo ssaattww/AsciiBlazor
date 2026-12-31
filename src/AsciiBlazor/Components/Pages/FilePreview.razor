@@ -180,7 +180,7 @@ else if (preview is not null)
     private async Task OpenQuoteSettingsAsync()
     {
         if (busy || confirmOpen || export?.IsSaving == true) return;
-        bool discard = requiresExportWarning && buffer is not null;
+        bool discard = (requiresExportWarning || visual?.QuoteReads?.MayContainPrivate == true) && buffer is not null;
         if (discard && !await ReadVisualAsync()) return;
         busy = true;
         try
@@ -445,19 +445,27 @@ else if (preview is not null)
         var images = new DocumentImages(filePath);
         var results = new List<string>();
         foreach (var target in targets) results.Add(await images.ReadAsync(target));
-        var quotes = new DocumentQuotes(filePath, Plugins.Select(p => p.Source).ToArray());
+        var providers = Plugins.Select(p => p.Source).ToArray();
+        var quotes = new DocumentQuotes(filePath, providers);
         var requests = await document.InvokeAsync<QuoteRequest[]>("quoteTargets");
         if (addition is not null && (requests.Length != quoteCount + 1 || requests[^1] != addition))
             throw new InvalidDataException("文書末尾で引用を表示できません。引用の件数と文書の構文を確認してください。");
         var excerpts = new List<DocumentQuotes.PreviewResult>();
+        var entries = new List<LiveQuoteReads.Entry>();
         for (var i = 0; i < requests.Length; i++)
-            excerpts.Add(await quotes.ReadPreviewAsync(requests[i], addition is not null && i == requests.Length - 1));
+        {
+            var before = quotes.Remaining;
+            var excerpt = await quotes.ReadPreviewAsync(requests[i], addition is not null && i == requests.Length - 1);
+            excerpts.Add(excerpt);
+            if (syntax) entries.Add(new(requests[i], excerpt, before - quotes.Remaining, quotes.RequiresExportWarning));
+        }
         var quoteResults = excerpts.Select(excerpt => excerpt.Text).ToList();
         var quoteHints = excerpts.Select(excerpt => excerpt.Succeeded ? excerpt.Extension ?? "" : null).ToArray();
         var listingColors = (await document.InvokeAsync<CodeColoring.RenderInput[]>("codeListings", quoteResults, quoteHints))
             .Select(input => input.Paint(Highlighters)).ToArray();
-        return (await document.InvokeAsync<string>("render", results, quoteResults, false, listingColors),
-            addition is null ? null : quoteResults[^1], requests.Length, quotes.RequiresExportWarning,
-            visualEditing ? await document.InvokeAsync<VisualDocument>("editable", syntax) : null);
+        var html = await document.InvokeAsync<string>("render", results, quoteResults, false, listingColors);
+        var view = visualEditing ? await document.InvokeAsync<VisualDocument>("editable", syntax) : null;
+        if (syntax && view is not null) view.QuoteReads = new(filePath, providers, [.. entries]);
+        return (html, addition is null ? null : quoteResults[^1], requests.Length, quotes.RequiresExportWarning, view);
     }
 }

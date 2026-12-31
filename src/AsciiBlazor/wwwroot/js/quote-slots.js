@@ -50,6 +50,7 @@ export function createQuoteSlots() {
                     const sole = part && [...node.childNodes].every(n => n === part.text || (n.nodeType === Node.TEXT_NODE && !n.data));
                     return {quoteExtension:sole && part.hint ? part.hint : null, hasFailedQuote:parts.some(p=>p.hint==null)};
                 },
+                lines: slots.map(([, index]) => localLines.get(prefix+index+'Z') ?? null),
                 requests: slots.map(([, index]) => requests[index]),
                 fill(results) {
                     slots.forEach(([text, index], i) => {

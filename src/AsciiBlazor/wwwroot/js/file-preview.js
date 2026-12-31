@@ -156,7 +156,7 @@ export async function prepareDocument(source, visual = false, live = false, imag
     copyStructure(input.content, clean, images, mapping, code);
     const quotes = quoteSlots.bind(clean);
     return {
-        editable: (syntax = false) => editableDocument(clean, css, policy, mapping, syntax),
+        editable: (syntax = false) => ({ ...editableDocument(clean, css, policy, mapping, syntax), quoteLines:quotes.lines }),
         listItems: () => mapping.listItems(),
         listTagSites: changed => mapping.listTagSites(changed),
         imageTargets: () => images.map(image => image.target),

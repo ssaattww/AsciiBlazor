@@ -465,3 +465,5 @@ if (OperatingSystem.IsWindows())
         throw new InvalidOperationException("Repeated inserted tables within one replacement lost location");
     Console.WriteLine("PASS: exact table proof placement after preceding edits and duplicate tables in one replacement.");
 }
+
+await LiveQuoteScenarios.RunAsync();

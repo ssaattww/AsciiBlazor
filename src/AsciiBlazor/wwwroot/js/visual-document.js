@@ -266,7 +266,7 @@ export function visualMapping(source, live = false, quoteLine = ()=>undefined, u
                 lines[line-1]==='----'&&lines[line+1]==='----'){
                 // Bind the read-only excerpt to the local directive only. Never
                 // expose the fetched code as writable text from this file.
-                const id=register({line,count:1,part:0,offset:0,prefix:'',original:lines[line],kind:'range',definition:true});
+                const id=register({line,count:1,part:0,offset:0,prefix:'',original:lines[line],kind:'range',definition:true,quoteDirective:true,tableContext:tableContext(n),imagesDir:n.document.getAttribute('imagesdir','')});
                 return html.replace(/<pre\b/,m=>m+' '+key+'="'+id+'"');
             }
             if(!live || !local(n))return html;
@@ -406,7 +406,7 @@ export function visualMapping(source, live = false, quoteLine = ()=>undefined, u
             }
             for (const [node, slot] of editableNodes) {
                 if (duplicate.has(slot.line + ':' + slot.part)) continue;
-                if(live) {if(slot.definition)node.dataset.definition='true';node.dataset.liveRaw=slot.prefix+slot.original;if(slot.tableRange)node.dataset.tableRange='true';if(slot.paragraphRange)node.dataset.paragraphRange='true';if(slot.tableContext)node.dataset.tableContext=JSON.stringify(slot.tableContext);if(slot.imagesDir)node.dataset.imagesDir=slot.imagesDir;if(slot.beforeMetadata)node.dataset.beforeMetadata='true';}
+                if(live) {if(slot.quoteDirective)node.dataset.quoteDirective='true';if(slot.definition)node.dataset.definition='true';node.dataset.liveRaw=slot.prefix+slot.original;if(slot.tableRange)node.dataset.tableRange='true';if(slot.paragraphRange)node.dataset.paragraphRange='true';if(slot.tableContext)node.dataset.tableContext=JSON.stringify(slot.tableContext);if(slot.imagesDir)node.dataset.imagesDir=slot.imagesDir;if(slot.beforeMetadata)node.dataset.beforeMetadata='true';}
                 node.dataset.editPart = String(slot.part);
                 node.dataset.editKind = slot.kind;
                 node.dataset.syntaxPrefix = slot.prefix;
@@ -488,6 +488,7 @@ export function mountVisual(frame, html, dotnet, generation) {
     if (existing?.generation === generation) return existing.controller;
     existing?.controller.close();
     const { port1, port2 } = new MessageChannel();
+    let latestQuoteRevision=0;
     const ready = new Promise((resolve) => {
         port1.onmessage = e => {
             if (e.data?.type === 'color-code') {
@@ -497,16 +498,44 @@ export function mountVisual(frame, html, dotnet, generation) {
                         .then(html=>port1.postMessage({type:'colored-code',id,revision,html})).catch(()=>{});
                 return;
             }
+            if (e.data?.type === 'refresh-quotes') {
+                const {revision, sites}=e.data;
+                if(!Number.isSafeInteger(revision)||revision<=latestQuoteRevision||!Array.isArray(sites)||sites.length>64)return;
+                latestQuoteRevision=revision;
+                import('./file-preview.js').then(async ({prepareDocument})=>{
+                    const prepared=await Promise.all(sites.map(site=>prepareDocument('[source]\n----\n'+site.raw+'\n----',false,false,site.imagesDir,site.context)));
+                    const edits=sites.map((site,i)=>({line:site.line,request:prepared[i].quoteTargets()[0]??null}));
+                    // A multi-include replacement needs full-document parsing; reserve its original slot.
+                    const mapped=edits.map((edit,i)=>({edit,i})).filter(item=>prepared[item.i].quoteTargets().length<=1);
+                    if(revision!==latestQuoteRevision)return;
+                    const results=await dotnet.invokeMethodAsync('ReadLiveQuotes',generation,revision,mapped.map(item=>item.edit));
+                    if(!results||revision!==latestQuoteRevision)return;
+                    const resolved=new Map(mapped.map((item,i)=>[item.i,results[i]]));
+                    await Promise.all(prepared.map(async (doc,i)=>{
+                        const site=sites[i], result=resolved.get(i);
+                        if(!Number.isSafeInteger(site.id))return;
+                        const excerpts=result?[result.text]:[], hints=result?[result.succeeded?(result.extension??''):null]:[];
+                        const colors=await Promise.all(doc.codeListings(excerpts,hints).map(listing=>
+                            dotnet.invokeMethodAsync('ColorLiveCode',generation,{...listing,...site.format},listing.hasFailedQuote).catch(()=>null)));
+                        const targets=doc.imageTargets();
+                        const images=targets.length?await dotnet.invokeMethodAsync('ReadLiveImages',generation,targets):[];
+                        const parsed=new DOMParser().parseFromString(await doc.render(images,excerpts,true,colors),'text/html');
+                        if(revision===latestQuoteRevision)port1.postMessage({type:'block-html',id:site.id,revision,html:parsed.body.innerHTML});
+                    }));
+                }).catch(()=>{});
+                return;
+            }
             if (e.data?.type === 'render-block') {
-                // Only local images are eligible; include and credential providers are never called.
                 const {id,revision,raw}=e.data;
                 if (typeof raw!=='string' || !Number.isSafeInteger(id) || !Number.isSafeInteger(revision)) return;
                 import('./file-preview.js').then(async ({prepareDocument,tableMatches})=>{
                     const prepared=await prepareDocument(raw,false,false,typeof e.data.imagesDir==='string'?e.data.imagesDir:'',e.data.tableContext);
                     const targets=prepared.imageTargets();
                     const images=targets.length?await dotnet.invokeMethodAsync('ReadLiveImages',generation,targets):[];
-                    const colors=await Promise.all(prepared.codeListings([]).map(listing=>dotnet.invokeMethodAsync('ColorLiveCode',generation,listing,listing.hasFailedQuote).catch(()=>null)));
-                    const parsed=new DOMParser().parseFromString(await prepared.render(images,[],true,colors),'text/html');
+                    const excerpts=[],hints=[];
+                    const colors=await Promise.all(prepared.codeListings(excerpts,hints).map(listing=>
+                        dotnet.invokeMethodAsync('ColorLiveCode',generation,listing,listing.hasFailedQuote).catch(()=>null)));
+                    const parsed=new DOMParser().parseFromString(await prepared.render(images,excerpts,true,colors),'text/html');
                     if(e.data.tableExpected&&!tableMatches(parsed,e.data.tableExpected)){
                         port1.postMessage({type:'table-invalid',id,revision});return;
                     }

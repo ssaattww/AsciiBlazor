@@ -32,7 +32,11 @@ internal sealed record TableVerification(string? Candidate, ExpectedTableAt[] Pl
             placed.Select(p => new ExpectedTableAt(p.Line, p.Check.Raw, p.Check.Expected)).ToArray(), ranges.ToArray());
     }
 }
-internal sealed record VisualDocument(string Html, VisualSlot[] Slots, int? HeaderLine, int? BodyStartLine);
+internal sealed record VisualDocument(string Html, VisualSlot[] Slots, int? HeaderLine, int? BodyStartLine)
+{
+    public int?[] QuoteLines { get; init; } = [];
+    internal LiveQuoteReads? QuoteReads { get; set; }
+}
 internal sealed record ExpectedVisualText(int Line, int Part, string Text, string Prefix, string Kind);
 internal sealed record VisualVerification(string Source, bool Live, ExpectedVisualText[] Checks)
 {

@@ -1597,6 +1597,80 @@ try {
     Select-LiveLine '原文 10 行目' '[source,java]'
     Write-Host 'PASS: selected listing attributes via pointer/keyboard, exact save and reopen.'
 
+    # Inspect the changed excerpt in the live frame before saving or reopening.
+    $liveQuoteFile = Join-Path $fixtures.FullName 'live-quote.adoc'
+    $quoteAssets = Join-Path $fixtures.FullName 'quote-assets'
+    $null=[IO.Directory]::CreateDirectory($quoteAssets)
+    $quoteSource = Join-Path $quoteAssets 'LiveReading.cs'
+    $quoteCode = "SKIP-FIRST`r`nSKIP-SECOND`nREAD-THREE`nREAD-FOUR`nREAD-FIVE`nSKIP-LAST`n"
+    $directive = 'include::{imagesdir}/LiveReading.cs[lines=3..3]'
+    $unsaved = "= Live quote`r`n:imagesdir: quote-assets`r`n`r`n[source,csharp]`n----`r`n$directive`n----`r`n`r`nNeighbor"
+    [IO.File]::WriteAllText($quoteSource,$quoteCode,$withBom)
+    [IO.File]::WriteAllText($liveQuoteFile,$unsaved,$withBom)
+    Use-FilePicker $liveQuoteFile
+    Assert-PreviewText @('READ-THREE') @('READ-FOUR','READ-FIVE')
+    Select-LiveLine '原文 6 行目' $directive
+    Send-OwnedMenuKey '{END}{LEFT}{BACKSPACE}5'
+    Select-LiveLine '段落 9 行目' 'Neighbor'
+    Assert-PreviewText @('READ-THREE','READ-FOUR','READ-FIVE') @('SKIP-SECOND','SKIP-LAST','引用元を取得できません')
+    if ([IO.File]::ReadAllText($liveQuoteFile) -cne $unsaved) {throw 'Changing a live quote saved the document.'}
+    $null=Assert-PreviewFillsWindow 'live-quote-before-save' '文書のプレビュー'
+    Open-MenuCommand 'ファイル' '文書を保存'
+    $expectedQuote = $unsaved.Replace('lines=3..3','lines=3..5')
+    $null = Wait-Until -Description 'Only the citation range changed (BOM and mixed EOL)' -Condition {
+        [Convert]::ToBase64String([IO.File]::ReadAllBytes($liveQuoteFile)) -ceq [Convert]::ToBase64String([byte[]]($withBom.GetPreamble()+$withBom.GetBytes($expectedQuote)))
+    }
+    Use-FilePicker $liveQuoteFile
+    Assert-PreviewText @('READ-THREE','READ-FOUR','READ-FIVE','Neighbor') @('SKIP-FIRST','SKIP-LAST')
+    if ([IO.File]::ReadAllText($quoteSource) -cne $quoteCode) {throw 'Quote source changed.'}
+    Write-Host 'PASS: live quote with imagesdir refresh before save, mixed EOL, reopen, unchanged citation source.'
+
+    # Four full-size sources share the 4 MiB limit. Removing a citation must
+    # release its contribution before Save, and Undo must restore source order.
+    $budgetPath = Join-Path $fixtures.FullName 'live-budget.adoc'
+    $budgetLines = @('= Budget','')
+    for ($i=0; $i -lt 5; $i++) {
+        $prefix = "QUOTA-FILE-$i`n"
+        [IO.File]::WriteAllText((Join-Path $quoteAssets "Q$i.cs"),$prefix+('x'*(1048576-$prefix.Length)),[Text.UTF8Encoding]::new($false))
+        $budgetLines += @('[source]','----',"include::quote-assets/Q$i.cs[lines=1]",'----','')
+    }
+    $budgetLines += 'Neighbor'
+    $budgetText = $budgetLines -join "`r`n"
+    [IO.File]::WriteAllText($budgetPath,$budgetText,$withBom)
+    Use-FilePicker $budgetPath
+    function Assert-LiveQuota([bool]$Removed) {
+        $wanted=if($Removed){@('ordinary source','QUOTA-FILE-4')}else{@('QUOTA-FILE-0','合計4 MiB')}
+        $unwanted=if($Removed){@('QUOTA-FILE-0','合計4 MiB')}else{@('QUOTA-FILE-4')}
+        $null=Wait-Until -Description 'Current live quote quota and matching text' -Condition {
+            $actual=Get-PreviewText -Observe $wanted
+            if (@($wanted|Where-Object{!$actual.Contains($_)}).Count -or @($unwanted|Where-Object{$actual.Contains($_)}).Count) {return}
+            return $true
+        }
+    }
+    Assert-LiveQuota $false
+    $firstDirective='include::quote-assets/Q0.cs[lines=1]'
+    Select-LiveLine '原文 5 行目' $firstDirective
+    Send-OwnedMenuKey '^a'
+    [Windows.Forms.Clipboard]::SetText('ordinary source')
+    Send-OwnedMenuKey '^v'
+    Select-LiveLine '段落 28 行目' 'Neighbor'
+    Assert-LiveQuota $true
+    Send-OwnedMenuKey '^z'
+    Select-LiveLine '段落 28 行目' 'Neighbor'
+    Assert-LiveQuota $false
+    Send-OwnedMenuKey '^y'
+    Select-LiveLine '段落 28 行目' 'Neighbor'
+    Assert-LiveQuota $true
+    if ([IO.File]::ReadAllText($budgetPath) -cne $budgetText) {throw 'Editing a live quote wrote the document.'}
+    Open-MenuCommand 'ファイル' '文書を保存'
+    $budgetExpected=$budgetText.Replace($firstDirective,'ordinary source')
+    $null=Wait-Until -Description 'Removed quote saved as ordinary source' -Condition {
+        [Convert]::ToBase64String([IO.File]::ReadAllBytes($budgetPath)) -ceq [Convert]::ToBase64String([byte[]]($withBom.GetPreamble()+$withBom.GetBytes($budgetExpected)))
+    }
+    Use-FilePicker $budgetPath
+    Assert-LiveQuota $true
+    Write-Host 'PASS: live quote quota release, undo, redo, exact save and reopen.'
+
     # A hidden attribute and duplicate comments are physical source in the same editor.
     $sourceEdit=Join-Path $fixtures.FullName 'catalog-local-source.adoc'
     $original="= Metadata`r`n:station: East`r`n`r`nLoc: {station}`n`n// Same`r`n`r`n// Same`r`n`r`nEnd"

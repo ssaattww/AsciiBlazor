@@ -8,7 +8,11 @@ namespace AsciiBlazor.Preview;
 internal sealed partial class DocumentQuotes(string documentPath, params IQuoteSource[] sources)
 {
     private const int MiB = 1024 * 1024;
-    private int remaining = 4 * MiB;
+    internal const int DocumentLimit = 4 * MiB;
+    internal int Remaining { get; private set; } = DocumentLimit;
+
+    internal DocumentQuotes(string path, IQuoteSource[] providers, int available) : this(path, providers)
+        => Remaining = Math.Clamp(available, 0, DocumentLimit);
     internal bool RequiresExportWarning { get; private set; }
 
     internal sealed record PreviewResult(string Text, string? Extension, bool Succeeded);
@@ -40,10 +44,10 @@ internal sealed partial class DocumentQuotes(string documentPath, params IQuoteS
                 return Error("リンクを経由しない文書・引用元を指定してください。");
 
             await using var stream = File.OpenRead(full);
-            if (stream.Length > MiB || stream.Length > remaining)
+            if (stream.Length > MiB || stream.Length > Remaining)
                 return Error("引用元は1ファイル1 MiB、1文書の合計4 MiBまでです。");
             var bytes = new byte[(int)stream.Length];
-            remaining -= bytes.Length;
+            Remaining -= bytes.Length;
             await stream.ReadExactlyAsync(bytes);
             return Success(Decode(bytes, request), request.Target);
         }
@@ -72,7 +76,7 @@ internal sealed partial class DocumentQuotes(string documentPath, params IQuoteS
         if (!Uri.TryCreate(request.Target, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps ||
             uri.UserInfo.Length != 0 || request.Selector is not ("lines" or "tag" or "tags"))
             throw new InvalidDataException("引用元の HTTPS URL と範囲を確認してください。");
-        var limit = Math.Min(MiB, remaining);
+        var limit = Math.Min(MiB, Remaining);
         QuoteContent content;
         try
         {
@@ -86,7 +90,7 @@ internal sealed partial class DocumentQuotes(string documentPath, params IQuoteS
         { throw new InvalidDataException("引用プラグインからファイルを取得できません。"); }
         if (content?.Bytes is not { } bytes || bytes.Length > limit)
             throw new InvalidDataException("引用元は1ファイル1 MiB、1文書の合計4 MiBまでです。");
-        remaining -= bytes.Length;
+        Remaining -= bytes.Length;
         var excerpt = Decode(bytes, request);
         RequiresExportWarning |= content.RequiresExportWarning;
         return excerpt;
@@ -158,4 +162,63 @@ internal sealed partial class DocumentQuotes(string documentPath, params IQuoteS
 
     [GeneratedRegex(@"\b(tag|end)::(\S+?)\[\](?:$| )", RegexOptions.NonBacktracking)]
     private static partial Regex TagMarker();
+}
+
+/// <summary>現在の引用を原文の順序で評価し、同一指定の取得結果を共有します。</summary>
+internal sealed class LiveQuoteReads(string path, IQuoteSource[] sources, LiveQuoteReads.Entry?[] entries)
+{
+    internal sealed record Entry(QuoteRequest Request, DocumentQuotes.PreviewResult Preview, int Bytes, bool Warn);
+    private readonly SemaphoreSlim gate = new(1, 1);
+    private int externalReads;
+    private Entry? lastRead;
+    internal bool MayContainPrivate => externalReads > 0 || lastRead?.Warn == true || entries.Any(e => e?.Warn == true);
+
+    internal async Task<DocumentQuotes.PreviewResult?[]?> RefreshAsync(
+        IReadOnlyDictionary<int, QuoteRequest?> changes, Func<bool> current)
+    {
+        if (entries.Length > 64 || changes.Keys.Any(i => (uint)i >= (uint)entries.Length) || !current()) return null;
+        var external = changes.Values.Any(r => r?.Target.Contains("://", StringComparison.Ordinal) == true) || entries.Any(e => e?.Request.Target.Contains("://", StringComparison.Ordinal) == true);
+        if (external) externalReads++;
+        try
+        {
+            await gate.WaitAsync();
+            try
+            {
+                if (!current()) return null;
+                var next = new Entry?[entries.Length];
+                var available = DocumentQuotes.DocumentLimit;
+                var previousAvailable = available;
+                for (var i = 0; i < entries.Length; i++)
+                {
+                    var prior = entries[i];
+                    var request = changes.TryGetValue(i, out var changed) ? changed : prior?.Request;
+                    var priorBudget = previousAvailable;
+                    previousAvailable -= prior?.Bytes ?? 0;
+                    if (request is null) continue;
+                    bool Reusable(Entry? e) => e?.Request == request && e.Preview.Succeeded && e.Bytes <= available;
+                    var existing = Reusable(prior) ? prior :
+                        Reusable(lastRead) ? lastRead : next.FirstOrDefault(Reusable) ?? entries.FirstOrDefault(Reusable);
+                    // An unchanged failure can be retained while its budget is unchanged;
+                    // removing an earlier citation can allow a previously refused read.
+                    if (existing is null && prior?.Request == request && !prior.Preview.Succeeded && priorBudget == available)
+                        existing = prior;
+                    if (existing is null)
+                    {
+                        var reader = new DocumentQuotes(path, sources, available);
+                        var preview = await reader.ReadPreviewAsync(request);
+                        existing = new(request, preview, available - reader.Remaining, reader.RequiresExportWarning);
+                        lastRead = existing;
+                    }
+                    if (!current()) return null;
+                    next[i] = existing;
+                    available -= existing.Bytes;
+                }
+                if (!current()) return null;
+                Array.Copy(next, entries, next.Length);
+                return entries.Select(e => e?.Preview).ToArray();
+            }
+            finally { gate.Release(); }
+        }
+        finally { if (external) externalReads--; }
+    }
 }
