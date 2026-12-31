@@ -3,11 +3,12 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace AsciiBlazor.Plugins.GitHub;
 
-internal static class GitHubQuotePlugin
+public sealed class GitHubQuotePlugin : IQuotePluginModule
 {
-    internal static void AddGitHubQuotes(this IServiceCollection services)
+    public void Register(IServiceCollection services)
     {
-        services.AddSingleton(_ => GitHubQuotes.Create(GitHubCredential.LoadAsync));
+        services.AddSingleton<GitHubCredential>();
+        services.AddSingleton(sp => GitHubQuotes.Create(sp.GetRequiredService<GitHubCredential>().LoadAsync));
         services.AddSingleton(sp => new QuotePlugin(sp.GetRequiredService<GitHubQuotes>(),
             typeof(GitHubQuoteComposer), typeof(GitHubSettings)));
     }

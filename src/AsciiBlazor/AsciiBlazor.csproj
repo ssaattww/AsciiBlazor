@@ -25,4 +25,17 @@
     <PackageReference Include="Microsoft.AspNetCore.Components.WebView.Maui" Version="$(MauiVersion)" />
     <PackageReference Include="Microsoft.Extensions.Validation" Version="10.0.16" />
   </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../AsciiBlazor.QuotePlugins/AsciiBlazor.QuotePlugins.csproj" />
+    <ProjectReference Include="../AsciiBlazor.GitHub/AsciiBlazor.GitHub.csproj" ReferenceOutputAssembly="false" Private="false" OutputItemType="BundledQuotePlugin" GlobalPropertiesToRemove="RuntimeIdentifier;SelfContained;RuntimeIdentifierOverride" />
+    <Content Include="plugins/enabled.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <Target Name="CopyBundledQuotePlugin" AfterTargets="CopyFilesToOutputDirectory">
+    <Copy SourceFiles="@(BundledQuotePlugin)" DestinationFolder="$(TargetDir)plugins" />
+  </Target>
+  <Target Name="PublishBundledQuotePlugin" BeforeTargets="ComputeFilesToPublish" DependsOnTargets="ResolveProjectReferences">
+    <ItemGroup>
+      <ResolvedFileToPublish Include="@(BundledQuotePlugin)" RelativePath="plugins/%(Filename)%(Extension)" CopyToPublishDirectory="PreserveNewest" />
+    </ItemGroup>
+  </Target>
 </Project>

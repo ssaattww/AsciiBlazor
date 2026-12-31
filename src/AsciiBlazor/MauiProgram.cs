@@ -1,4 +1,4 @@
-using AsciiBlazor.Plugins.GitHub;
+using AsciiBlazor.Preview;
 
 namespace AsciiBlazor;
 
@@ -13,7 +13,8 @@ public static class MauiProgram
         builder.UseMauiApp<App>();
         builder.Services.AddMauiBlazorWebView();
         builder.Services.AddSingleton<Preview.DocumentCloseGuard>();
-        builder.Services.AddGitHubQuotes();
+        builder.Services.AddSingleton<IPluginSecretStore, PluginSecretStore>();
+        InstalledQuotePlugins.Register(builder.Services, AppContext.BaseDirectory);
         return builder.Build();
     }
 }

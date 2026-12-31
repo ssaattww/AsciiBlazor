@@ -10,10 +10,10 @@
     <RazorComponent Include="../../src/AsciiBlazor/Components/Pages/QuotePluginOutlet.razor" Link="QuotePluginOutlet.razor" />
     <RazorComponent Include="../../src/AsciiBlazor/Components/Pages/HtmlExport.razor" Link="HtmlExport.razor" />
     <Compile Include="../../src/AsciiBlazor/Preview/DocumentExport.cs" />
-    <Compile Include="../../src/AsciiBlazor/Plugins/GitHub/GitHubQuotes.cs" />
+    <Compile Include="../../src/AsciiBlazor.GitHub/GitHubQuotes.cs" />
     <Using Include="AsciiBlazor.Plugins.GitHub" />
     <Compile Include="../DocumentQuoteChecks/PrivateGitHubScenarios.cs" />
-    <Compile Include="../../src/AsciiBlazor/Preview/QuotePlugin.cs" />
+    <ProjectReference Include="../../src/AsciiBlazor.QuotePlugins/AsciiBlazor.QuotePlugins.csproj" />
     <Compile Include="../../src/AsciiBlazor/Preview/DocumentQuotes.cs" />
     <Compile Include="../../src/AsciiBlazor/Preview/DocumentAppend.cs" />
     <Compile Include="../../src/AsciiBlazor/Preview/LocalDocumentPath.cs" />

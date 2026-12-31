@@ -1,4 +1,5 @@
 @using AsciiBlazor.Plugins.GitHub
+@inject GitHubCredential Credential
 
 <button type="button" aria-expanded="@open.ToString().ToLowerInvariant()" @onclick="ToggleAsync" disabled="@busy">GitHub 認証設定</button>
 @if (open)
@@ -24,19 +25,19 @@
     {
         open = !open;
         input = "";
-        if (open) await UpdateAsync(async () => (await GitHubCredential.LoadAsync()) is null ? "未登録" : "登録済み");
+        if (open) await UpdateAsync(async () => (await Credential.LoadAsync()) is null ? "未登録" : "登録済み");
     }
 
     private Task StoreAsync() => UpdateAsync(async () =>
     {
-        await GitHubCredential.SetAsync(input);
+        await Credential.SetAsync(input);
         return "登録済み";
     });
 
     private Task DeleteAsync() => UpdateAsync(async () =>
     {
-        GitHubCredential.Remove();
-        return (await GitHubCredential.LoadAsync()) is null ? "未登録" : "削除できませんでした。";
+        Credential.Remove();
+        return (await Credential.LoadAsync()) is null ? "未登録" : "削除できませんでした。";
     });
 
     private async Task UpdateAsync(Func<Task<string>> action)
