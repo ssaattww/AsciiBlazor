@@ -1,6 +1,6 @@
 # 表のセル入力・行列操作・局所原文編集（Issue #51）
 
-対象：[操作仕様](../docs/specification.md#直接編集)／[Issue #51](https://github.com/ssaattww/AsciiBlazor/issues/51)。基準 main は `1a0b651a`。
+対象：[操作仕様](../docs/specification.md#挿入と要素の原文編集)／[Issue #51](https://github.com/ssaattww/AsciiBlazor/issues/51)。基準 main は `1a0b651a`。
 
 | 操作・条件 | 確認結果 |
 | --- | --- |
