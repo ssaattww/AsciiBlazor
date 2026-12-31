@@ -426,7 +426,7 @@ export function mountVisual(frame, html, dotnet, generation) {
                 return;
             }
             if(e.data?.type==='list-history'){
-                dotnet.invokeMethodAsync('LiveListHistory',generation,e.data.reverse===true)
+                dotnet.invokeMethodAsync('LiveListHistory',generation,e.data.reverse===true,e.data.redo??null,e.data.branchChanged===true)
                     .then(ok=>{if(ok!==true)port1.postMessage('resume');}).catch(()=>port1.postMessage('resume'));
                 return;
             }
@@ -453,7 +453,7 @@ export function mountVisual(frame, html, dotnet, generation) {
             });
         },
         insertElement(kind) { return ready.then(()=>port1.postMessage({type:'insert-element',kind})); },
-        focusListItem(focus) { return ready.then(()=>port1.postMessage({type:'focus-list-item',focus})); },
+        focusListItem(focus,redo=null) { return ready.then(()=>port1.postMessage({type:'focus-list-item',focus,redo})); },
         resume() { port1.postMessage('resume'); },
         close() {
             window.removeEventListener('message', connect);

@@ -1178,6 +1178,39 @@ try {
     Select-LiveLine '項目本文 3 行目 1 番目' 'Child' -RenderedText
     Write-Host 'PASS: real Windows list structure: Tab and Shift+Tab, structural undo/redo, Enter insert, exact save and reopen.'
 
+    # A structural remount must hand the following character edit back to the editor.
+    $mixedPath=Join-Path $fixtures.FullName 'mixed-list-history.adoc'
+    [IO.File]::WriteAllText($mixedPath,$structureSource,$withBom)
+    Use-FilePicker $mixedPath
+    Select-LiveLine $siblingLabel 'Sibling' -RenderedText
+    Send-OwnedMenuKey '{TAB}'
+    $null=Wait-Until -Description 'Mixed history: indent applied' -Condition {
+        (Read-ListEditor $siblingLabel) -ceq 'Sibling' -and (Get-ListEditorLeft $siblingLabel) -gt ($outerLeft+4)
+    }
+    Send-OwnedMenuKey '{END}X'
+    $null=Wait-Until -Description 'Mixed history: local text applied' -Condition { (Read-ListEditor $siblingLabel) -ceq 'SiblingX' }
+    Send-OwnedMenuKey '^z'
+    $null=Wait-Until -Description 'Mixed history: undo text only' -Condition {
+        (Read-ListEditor $siblingLabel) -ceq 'Sibling' -and (Get-ListEditorLeft $siblingLabel) -gt ($outerLeft+4)
+    }
+    Send-OwnedMenuKey '^z'
+    $null=Wait-Until -Description 'Mixed history: undo indent' -Condition {
+        (Read-ListEditor $siblingLabel) -ceq 'Sibling' -and (Get-ListEditorLeft $siblingLabel) -lt ($outerLeft+4)
+    }
+    Send-OwnedMenuKey '^y'
+    $null=Wait-Until -Description 'Mixed history: redo indent only' -Condition {
+        (Read-ListEditor $siblingLabel) -ceq 'Sibling' -and (Get-ListEditorLeft $siblingLabel) -gt ($outerLeft+4)
+    }
+    Send-OwnedMenuKey '^y'
+    $null=Wait-Until -Description 'Mixed history: redo text in the same item' -Condition { (Read-ListEditor $siblingLabel) -ceq 'SiblingX' }
+    Open-MenuCommand 'ファイル' '文書を保存'
+    $mixedExpected=$indented.Replace('** Sibling','** SiblingX')
+    $null=Wait-Until -Description 'Mixed history: save exactly matches both changes' -Condition {
+        [Convert]::ToBase64String([IO.File]::ReadAllBytes($mixedPath)) -ceq
+            [Convert]::ToBase64String([byte[]]($withBom.GetPreamble()+$withBom.GetBytes($mixedExpected)))
+    }
+    Write-Host 'PASS: Windows text and structure undo/redo survive frame changes, exact saved bytes including mixed endings and BOM.'
+
     # Open a copy with a document-relative image, change the image in place, then insert a table at character 4.
     $catalogEdit = Join-Path $fixtures.FullName 'catalog-edit.adoc'
     $svgFixture = Join-Path $PSScriptRoot '../samples/element-catalog/assets/window.svg'

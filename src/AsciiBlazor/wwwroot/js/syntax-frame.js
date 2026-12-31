@@ -1,6 +1,7 @@
 // Runs inside the opaque preview frame. Only parser-issued source anchors become editable.
 export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, tableSignature) {
     const groups = [], undo = [], redo = [], listRegions = [];
+    let localBranchChanged = false;
     let port, active, helper, lastCaret, listRequestFocus, composing = false, pointerTransfer = false, listPending = false, nextId = 0, revision = 0;
     const pending = new Map();
     const names = {heading:'見出し', paragraph:'段落', cell:'表のセル', quote:'引用本文', item:'項目','list-text':'項目本文', code:'コード',image:'画像',range:'原文'};
@@ -489,6 +490,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
     }
     function remember(changes,index,caret) {
         if (changes.every(({before,after})=>before.length===after.length && before.every((v,i)=>v===after[i]&&sameState(before.states[i],after.states[i]))))return;
+        localBranchChanged=true;
         undo.push({changes,index,caret});if(undo.length>160)undo.shift();redo.length=0;
     }
     function record(g,before,after,index,caret){remember([{g,before,after}],index,caret);}
@@ -496,10 +498,23 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
         for(const b of g.blocks){pending.delete(b.id);b.el.remove();}
         g.blocks=[];values.forEach((v,i)=>add(g,v,i,values.states?.[i]));
     }
+    // A structural undo replaces the frame. Preserve its remaining text redo steps
+    // as data only; group references belong exclusively to this instance of the frame.
+    function exportRedo(){
+        return redo.map(({changes,index,caret})=>({index,caret,changes:changes.map(({g,before,after})=>({
+            group:groups.indexOf(g),before:before.states,after:after.states
+        }))}));
+    }
+    function restoreRedo(steps){
+        const snapshot=states=>Object.assign(states.map(s=>s.raw),{states});
+        for(const {changes,index,caret} of steps||[])redo.push({index,caret,changes:changes.map(c=>({
+            g:groups[c.group],before:snapshot(c.before),after:snapshot(c.after)
+        }))});
+    }
     function history(reverse) {
         const from=reverse?redo:undo,to=reverse?undo:redo,step=from.pop();
         if (!step){
-            if(port&&!listPending){listPending=true;document.body.inert=true;port.postMessage({type:'list-history',reverse});}
+            if(port&&!listPending){listPending=true;document.body.inert=true;port.postMessage({type:'list-history',reverse,redo:reverse?null:exportRedo(),branchChanged:localBranchChanged});}
             return;
         }
         if(active){const b=active.block;active=null;off();paint(b);}
@@ -1018,6 +1033,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
             }
             if(data?.type==='insert-element'){insertAtCaret(data.kind);return;}
             if(data?.type==='focus-list-item'){
+                if(data.redo)restoreRedo(data.redo);
                 const f=data.focus, g=groups.find(g=>g.line===f.line&&(g.listPrefix||g.kind==='paragraph'&&g.original==='{empty}'));
                 const b=g?.blocks[0];if(!b)return;
                 const prefix=g.kind==='item'?g.listPrefix.length:0;

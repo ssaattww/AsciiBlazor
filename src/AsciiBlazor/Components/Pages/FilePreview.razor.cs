@@ -108,7 +108,9 @@ public partial class FilePreview : IAsyncDisposable
                 if (pendingListFocus is { } focus)
                 {
                     pendingListFocus = null;
-                    await mounted.InvokeVoidAsync("focusListItem", focus);
+                    var redo = pendingTextRedo;
+                    pendingTextRedo = null;
+                    await mounted.InvokeVoidAsync("focusListItem", focus, redo);
                 }
             }
             else { await mounted.InvokeVoidAsync("close"); await mounted.DisposeAsync(); }
@@ -215,6 +217,7 @@ public partial class FilePreview : IAsyncDisposable
             listUndo.Clear();
             listRedo.Clear();
             pendingListFocus = null;
+            pendingTextRedo = null;
         }
         CloseGuard.CheckVisualClose = null;
         visual = null;

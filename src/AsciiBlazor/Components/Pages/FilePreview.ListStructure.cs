@@ -1,3 +1,4 @@
+using System.Text.Json;
 using AsciiBlazor.Preview;
 using Microsoft.JSInterop;
 
@@ -5,9 +6,10 @@ namespace AsciiBlazor.Components.Pages;
 
 public partial class FilePreview
 {
-    private sealed record ListHistoryStep(string Before, string After, ListFocus BeforeFocus, ListFocus AfterFocus);
+    private sealed record ListHistoryStep(string Before, string After, ListFocus BeforeFocus, ListFocus AfterFocus, JsonElement? AfterRedo = null);
     private readonly Stack<ListHistoryStep> listUndo = new(), listRedo = new();
     private ListFocus? pendingListFocus;
+    private JsonElement? pendingTextRedo;
 
     [JSInvokable]
     public async Task<bool> EditLiveList(int session, int line, int part, string action, int start, int end, int relativeLine, string blockRaw)
@@ -64,12 +66,14 @@ public partial class FilePreview
     }
 
     [JSInvokable]
-    public async Task<bool> LiveListHistory(int session, bool reverse)
+    public async Task<bool> LiveListHistory(int session, bool reverse, JsonElement? textRedo, bool branchChanged)
     {
         var accepted = false;
         await InvokeAsync(async () =>
         {
             if (session != visualSession || busy || confirmOpen || !syntaxMode || buffer is null) return;
+            // A fresh text edit forks the timeline, even if subsequently undone.
+            if (branchChanged) listRedo.Clear();
             var from = reverse ? listRedo : listUndo;
             var to = reverse ? listUndo : listRedo;
             if (!from.TryPeek(out var step) || !await ReadVisualAsync()) return;
@@ -78,8 +82,9 @@ public partial class FilePreview
             {
                 if (buffer.Current != (reverse ? step.Before : step.After)) return;
                 await RemountListAsync(reverse ? step.After : step.Before, reverse ? step.AfterFocus : step.BeforeFocus);
+                pendingTextRedo = reverse ? step.AfterRedo : null;
                 from.Pop();
-                to.Push(step);
+                to.Push(step with { AfterRedo = reverse ? null : textRedo });
                 accepted = true;
             }
             catch (Exception) { notice = "リストの変更履歴を表示できませんでした。"; }
