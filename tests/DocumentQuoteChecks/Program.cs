@@ -242,6 +242,16 @@ try {
     var enter = ListStructure.Apply(original, list, 1, "enter", 1, 1);
     Require(enter.Source == "\uFEFF* A\r\n** B\n*** C\r\n** {empty}\r\n** D\n* E" && enter.Focus == new ListFocus(3, 0, true),
         "Enter inserts after the existing subtree, not before its children.");
+    const string mixed = "\uFEFF* A\r\n* B\n. C\r\n.. D\n+\r\nKept paragraph\n* E";
+    VisualSlot[] tree = [Item(0,null,"*","A"),Item(1,null,"*","B"),Item(2,1,".","C"),Item(3,2,"..","D",continuation:true),Item(6,null,"*","E")];
+    var deeper = ListStructure.Apply(mixed, tree, 1, "indent", 1, 1);
+    var nestedTree = tree.ToArray();
+    nestedTree[1] = Item(1,0,"**","B");
+    Require(deeper.Source == mixed.Replace("* B","** B") && ListStructure.Verify(deeper, nestedTree),
+        "Tab changes the selected marker while preserving numbered descendants and their continuation.");
+    Require(!ListStructure.Verify(deeper, [..nestedTree[..3],Item(3,2,"..","D"),nestedTree[4]]), "Lost continuation ownership was not detected.");
+    var shallower = ListStructure.Apply(deeper.Source, nestedTree, 1, "outdent", 1, 1);
+    Require(shallower.Source == mixed && ListStructure.Verify(shallower, tree), "Shift+Tab restores the exact mixed list bytes.");
     var task = ListStructure.Apply("* [x] Done", [Item(0,null,"*","Done","* [x] ")], 0, "enter", 4, 4);
     Require(task.Source == "* [x] Done\n* [ ] {empty}", "The new checklist item must be unchecked.");
     var exit = ListStructure.Apply("* A\r\n* {empty}\r\n", [Item(0,null,"*","A"), Item(1,null,"*","{empty}")], 1, "enter", 0, 0);

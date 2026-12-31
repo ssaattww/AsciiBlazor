@@ -4,7 +4,7 @@ namespace AsciiBlazor.Preview;
 
 internal sealed record ListFocus(int Line, int Offset, bool SelectAll = false);
 internal sealed record ListStructureResult(string Source, ListFocus Focus, ListItemShape[] Expected);
-internal sealed record ListItemShape(int Line, int? ParentLine, int RootLine, string Marker, string Prefix, string Text);
+internal sealed record ListItemShape(int Line, int? ParentLine, int RootLine, string Marker, string Prefix, string Text, bool HasContinuation);
 
 // Parser-issued slots identify the list grammar; this class owns all physical source changes.
 internal static class ListStructure
@@ -66,13 +66,18 @@ internal static class ListStructure
 
         void ChangeLevel(int delta, int? parentLine)
         {
-            if (subtree.Any(i => !SameFamily(item, i) || i.Marker.Length + delta < 1 ||
-                slots.Any(s => s.Line == i.Line && s.ListHasContinuation)))
-                throw Invalid("混合リストや継続ブロックを含む項目は、構文を選び直してください。");
+            // A change of marker family starts its own numbering depth. The
+            // parser still verifies every descendant and its continuation owner.
+            var shifted = new HashSet<int>();
             foreach (var entry in subtree)
             {
                 var i = items[entry.Line];
-                var marker = new string(i.Marker[0], i.Marker.Length + delta);
+                if (i.Line != line && !(i.ParentLine is { } p && shifted.Contains(p) && SameFamily(item, i)))
+                    continue;
+                var level = i.Marker.Length + delta;
+                if (level < 1) throw Invalid("リストの階層を特定できません。");
+                shifted.Add(i.Line);
+                var marker = new string(i.Marker[0], level);
                 var markerOffset = i.Prefix.IndexOf(i.Marker, StringComparison.Ordinal);
                 if (markerOffset < 0 || i.Prefix[..markerOffset].Any(c => c is not (' ' or '\t')))
                     throw Invalid("リストの行頭記法を特定できません。");
@@ -99,7 +104,7 @@ internal static class ListStructure
             {
                 // Move after the remaining siblings so they do not silently become
                 // children of the outdented item. Non-contiguous blocks are ambiguous.
-                if (!Contiguous(siblingsAndChildren) || siblingsAndChildren.Any(i => slots.Any(s => s.Line == i.Line && s.ListHasContinuation)))
+                if (!Contiguous(siblingsAndChildren) || siblingsAndChildren.Any(i => i.HasContinuation))
                     throw Invalid("継続ブロックのあるリストの階層は、構文で編集してください。");
             }
             ChangeLevel(-1, parent.ParentLine);
@@ -132,7 +137,7 @@ internal static class ListStructure
                 {
                     if (item.ParentLine is not null) { Outdent(); break; }
                     if (subtree.Length != 1 || items.Values.Any(i => i.Line > line && i.RootLine == item.RootLine) ||
-                        slots.Any(s => s.Line == line && s.ListHasContinuation))
+                        item.HasContinuation)
                         throw Invalid("末尾の空の項目からリストを終了してください。");
                     var pos = Position(line);
                     var newline = rows[pos].Ending.Length == 0 ? rows.Select(r => r.Ending).FirstOrDefault(e => e.Length > 0) ?? "\n" : rows[pos].Ending;
@@ -146,7 +151,7 @@ internal static class ListStructure
                     selectAll = true;
                     break;
                 }
-                if (!Contiguous(subtree) || subtree.Any(i => slots.Any(s => s.Line == i.Line && s.ListHasContinuation)))
+                if (!Contiguous(subtree) || subtree.Any(i => i.HasContinuation))
                     throw Invalid("継続ブロックを持つ項目は、構文で追加してください。");
                 ChangeText(item, oldText[..start]);
                 var right = oldText[end..];
@@ -204,7 +209,7 @@ internal static class ListStructure
         foreach (var s in slots)
             if (s.ListPrefix is { } prefix && s.ListMarker is { Length: > 0 } marker &&
                 marker.All(c => c == marker[0]) && marker[0] is '*' or '.' && s.ListRootLine is { } root)
-                yield return new(s.Line, s.ListParentLine, root, marker, prefix, s.Original);
+                yield return new(s.Line, s.ListParentLine, root, marker, prefix, s.Original, s.ListHasContinuation);
     }
 
     private static InvalidDataException Invalid(string message) => new(message);
