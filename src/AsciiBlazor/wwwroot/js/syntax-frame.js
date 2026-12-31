@@ -344,23 +344,30 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
         b.el.append(menu);menu.tabIndex=-1;(menu.querySelector('button:enabled')??menu).focus({preventScroll:true});
     }
 
-    function ownsFirstBlock(g){return g.sourceOwner!==undefined&&['paragraph','heading'].includes(g.kind);}
+    function refreshSourceOwners(g){
+        if(g.sourceOwner===undefined)return;
+        // Source attributes precede the first authored block. Splits and
+        // insertions may share its editing group, not its attributes. Only a
+        // contiguous run of same-kind list items still constitutes one list.
+        const listMarker=b=>b?.raw.match(/^[*.] /)?.[0];
+        const marker=listMarker(g.blocks[0]);
+        let sameList=!!marker;
+        for(const [i,b] of g.blocks.entries()){
+            sameList=sameList&&listMarker(b)===marker;
+            b.el.dataset.sourceOwner=i===0||sameList?g.sourceOwner:'';
+        }
+    }
     function add(g,raw,at,state=null) {
         const el=document.createElement(g.literal&&g.kind!=='range'?'span':'div');
         el.className='live-block'; el.tabIndex=0;
         el.dataset.liveLine=String(g.line);
         const b={group:g,el,raw,id:++nextId,lineMap:g.tableRange&&g.original===raw?raw.split('\n').map((_,i)=>i):null,...state};
         el.dataset.liveId=String(b.id);
-        if(g.sourceOwner!==undefined){
-            // New paragraphs after an attributed paragraph have no source
-            // attribute, although they initially share its rendering wrapper.
-            el.dataset.sourceOwner=at>0&&ownsFirstBlock(g)?'':g.sourceOwner;
-        }
         el.setAttribute('role','group');el.setAttribute('aria-label',label(b));
         if (g.blocks[at]) g.blocks[at].el.before(el);
         else if (at) g.blocks[at-1].el.after(el);
         else g.anchor.after(el);
-        g.blocks.splice(at,0,b); paint(b);
+        g.blocks.splice(at,0,b);refreshSourceOwners(g);paint(b);
         el.addEventListener('click',event=>{
             if(helper?.contains(event.target)||active?.block===b&&(active.inline?active.inline.holder.contains(event.target):active.cellStart===undefined||event.target===active.input))return;
             if (!getSelection().isCollapsed) return;
@@ -451,10 +458,25 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
     }
     // A new list item is a sibling, not a second paragraph in the old <li>. A change of kind
     // breaks the list into runs, keeping the authored list attributes on runs of the same type.
+    function assignListSourceOwners(region){
+        // Several original item slots can belong to one list. If an inserted
+        // heading separates that list, only its first resulting block/run
+        // remains adjacent to the authored attributes.
+        const firstRuns=new Map();
+        for(const g of region.groups){
+            if(!g.listTemplate||g.sourceOwner===undefined)continue;
+            for(const b of g.blocks){
+                const parent=b.el.parentElement;
+                const run=parent?.tagName==='LI'?parent.parentElement:b.el;
+                if(!firstRuns.has(g.sourceOwner))firstRuns.set(g.sourceOwner,run);
+                b.el.dataset.sourceOwner=firstRuns.get(g.sourceOwner)===run?g.sourceOwner:'';
+            }
+        }
+    }
     function layoutLists() {
         for(const region of listRegions){
             const key=region.groups.flatMap(g=>g.blocks.map(b=>b.id+':'+(b.raw.match(/^[*.] /)?.[0]||''))).join(',');
-            if(region.layout===key)continue;
+            if(region.layout===key){assignListSourceOwners(region);continue;}
             const fragment=document.createDocumentFragment();
             let current=null, type='';
             for(const g of region.groups){
@@ -469,7 +491,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
                     const li=document.createElement('li');li.append(b.el);li.setAttribute('aria-label',b.el.textContent);current.append(li);
                 }
             }
-            region.el.replaceChildren(fragment);region.layout=key;
+            region.el.replaceChildren(fragment);region.layout=key;assignListSourceOwners(region);
         }
     }
     function finish(keepTable=false) {
@@ -501,10 +523,8 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
         if ((!block.raw || block.raw===block.placeholder) && block.group.blocks.length>1) {
             const g=block.group,index=g.blocks.indexOf(block);
             g.blocks.splice(index,1);block.el.remove();
-            // Removing an empty leading paragraph moves its authored
-            // attribute to the first remaining source paragraph.
-            if(index===0&&ownsFirstBlock(g))g.blocks[0].el.dataset.sourceOwner=g.sourceOwner;
         }
+        refreshSourceOwners(block.group);
         layoutLists();
         // Moving blocks into a list can invalidate the DOM Range of a drag in a
         // different block. Restore that selection by its original text offsets.
