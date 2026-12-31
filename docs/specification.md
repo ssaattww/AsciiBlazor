@@ -296,6 +296,15 @@ flowchart LR
 
 [候補の比較結果・既知差分・再現手順](../reports/issue-40-converter-parity.md)
 
+## ブラウザー版の成立条件（独立試作）
+
+Windows 版の閲覧・編集・保存・プラグインはそのままに、.NET 10 の Blazor WebAssembly で日本語文書を閲覧し、HTML を持ち出せるかを調べる。
+
+- 静的ファイルだけを配信し、初回訪問、再読み込み、文書選択、プレビュー、HTML のダウンロードをブラウザーで確認する。変換は Windows 版に同梱する Asciidoctor.js を使う。
+- 配信したファイルの総容量と初回に読み込んだ量を分けて記録する。WebAssembly の MIME 型、ベースパス、存在しないパスの応答、読み取り失敗時の画面も確認する。
+- Razor 画面、編集処理、ファイル入出力、認証、外部 DLL のそれぞれで共用できる部分と置き換える部分を示す。試作に認証情報や外部 DLL は含めない。
+- Sites の静的配布条件と照合する。ローカルで確認した結果と実際の Sites 公開で確認すべき項目を分け、公開の判断は試作後に行う。
+
 ## 参考
 
 - [Asciidoctor.js](https://docs.asciidoctor.org/asciidoctor.js/latest/)
