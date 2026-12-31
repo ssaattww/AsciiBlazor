@@ -5,7 +5,9 @@ $outPath=[IO.Path]::GetFullPath((Join-Path $repo $Output))
 $null=[IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($outPath))
 if(Test-Path $outPath){throw "Output already exists: $outPath"}
 $tempRoot=if($env:RUNNER_TEMP){$env:RUNNER_TEMP}else{[IO.Path]::GetTempPath()}
-$temp=Join-Path $tempRoot ("asciiblazor-interop-"+[guid]::NewGuid().ToString('N'))
+$tempRoot=[IO.Path]::GetFullPath($tempRoot).TrimEnd([IO.Path]::DirectorySeparatorChar,[IO.Path]::AltDirectorySeparatorChar)
+$tempName="asciiblazor-interop-"+[guid]::NewGuid().ToString('N')
+$temp=Join-Path $tempRoot $tempName
 $null=[IO.Directory]::CreateDirectory($temp)
 $archive=Join-Path $temp 'source.zip'
 $checkout=Join-Path $temp 'source'
@@ -46,6 +48,12 @@ try {
     if($process -and !$process.HasExited){Stop-Process -Id $process.Id}
     if($null -eq $previousOutput){Remove-Item Env:ASCIIBLAZOR_PROBE_OUTPUT -ErrorAction SilentlyContinue}
     else{$env:ASCIIBLAZOR_PROBE_OUTPUT=$previousOutput}
-    # This uniquely named directory contains only the measurement build.
-    Remove-Item -LiteralPath $temp -Force -Recurse -ErrorAction SilentlyContinue
+    # Delete only this exact, non-reparse temporary build directly beneath the chosen root.
+    $created=Get-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue
+    if($created -and $created.PSIsContainer -and
+       $created.Name -ceq $tempName -and
+       [IO.Path]::GetFullPath($created.Parent.FullName).TrimEnd([IO.Path]::DirectorySeparatorChar,[IO.Path]::AltDirectorySeparatorChar) -ieq $tempRoot -and
+       !($created.Attributes -band [IO.FileAttributes]::ReparsePoint)){
+        Remove-Item -LiteralPath $created.FullName -Force -Recurse -ErrorAction SilentlyContinue
+    }
 }
