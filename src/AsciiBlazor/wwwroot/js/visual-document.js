@@ -261,7 +261,7 @@ export function visualMapping(source, live = false, quoteLine = ()=>undefined, u
         }
         async convert_listing(n) {
             const html=await super.convert_listing(n);
-            const line=live&&n.lines?.length===1?quoteLine(n.lines[0]):undefined;
+            const line=live&&n.style!=='mermaid'&&n.lines?.length===1?quoteLine(n.lines[0]):undefined;
             if(line!==undefined && /^include::[^\n]+\[.*\]$/.test(lines[line]||'')&&
                 lines[line-1]==='----'&&lines[line+1]==='----'){
                 // Bind the read-only excerpt to the local directive only. Never
@@ -271,6 +271,12 @@ export function visualMapping(source, live = false, quoteLine = ()=>undefined, u
             }
             if(!live || !local(n))return html;
             const open=n.sourceLocation?.lineno-1;
+            if(n.style==='mermaid'){
+                const end=lines.indexOf('----',open+1);
+                if(lines[open-1]!=='[mermaid]'||lines[open]!=='----'||end<=open)return html;
+                const id=register({line:open-1,count:end-open+2,part:0,offset:0,prefix:'',original:lines.slice(open-1,end+1).join('\n'),kind:'range'});
+                return html.replace(/^<div\b/,m=>m+' '+key+'="'+id+'"');
+            }
             if(lines[open]!=='----')return html;
             const end=lines.indexOf('----',open+1);
             if(end<=open+1)return html;
@@ -535,7 +541,9 @@ export function mountVisual(frame, html, dotnet, generation) {
                     const excerpts=[],hints=[];
                     const colors=await Promise.all(prepared.codeListings(excerpts,hints).map(listing=>
                         dotnet.invokeMethodAsync('ColorLiveCode',generation,listing,listing.hasFailedQuote).catch(()=>null)));
-                    const parsed=new DOMParser().parseFromString(await prepared.render(images,excerpts,true,colors),'text/html');
+                    const inputs=prepared.diagramInputs();
+                    const drawings=inputs.length?await dotnet.invokeMethodAsync('RenderLiveDiagrams',generation,inputs):[];
+                    const parsed=new DOMParser().parseFromString(await prepared.render(images,excerpts,true,colors,drawings),'text/html');
                     if(e.data.tableExpected&&!tableMatches(parsed,e.data.tableExpected)){
                         port1.postMessage({type:'table-invalid',id,revision});return;
                     }

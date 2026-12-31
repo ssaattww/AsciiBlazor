@@ -2,16 +2,20 @@
   <Target Name="CollectSyntaxPluginDependencies" DependsOnTargets="ResolveProjectReferences">
     <ItemGroup>
       <_SyntaxPlugin Include="@(BundledQuotePlugin)" Condition="'%(BundledQuotePlugin.Filename)' == 'AsciiBlazor.SyntaxHighlighting'" />
+      <_DiagramPlugin Include="@(BundledQuotePlugin)" Condition="'%(BundledQuotePlugin.Filename)' == 'AsciiBlazor.Diagrams'" />
+      <_DiagramFiles Include="@(_DiagramPlugin->'%(RootDir)%(Directory)Mermaider.dll');@(_DiagramPlugin->'%(RootDir)%(Directory)Sugiyama.dll');@(_DiagramPlugin->'%(RootDir)%(Directory)Microsoft.Extensions.ObjectPool.dll');@(_DiagramPlugin->'%(RootDir)%(Directory)THIRD-PARTY-NOTICES.txt')" />
       <_SyntaxFiles Include="@(_SyntaxPlugin->'%(RootDir)%(Directory)TextMateSharp.dll');@(_SyntaxPlugin->'%(RootDir)%(Directory)TextMateSharp.Grammars.dll');@(_SyntaxPlugin->'%(RootDir)%(Directory)GregsEx.dll');@(_SyntaxPlugin->'%(RootDir)%(Directory)THIRD-PARTY-NOTICES.txt')" />
     </ItemGroup>
   </Target>
   <Target Name="CopyBundledQuotePlugin" AfterTargets="CopyFilesToOutputDirectory" DependsOnTargets="CollectSyntaxPluginDependencies">
     <Copy SourceFiles="@(BundledQuotePlugin)" DestinationFolder="$(TargetDir)plugins" />
+    <Copy SourceFiles="@(_DiagramFiles)" DestinationFolder="$(TargetDir)plugins/AsciiBlazor.Diagrams" />
     <Copy SourceFiles="@(_SyntaxFiles)" DestinationFolder="$(TargetDir)plugins/AsciiBlazor.SyntaxHighlighting" />
   </Target>
   <Target Name="PublishBundledQuotePlugin" BeforeTargets="ComputeFilesToPublish" DependsOnTargets="CollectSyntaxPluginDependencies">
     <ItemGroup>
       <ResolvedFileToPublish Include="@(BundledQuotePlugin)" RelativePath="plugins/%(BundledQuotePlugin.Filename)%(BundledQuotePlugin.Extension)" CopyToPublishDirectory="PreserveNewest" />
+      <ResolvedFileToPublish Include="@(_DiagramFiles)" RelativePath="plugins/AsciiBlazor.Diagrams/%(_DiagramFiles.Filename)%(_DiagramFiles.Extension)" CopyToPublishDirectory="PreserveNewest" />
       <ResolvedFileToPublish Include="@(_SyntaxFiles)" RelativePath="plugins/AsciiBlazor.SyntaxHighlighting/%(_SyntaxFiles.Filename)%(_SyntaxFiles.Extension)" CopyToPublishDirectory="PreserveNewest" />
     </ItemGroup>
   </Target>

@@ -17,6 +17,21 @@ foreach ($required in @('TextMateSharp.dll','TextMateSharp.Grammars.dll','GregsE
     if (Test-Path (Join-Path $build $required)) { throw "Syntax dependency leaked into the host root: $required." }
 }
 Compress-Archive -LiteralPath @($colorSource,$colorDependencies) -DestinationPath $colorArchive
+$diagram = 'AsciiBlazor.Diagrams'
+$diagramSource = Join-Path $build "plugins/$diagram.dll"
+$diagramDependencies = Join-Path $build "plugins/$diagram"
+foreach ($required in @('Mermaider.dll','Sugiyama.dll','Microsoft.Extensions.ObjectPool.dll','THIRD-PARTY-NOTICES.txt')) {
+    if (!(Test-Path (Join-Path $diagramDependencies $required))) { throw "Missing diagram dependency $required." }
+}
+if ((Test-Path (Join-Path $build "$diagram.dll")) -or (Test-Path (Join-Path $build 'Mermaider.dll'))) { throw 'Diagram module leaked into the host root.' }
+$diagramArchive = Join-Path $artifactDirectory "$diagram.zip"
+Compress-Archive -LiteralPath @($diagramSource,$diagramDependencies) -DestinationPath $diagramArchive
+$diagramDocument = (Resolve-Path (Join-Path $PSScriptRoot '../samples/element-catalog/diagrams.adoc')).Path
+function Test-DiagramDocument {
+    param([switch]$Unavailable)
+    $expected = if ($Unavailable) {'作図プラグインを有効にしてください。'} else {'Mermaid フローチャート'}
+    & "$PSScriptRoot/Verify-WindowsApp.ps1" -ExePath $exe -StartupArguments @($diagramDocument) -StartupExpected @('テキスト作図',$expected)
+}
 $hostZip = Join-Path $artifactDirectory 'AsciiBlazor-Windows.zip'
 Compress-Archive -Path "$build/*" -DestinationPath $hostZip
 # Exercise only the extracted bundle, leaving the CI artifacts immutable.
@@ -43,14 +58,23 @@ function Test-InstalledApp {
 }
 try {
     [IO.File]::WriteAllText($manifest, '')
+    Test-DiagramDocument -Unavailable
     Test-InstalledApp -Mode 'disabled' -Unavailable
+    Remove-Item -LiteralPath (Join-Path $dir "$diagram.dll")
+    Remove-Item -LiteralPath (Join-Path $dir $diagram) -Recurse
     Remove-Item -LiteralPath (Join-Path $dir "$color.dll")
     Remove-Item -LiteralPath (Join-Path $dir $color) -Recurse
     Remove-Item -LiteralPath $installed
-    [IO.File]::WriteAllLines($manifest, @('AsciiBlazor.GitHub', $color))
+    [IO.File]::WriteAllLines($manifest, @('AsciiBlazor.GitHub', $color, $diagram))
+    Test-DiagramDocument -Unavailable
     Test-InstalledApp -Mode 'missing DLL' -Unavailable
     Expand-Archive -LiteralPath $archive -DestinationPath $dir
     Expand-Archive -LiteralPath $colorArchive -DestinationPath $dir
+    Expand-Archive -LiteralPath $diagramArchive -DestinationPath $dir
+    foreach ($dependency in (Get-ChildItem -File $diagramDependencies)) {
+        if ((Get-FileHash $dependency.FullName).Hash -cne (Get-FileHash (Join-Path $dir "$diagram/$($dependency.Name)")).Hash) { throw 'Wrong diagram dependency after reinstall.' }
+    }
+    Test-DiagramDocument
     foreach ($dependency in (Get-ChildItem -File $colorDependencies)) {
         if ((Get-FileHash $dependency.FullName).Hash -cne (Get-FileHash (Join-Path $dir "$color/$($dependency.Name)")).Hash) { throw 'Wrong syntax dependency after reinstall.' }
     }

@@ -30,6 +30,7 @@
     <ProjectReference Include="../AsciiBlazor.QuotePlugins/AsciiBlazor.QuotePlugins.csproj" />
     <ProjectReference Include="../AsciiBlazor.GitHub/AsciiBlazor.GitHub.csproj" ReferenceOutputAssembly="false" Private="false" OutputItemType="BundledQuotePlugin" GlobalPropertiesToRemove="RuntimeIdentifier;SelfContained;RuntimeIdentifierOverride" />
     <ProjectReference Include="../AsciiBlazor.SyntaxHighlighting/AsciiBlazor.SyntaxHighlighting.csproj" ReferenceOutputAssembly="false" Private="false" OutputItemType="BundledQuotePlugin" GlobalPropertiesToRemove="RuntimeIdentifier;SelfContained;RuntimeIdentifierOverride" />
+    <ProjectReference Include="../AsciiBlazor.Diagrams/AsciiBlazor.Diagrams.csproj" ReferenceOutputAssembly="false" Private="false" OutputItemType="BundledQuotePlugin" GlobalPropertiesToRemove="RuntimeIdentifier;SelfContained;RuntimeIdentifierOverride" />
     <Content Include="plugins/enabled.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
   <Import Project="../AsciiBlazor.QuotePlugins/BundleQuotePlugin.targets" />

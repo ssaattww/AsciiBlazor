@@ -44,6 +44,10 @@ public partial class FilePreview : IAsyncDisposable
     public string? ColorLiveCode(int session, CodeListing listing, bool hasFailedQuote = false) =>
         session == visualSession && syntaxMode && visual is not null ? CodeColoring.Paint(listing, hasFailedQuote ? [] : Highlighters) : null;
 
+    [JSInvokable]
+    public string[] RenderLiveDiagrams(int session, DiagramRendering.Input[] diagrams) =>
+        session == visualSession && syntaxMode && visual is not null ? DiagramRendering.Render(diagrams, DiagramRenderers) : [];
+
     private long quoteRevision;
     public sealed record LiveQuoteEdit(int Line, QuoteRequest? Request);
 

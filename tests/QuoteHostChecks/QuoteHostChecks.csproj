@@ -14,6 +14,8 @@
     <RazorComponent Include="../../src/AsciiBlazor/Components/Pages/HtmlExport.razor" Link="HtmlExport.razor" />
     <RazorComponent Include="../../src/AsciiBlazor/Components/Pages/FilePreview.razor" Link="FilePreview.razor" />
     <Compile Include="../../src/AsciiBlazor/Components/Pages/FilePreview*.cs" />
+    <ProjectReference Include="../../src/AsciiBlazor.Diagrams/AsciiBlazor.Diagrams.csproj" ReferenceOutputAssembly="false" Private="false" OutputItemType="BundledQuotePlugin" />
+    <Compile Include="../../src/AsciiBlazor/Preview/DiagramRendering.cs" />
     <Compile Include="../../src/AsciiBlazor/Preview/CodeColoring.cs" />
     <Compile Include="../../src/AsciiBlazor/Preview/DocumentCloseGuard.cs" />
     <Compile Include="../../src/AsciiBlazor/Preview/StartupDocument.cs" />

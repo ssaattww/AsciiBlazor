@@ -8,10 +8,6 @@ export function createQuoteSlots() {
     const requests = [], localLines = new Map();
     class LocalInclude extends IncludeProcessor {
         process(doc, reader, target, attrs) {
-            if (requests.length >= 64) {
-                reader.pushInclude('［引用数は1文書64件までです。］', 'placeholder.txt');
-                return;
-            }
             const keys = ['lines', 'tag', 'tags'].filter(key => Object.hasOwn(attrs, key));
             const selector = keys.length === 1 ? keys[0] : '';
             const index = requests.push({ target, selector, value: attrs[selector] || '' }) - 1;
@@ -35,9 +31,12 @@ export function createQuoteSlots() {
                 let end = 0;
                 for (const match of node.data.matchAll(tokens)) {
                     fragment.append(node.data.slice(end, match.index));
-                    const text = document.createTextNode('');
-                    fragment.append(text);
-                    slots.push([text, Number(match[1])]);
+                    if(slots.length>=64)fragment.append('［引用数は1文書64件までです。］');
+                    else{
+                        const text = document.createTextNode('');
+                        fragment.append(text);
+                        slots.push([text, Number(match[1])]);
+                    }
                     end = match.index + match[0].length;
                 }
                 fragment.append(node.data.slice(end));

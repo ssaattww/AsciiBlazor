@@ -252,15 +252,17 @@ flowchart LR
 ----
 ```
 
-対象はノード・矢印・分岐を含むフローチャート（`flowchart` / `graph`）。`[source,mermaid]` は構文例を読めるコードのままにする。作図 DLL が無効・未導入のときや、入力が対象外・構文エラー・上限超過のときは、その位置に理由と作図原文を表示する。文書の他の画像・引用・編集は引き続き使える。
+対象はノード・矢印・分岐を含むフローチャート（`flowchart` / `graph`、方向 TD/TB/BT/LR/RL）。`[source,mermaid]` は構文例を読めるコードのままにする。作図 DLL が無効・未導入のときや、入力が対象外・構文エラー・上限超過のときは、その位置に理由と作図原文を表示する。文書の他の画像・引用・編集は引き続き使える。
 
-図はプラグインが端末内で生成し、表示と HTML 出力には外部参照のない画像だけを渡す。図が指定するファイル・URL の読み込み、スクリプトやクリック動作は対象外。図は文書の送信やビューワー側のプラグイン導入なしで共有できる。
+図はプラグインが端末内で生成し、表示と HTML 出力には外部参照のない画像だけを渡す。図が指定するファイル・URL の読み込み、スクリプトやクリック動作は対象外。初期段階では図ごとに16,384文字・100行・1行512文字・100要素、描画処理の協調的な期限1秒を上限とする。文書全体の変換では16図・SVG合計4 MiBまで。図は文書の送信やビューワー側のプラグイン導入なしで共有できる。
 
 | 作図方法 | 導入・実行条件 | 採否 |
 | --- | --- | --- |
 | [Mermaider 0.20.2](https://www.nuget.org/packages/Mermaider/0.20.2) | MIT。C# の解析・配置・SVG 出力を DLL に同梱。net10.0 の依存は Sugiyama と Microsoft.Extensions.ObjectPool。 | 採用。既存の .NET プラグイン登録口で、Java・JavaScript 実行環境を追加せずフローチャートを表示できる。 |
 | [Mermaid.js](https://mermaid.js.org/config/usage.html) | MIT。同梱 JS でローカル作図が可能。WebView 側の実行・設定・出力の制限が必要。 | 本家との構文差が問題になった段階で比較する。 |
 | [PlantUML](https://plantuml.com/download) | 配布ライセンスは選ぶ JAR により異なる。ローカルの Java 実行系、図種によっては Graphviz を使う。[SANDBOX](https://plantuml.com/security) でファイル・URL 参照を制限できる。 | 別構文なので後続候補。Mermaid 利用のために追加ランタイムを要求しない。 |
+
+有効一覧 `plugins/enabled.txt` に `AsciiBlazor.Diagrams` を設定する。独立配布物 `AsciiBlazor.Diagrams.zip` のDLL、同名依存フォルダ（Mermaider 0.20.2、Sugiyama 0.20.2、Microsoft.Extensions.ObjectPool 11.0.1、通知文）を配置し、再起動する。
 
 ## HTML 出力
 
