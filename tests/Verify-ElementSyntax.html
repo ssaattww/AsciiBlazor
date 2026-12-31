@@ -2,7 +2,7 @@
 <meta charset="utf-8"><title>本文での連続編集</title>
 <output>RUNNING</output><button id="outside">文書の外</button>
 <script type="module">
-import {prepareDocument,verifyVisual as verifyVisualPlan} from '../src/AsciiBlazor/wwwroot/js/file-preview.js';
+import {prepareDocument,verifyVisual as verifyVisualPlan} from './PreviewFixture.js';
 import { visualVerification } from './VisualVerificationFixture.js';
 const verifyVisual=(source,edits,slots)=>verifyVisualPlan(visualVerification(source,edits,slots));
 import {mountVisual} from '../src/AsciiBlazor/wwwroot/js/visual-document.js';

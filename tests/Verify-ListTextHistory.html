@@ -1,5 +1,5 @@
 <!doctype html><html lang="ja"><meta charset="utf-8"><title>構造と文字の操作履歴</title><output>RUNNING</output><body><script type="module">
-import {prepareDocument,listStructureSlots} from '../src/AsciiBlazor/wwwroot/js/file-preview.js';
+import {prepareDocument,listStructureSlots} from './PreviewFixture.js';
 import {mountVisual} from '../src/AsciiBlazor/wwwroot/js/visual-document.js';
 const frame=document.createElement('iframe');frame.sandbox.add('allow-scripts','allow-same-origin');frame.allow='focus-without-user-activation *';document.body.append(frame);
 const until=async fn=>{for(let n=0;n<100;n++){if(fn())return;await new Promise(r=>setTimeout(r,15));}throw Error('timeout: '+fn);};

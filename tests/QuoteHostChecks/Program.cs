@@ -8,6 +8,7 @@ using Microsoft.Extensions.Logging;
 await ExportActions.RunAsync();
 await FilePreview.CheckOwnerSettingsAsync();
 await CodeColorChecks.RunAsync(args.Length > 1 ? args[1] : null);
+SourceRegionChecks.Run(args.Length > 1 ? args[1] : null);
 if (args.Length >= 1) await InstalledPluginChecks.RunAsync(args[0]);
 
 foreach (bool register in new[] { false, true })

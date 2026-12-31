@@ -10,9 +10,13 @@ internal sealed record VisualTextEdit(int Line, string Text, int Part = 0, strin
 internal sealed record TableCheck(string Raw, JsonElement Expected, Dictionary<string,string>? Context = null, int RelativeLine = 0);
 internal sealed record PlacedTableCheck(int Line, TableCheck Check);
 internal sealed record ExpectedTableAt(int Line, string Raw, JsonElement Expected);
-internal sealed record TableFragment(string Raw, Dictionary<string,string>? Context);
+internal sealed record TableFragment(string Raw, Dictionary<string,string>? Context)
+{
+    public int[][] Units => SourceRegions.Partition(Raw);
+}
 internal sealed record TableVerification(string? Candidate, ExpectedTableAt[] Placements, TableFragment[] Ranges)
 {
+    public int[][]? Units => Candidate is null ? null : SourceRegions.Partition(Candidate.StartsWith('\uFEFF') ? Candidate[1..] : Candidate);
     internal static TableVerification? For(string candidate, VisualSlot[] slots, VisualTextEdit[] edits, List<PlacedTableCheck> placed)
     {
         if (edits.Length == 0) return null;
@@ -32,6 +36,7 @@ internal sealed record VisualDocument(string Html, VisualSlot[] Slots, int? Head
 internal sealed record ExpectedVisualText(int Line, int Part, string Text, string Prefix, string Kind);
 internal sealed record VisualVerification(string Source, bool Live, ExpectedVisualText[] Checks)
 {
+    public int[][]? Units => Live ? SourceRegions.Partition(Source) : null;
     internal static VisualVerification For(string source, IReadOnlyList<VisualSlot> slots, IReadOnlyList<VisualTextEdit> edits)
     {
         var available = slots.ToDictionary(slot => (slot.Line, slot.Part));

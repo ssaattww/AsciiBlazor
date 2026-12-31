@@ -133,9 +133,9 @@ function fragmentAttributes(source,context){
     }
     return attrs;
 }
-export async function prepareDocument(source, visual = false, live = false, imagesDir = '', context=null) {
+export async function prepareDocument(source, visual = false, live = false, imagesDir = '', context=null, units=null) {
     const quoteSlots = createQuoteSlots();
-    const mapping = visual ? visualMapping(source, live, quoteSlots.localLine) : null;
+    const mapping = visual ? visualMapping(source, live, quoteSlots.localLine, units) : null;
     // Keep parser metadata separate from document markup. Only the active converter can issue a key.
     const key='data-src-'+crypto.randomUUID(), formats=[];
     class ListingMetadata extends (mapping?.converter ?? Html5Converter) {
@@ -207,9 +207,9 @@ export async function prepareDocument(source, visual = false, live = false, imag
 }
 
 // Reparse without resolving a single file or network resource. A literal edit must remain its original block kind.
-export async function verifyVisual({source, live, checks}) {
+export async function verifyVisual({source, live, checks, units}) {
     const key = slot => slot.line + ':' + (slot.part ?? 0);
-    const prepared = await prepareDocument(source, true, live);
+    const prepared = await prepareDocument(source, true, live, '', null, units);
     const slots = prepared.editable(live).slots;
     const after = new Map(slots.map(slot => [key(slot), slot]));
     return checks.every(check => {
@@ -231,11 +231,11 @@ export function tableMatches(document,expected){
     return tables.length===1&&JSON.stringify(tableSignature(tables[0]))===JSON.stringify(expected);
 }
 
-export async function verifyTableRanges({candidate,placements,ranges}){
+export async function verifyTableRanges({candidate,placements,ranges,units}){
     if(placements.length){
         if(typeof candidate!=='string')return false;
         try{
-            const prepared=await prepareDocument(candidate.replace(/^\uFEFF/,''),true,true);
+            const prepared=await prepareDocument(candidate.replace(/^\uFEFF/,''),true,true,'',null,units);
             const view=prepared.editable(true),doc=new DOMParser().parseFromString(view.html,'text/html');
             for(const {line,raw,expected} of placements){
                 const owned=view.slots.filter(s=>s.tableRange&&s.line===line&&s.original===raw);
@@ -244,8 +244,8 @@ export async function verifyTableRanges({candidate,placements,ranges}){
             }
         }catch{return false;}
     }
-    for(const {raw,context} of ranges){
-        const local=await prepareDocument(raw,true,true,'',context);
+    for(const {raw,context,units} of ranges){
+        const local=await prepareDocument(raw,true,true,'',context,units);
         const owned=local.editable(true).slots;
         if(owned.length!==1||!owned[0].tableRange||owned[0].line!==0||owned[0].original!==raw)return false;
     }
