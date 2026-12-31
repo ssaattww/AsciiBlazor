@@ -1,7 +1,7 @@
 // Runs inside the opaque preview frame. Only parser-issued source anchors become editable.
 export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, tableSignature) {
     const groups = [], undo = [], redo = [], listRegions = [];
-    let port, active, helper, lastCaret, composing = false, pointerTransfer = false, nextId = 0, revision = 0;
+    let port, active, helper, lastCaret, listRequestFocus, composing = false, pointerTransfer = false, listPending = false, nextId = 0, revision = 0;
     const pending = new Map();
     const names = {heading:'見出し', paragraph:'段落', cell:'表のセル', quote:'引用本文', item:'項目','list-text':'項目本文', code:'コード',image:'画像',range:'原文'};
     const insertions = {table:'表',image:'画像',heading:'見出し',ulist:'箇条書き',olist:'番号付きリスト',code:'コードブロック',quote:'引用'};
@@ -344,7 +344,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
     function register(target,tail=false) {
         const original=tail?'':(target.dataset.liveRaw ?? target.dataset.syntaxPrefix+target.textContent);
         const g={line:tail?-1:Number(target.dataset.editLine),part:Number(target.dataset.editPart||0),
-            original,paragraphRange:target.dataset.paragraphRange==='true',tableRange:target.dataset.tableRange==='true',kind:target.dataset.editKind,beforeMetadata:target.dataset.beforeMetadata==='true',sourceOnly:target.dataset.sourceOnly==='true',regionLabel:target.getAttribute('aria-label')||'',tableContext:tail?tailTableContext:(target.dataset.tableContext?JSON.parse(target.dataset.tableContext):null),imagesDir:target.dataset.imagesDir||'',tail,joinBefore:target.dataset.joinBefore==='true',blocks:[],anchor:document.createComment('source')};
+            original,listPrefix:target.dataset.listPrefix||null,paragraphRange:target.dataset.paragraphRange==='true',tableRange:target.dataset.tableRange==='true',kind:target.dataset.editKind,beforeMetadata:target.dataset.beforeMetadata==='true',sourceOnly:target.dataset.sourceOnly==='true',regionLabel:target.getAttribute('aria-label')||'',tableContext:tail?tailTableContext:(target.dataset.tableContext?JSON.parse(target.dataset.tableContext):null),imagesDir:target.dataset.imagesDir||'',tail,joinBefore:target.dataset.joinBefore==='true',blocks:[],anchor:document.createComment('source')};
         g.literal=['cell','quote','code','range','list-text'].includes(g.kind);
         if(g.kind==='cell'){
             // Keep native table rows/cells and their value-based accessible names.
@@ -430,6 +430,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
     // A raw edit may change physical lines. Preserve origins of unchanged prefix
     // and suffix lines; changed lines retain their position if the count is stable.
     function setRaw(b,raw){
+        if(b.group.listPrefix&&b.group.blocks.length===1&&b.group.kind==='list-text'&&!raw)raw='{empty}';
         if(active?.block===b&&active.initialState?.raw===raw){restoreBlockState(b,active.initialState);return;}
         if(raw!==b.raw){b.tableExpected=null;b.invalidTable=null;}
         if(b.lineMap&&raw!==b.raw){
@@ -454,7 +455,10 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
     }
     function history(reverse) {
         const from=reverse?redo:undo,to=reverse?undo:redo,step=from.pop();
-        if (!step)return;
+        if (!step){
+            if(port&&!listPending){listPending=true;document.body.inert=true;port.postMessage({type:'list-history',reverse});}
+            return;
+        }
         if(active){const b=active.block;active=null;off();paint(b);}
         for(const {g,before,after} of step.changes)rebuild(g,reverse?after:before);
         const g=step.changes[0].g,b=g.blocks[Math.min(step.index,g.blocks.length-1)];
@@ -569,6 +573,37 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
         record(g,old,snapshot(g),g.blocks.indexOf(b),(active.inline?.start||0)+start);grow(input);dirty();
     }
     function grow(input){input.style.height='auto';input.style.height=input.scrollHeight+'px';}
+    function listCommand(b,input,event){
+        const g=b.group;
+        if(!port||listPending||event.ctrlKey||event.metaKey||event.altKey)return false;
+        const action=event.key==='Tab'?(event.shiftKey?'outdent':'indent'):
+            event.key==='Enter'&&!event.shiftKey&&g.kind==='list-text'?'enter':null;
+        if(!action)return false;
+        const literal=g.kind==='list-text'&&g.listPrefix;
+        const prefix=literal?'':(!g.literal&&!g.tail?input.value.match(/^[*.]+[ \t]+(?:\[[xX *]\][ \t]+)?/)?.[0]:null);
+        if(prefix===null||(!literal&&!prefix)||input.value.includes('\n'))return false;
+        const text=input.value.slice(prefix.length), empty=text==='{empty}'||text==='';
+        const start=empty?0:Math.max(0,input.selectionStart-prefix.length);
+        const end=empty?0:Math.max(0,input.selectionEnd-prefix.length);
+        // A newly split plain-list item is still part of the original flow group.
+        // Give C# the exact occurrence within that pending replacement.
+        let relativeLine=-1;
+        const focus={b,start:input.selectionStart,end:input.selectionEnd};
+        if(!literal){
+            if(empty&&b.raw===b.placeholder){
+                // Materialize the caret-only item only for the pending C# command.
+                // A denied level change restores the original placeholder unchanged.
+                focus.temporary=b.raw;b.raw=prefix+'{empty}';input.value=b.raw;
+            }
+            const blocks=g.blocks.filter(b=>b.raw.length&&b.raw!==b.placeholder);
+            const i=blocks.indexOf(b);if(i<0)return false;
+            relativeLine=blocks.slice(0,i).reduce((n,b)=>n+b.raw.split('\n').length+1,0);
+        }
+        listRequestFocus=focus;
+        event.preventDefault();listPending=true;document.body.inert=true;
+        port.postMessage({type:'list-structure',line:g.line,part:g.part,action,start,end,relativeLine,blockRaw:literal?'':b.raw});
+        return true;
+    }
     function edit(b,offset,imageIndex=null) {
         if(active?.block===b)return;
         finish();
@@ -604,6 +639,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
         input.addEventListener('blur',depart);
         input.addEventListener('keydown',e=>{
             if (composing || e.isComposing || e.keyCode===229 || input.readOnly) return;
+            if(listCommand(b,input,e))return;
             if (e.key==='ContextMenu'||(e.shiftKey&&e.key==='F10')) {e.preventDefault();showHelper();return;}
             if (e.key==='Escape') {e.preventDefault();if(helper){off();input.focus();return;}
                 setText(active.initial,0);finish();b.el.focus();return;}
@@ -925,6 +961,15 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
         window.removeEventListener('message',connect);port=e.ports[0];
         port.onmessage=({data,ports})=>{
             if(data?.type==='insert-element'){insertAtCaret(data.kind);return;}
+            if(data?.type==='focus-list-item'){
+                const f=data.focus, g=groups.find(g=>g.line===f.line&&(g.listPrefix||g.kind==='paragraph'&&g.original==='{empty}'));
+                const b=g?.blocks[0];if(!b)return;
+                const prefix=g.kind==='item'?g.listPrefix.length:0;
+                b.el.scrollIntoView({block:'nearest'});
+                edit(b,prefix+f.offset);
+                if(f.selectAll&&active?.block===b)active.input.setSelectionRange(prefix,active.input.value.length);
+                return;
+            }
             if(data?.type==='table-invalid'){
                 const item=pending.get(data.id),b=item?.b;
                 if(b&&b.revision===data.revision&&item.raw===b.raw){pending.delete(b.id);b.invalidTable=b.raw;if(active?.block!==b&&b.el.isConnected)paint(b);}
@@ -938,7 +983,20 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
                 }
                 return;
             }
-            if(data==='resume'){document.body.inert=false;return;}
+            if(data==='resume'){
+                const focus=listRequestFocus;listRequestFocus=null;listPending=false;document.body.inert=false;
+                if(focus?.b.el.isConnected){
+                    if(focus.temporary!==undefined){
+                        focus.b.raw=focus.temporary;
+                        if(active?.block===focus.b)active.input.value=focus.temporary;
+                        else paint(focus.b);
+                        dirty();
+                    }
+                    edit(focus.b,focus.start);
+                    if(active?.block===focus.b){active.input.focus({preventScroll:true});active.input.setSelectionRange(focus.start,focus.end);}
+                }
+                return;
+            }
             const value=changes();document.body.inert=true;ports[0]?.postMessage(value);
         };
         dirty();

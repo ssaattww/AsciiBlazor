@@ -62,10 +62,11 @@ export function visualMapping(source, live = false) {
         return node?.childNodes.length===1 && node.firstChild.nodeType===Node.TEXT_NODE;
     }
     // Preserve the renderer's <dt>, <em>, <p> and checkbox glyph around the editable span.
-    function listLabel(target,line,part,offset,original,lead='') {
-        if (!oneText(target) || !original || target.textContent!==lead+original ||
+    function listLabel(target,line,part,offset,original,lead='',structure=null) {
+        const empty=structure&&original==='{empty}'&&target?.textContent===lead;
+        if ((!oneText(target)&&!empty) || !original || !empty&&target.textContent!==lead+original ||
             lines[line]?.slice(offset,offset+original.length)!==original) return false;
-        target.setAttribute(key,register({line,part,offset,original,prefix:'',kind:'list-text',lead}));
+        target.setAttribute(key,register({line,part,offset,original,prefix:'',kind:'list-text',lead,...structure}));
         return true;
     }
     // AbstractBlock.convert has replayed the document's attributes for this
@@ -143,9 +144,16 @@ export function visualMapping(source, live = false) {
                 const line=it.sourceLocation?.lineno-1, raw=lines[line], label=list.children[i].firstElementChild;
                 if (!raw || !it.marker || it.sourceLocation?.file || label?.tagName!=='P')return;
                 const m=raw.match(/^(\s*)(\S+)([ \t]+)(?:\[([xX *])\]([ \t]+))?/u);
-                if (!m || m[2]!==it.marker || raw.slice(m[0].length)!==it.text)return;
-                if (simple)label.setAttribute(key,register({line,prefix:m[0],original:it.text,kind:'item',part:0,offset:0,tableContext:context}));
-                else listLabel(label,line,1,m[0].length,it.text,m[4]?(it.hasAttribute('checked')?'✓ ':'❏ '):'');
+                if (!m || m[2]!==it.marker)return;
+                const authored=raw.slice(m[0].length);
+                if(authored!==it.text&&!(authored==='{empty}'&&it.text===''))return;
+                let root=n;
+                while(root.parent?.context==='list_item'&&['ulist','olist'].includes(root.parent.parent?.context))root=root.parent.parent;
+                const structure={listPrefix:m[0],listMarker:it.marker,listRootLine:root.sourceLocation?.lineno-1,
+                    listParentLine:n.parent?.context==='list_item'?n.parent.sourceLocation?.lineno-1:null,
+                    listHasContinuation:it.getBlocks().some(child=>!['ulist','olist'].includes(child.context))};
+                if (simple)label.setAttribute(key,register({line,prefix:m[0],original:it.text,kind:'item',part:0,offset:0,tableContext:context,...structure}));
+                else listLabel(label,line,1,m[0].length,authored,m[4]?(it.hasAttribute('checked')?'✓ ':'❏ '):'',structure);
             });
             return tpl.innerHTML;
         }
@@ -264,7 +272,9 @@ export function visualMapping(source, live = false) {
             if (!input.hasAttribute(key)) return;
             const slot = slots.get(Number(input.getAttribute(key)));
             if(live && (slot?.kind==='image'||slot?.kind==='range'))nodes.set(output,slot);
-            else if(live && slot?.kind==='list-text' && oneText(input) && input.textContent===slot.lead+slot.original)nodes.set(output,slot);
+            else if(live && slot?.kind==='list-text' &&
+                (oneText(input)&&input.textContent===slot.lead+slot.original ||
+                 slot.listPrefix&&slot.original==='{empty}'&&input.textContent===slot.lead))nodes.set(output,slot);
             else if(live && slot?.localText)nodes.set(output,slot);
             else if (slot && input.childNodes.length === 1 && input.firstChild.nodeType === Node.TEXT_NODE &&
                 input.textContent === slot.original) nodes.set(output, slot);
@@ -287,7 +297,7 @@ export function visualMapping(source, live = false) {
             // retain their original structure, and a checkbox stays outside the input.
             for (const [node,slot] of [...editableNodes]) {
                 if(slot.kind!=='list-text')continue;
-                const span=document.createElement('span');span.textContent=slot.original;
+                const span=document.createElement('span');span.textContent=slot.listPrefix&&slot.original==='{empty}'?'\u200b':slot.original;
                 node.replaceChildren(slot.lead,span);
                 editableNodes.delete(node);editableNodes.set(span,slot);
             }
@@ -303,6 +313,7 @@ export function visualMapping(source, live = false) {
                 node.dataset.editPart = String(slot.part);
                 node.dataset.editKind = slot.kind;
                 node.dataset.syntaxPrefix = slot.prefix;
+                if(slot.listPrefix)node.dataset.listPrefix=slot.listPrefix;
                 node.setAttribute('data-edit-line', String(slot.line));
                 result.push(slot);
             }
@@ -395,6 +406,17 @@ export function mountVisual(frame, html, dotnet, generation) {
                 return;
             }
             if (e.data === 'save-document') { dotnet.invokeMethodAsync('SaveLiveDocument', generation).catch(() => {}); return; }
+            if(e.data?.type==='list-structure'){
+                const {line,part,action,start,end,relativeLine,blockRaw}=e.data;
+                dotnet.invokeMethodAsync('EditLiveList',generation,line,part,action,start,end,relativeLine,blockRaw)
+                    .then(ok=>{if(ok!==true)port1.postMessage('resume');}).catch(()=>port1.postMessage('resume'));
+                return;
+            }
+            if(e.data?.type==='list-history'){
+                dotnet.invokeMethodAsync('LiveListHistory',generation,e.data.reverse===true)
+                    .then(ok=>{if(ok!==true)port1.postMessage('resume');}).catch(()=>port1.postMessage('resume'));
+                return;
+            }
             if (typeof e.data !== 'boolean') return;
             resolve();
             dotnet.invokeMethodAsync('VisualDirty', generation, e.data).catch(() => {});
@@ -418,6 +440,7 @@ export function mountVisual(frame, html, dotnet, generation) {
             });
         },
         insertElement(kind) { return ready.then(()=>port1.postMessage({type:'insert-element',kind})); },
+        focusListItem(focus) { return ready.then(()=>port1.postMessage({type:'focus-list-item',focus})); },
         resume() { port1.postMessage('resume'); },
         close() {
             window.removeEventListener('message', connect);

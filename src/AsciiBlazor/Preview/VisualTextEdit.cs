@@ -4,7 +4,8 @@ using System.Text.Json;
 
 namespace AsciiBlazor.Preview;
 
-internal sealed record VisualSlot(int Line, string Prefix, string Original, int Part = 0, int Offset = 0, string Kind = "paragraph", int Count = 1, bool TableRange = false, Dictionary<string,string>? TableContext = null);
+internal sealed record VisualSlot(int Line, string Prefix, string Original, int Part = 0, int Offset = 0, string Kind = "paragraph", int Count = 1, bool TableRange = false, Dictionary<string,string>? TableContext = null,
+    string? ListPrefix = null, string? ListMarker = null, int? ListRootLine = null, int? ListParentLine = null, bool ListHasContinuation = false);
 internal sealed record VisualTextEdit(int Line, string Text, int Part = 0, string? Operation = null, int[]? LineMap = null, TableCheck[]? TableChecks = null);
 internal sealed record TableCheck(string Raw, JsonElement Expected, Dictionary<string,string>? Context = null, int RelativeLine = 0);
 internal sealed record PlacedTableCheck(int Line, TableCheck Check);

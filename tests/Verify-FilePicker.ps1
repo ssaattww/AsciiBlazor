@@ -1009,6 +1009,80 @@ try {
     Select-LiveLine '項目本文 33 行目 1 番目' 'Same' -RenderedText
     Write-Host 'PASS: catalog list nesting, numbered/checklist/description/continuation and duplicate labels, undo/redo, exact save and reopen.'
 
+    # Structural keys operate on the real rendered item, not an independent source strip.
+    $structurePath=Join-Path $fixtures.FullName 'list-structure.adoc'
+    $structureSource="= Lists`r`n`r`n* Parent`r`n** Child`n*** Grandchild`r`n* Sibling`r`n* Last"
+    [IO.File]::WriteAllText($structurePath,$structureSource,$withBom)
+    Use-FilePicker $structurePath
+    $siblingLabel='項目本文 6 行目 1 番目'
+    function Get-ListEditorLeft([string]$Label) {
+        $g=Find-RevealedName $Label ([System.Windows.Automation.ControlType]::Group) $true
+        if ($g) { return $g.Current.BoundingRectangle.Left }
+    }
+    Select-LiveLine $siblingLabel 'Sibling' -RenderedText
+    $outerLeft=Get-ListEditorLeft $siblingLabel
+    Send-OwnedMenuKey '{TAB}'
+    $null=Wait-Until -Description 'Focus retained after indenting Sibling' -Condition {
+        (Read-ListEditor $siblingLabel) -ceq 'Sibling' -and (Get-ListEditorLeft $siblingLabel) -gt ($outerLeft+4)
+    }
+    Open-MenuCommand 'ファイル' '文書を保存'
+    $indented=$structureSource.Replace('* Sibling','** Sibling')
+    $null=Wait-Until -Description 'Tab changed the AsciiDoc marker and preserved source bytes' -Condition {
+        [Convert]::ToBase64String([IO.File]::ReadAllBytes($structurePath)) -ceq
+            [Convert]::ToBase64String([byte[]]($withBom.GetPreamble()+$withBom.GetBytes($indented)))
+    }
+    Use-FilePicker $structurePath
+    Select-LiveLine $siblingLabel 'Sibling' -RenderedText
+    $innerLeft=Get-ListEditorLeft $siblingLabel
+    Send-OwnedMenuKey '+{TAB}'
+    $null=Wait-Until -Description 'Focus retained after outdenting Sibling' -Condition {
+        (Read-ListEditor $siblingLabel) -ceq 'Sibling' -and (Get-ListEditorLeft $siblingLabel) -lt ($innerLeft-4)
+    }
+    Send-OwnedMenuKey '^z'
+    $null=Wait-Until -Description 'Structural undo remounted Sibling editor' -Condition {
+        (Read-ListEditor $siblingLabel) -ceq 'Sibling' -and (Get-ListEditorLeft $siblingLabel) -gt ($outerLeft+4)
+    }
+    Send-OwnedMenuKey '^y'
+    $null=Wait-Until -Description 'Structural redo remounted Sibling editor' -Condition {
+        (Read-ListEditor $siblingLabel) -ceq 'Sibling' -and (Get-ListEditorLeft $siblingLabel) -lt ($innerLeft-4)
+    }
+    Send-OwnedMenuKey '{END}{ENTER}'
+    $null=Wait-Until -Description 'Enter inserted a focused empty item before Last' -Condition {
+        (Read-ListEditor '項目本文 7 行目 1 番目') -ceq '{empty}'
+    }
+    Send-OwnedMenuKey 'Added'
+    Open-MenuCommand 'ファイル' '文書を保存'
+    $expectedStructure=$structureSource.Replace("* Sibling`r`n","* Sibling`r`n* Added`r`n")
+    $null=Wait-Until -Description 'Outdent, undo/redo and sibling insertion saved exact bytes' -Condition {
+        [Convert]::ToBase64String([IO.File]::ReadAllBytes($structurePath)) -ceq
+            [Convert]::ToBase64String([byte[]]($withBom.GetPreamble()+$withBom.GetBytes($expectedStructure)))
+    }
+    Use-FilePicker $structurePath
+    Select-LiveLine '項目本文 7 行目 1 番目' 'Added' -RenderedText
+    $pendingPath=Join-Path $fixtures.FullName 'list-structure-pending.adoc'
+    [IO.File]::WriteAllText($pendingPath,"* First`r`n* Last",$withBom)
+    Use-FilePicker $pendingPath
+    Select-LiveLine '項目 1 行目' '* First'
+    Send-OwnedMenuKey '{END}{ENTER}'
+    $null=Wait-Until -Description 'Plain list Enter opened a caret-only item' -Condition {
+        $field=Get-PickerItem '要素の AsciiDoc 構文' $true
+        $field -and $field.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -ceq '* '
+    }
+    Send-OwnedMenuKey '{TAB}'
+    $null=Wait-Until -Description 'Tab indented the unsaved item and retained focus' -Condition {
+        (Read-ListEditor '項目本文 3 行目 1 番目') -ceq '{empty}'
+    }
+    Send-OwnedMenuKey 'Child'
+    Open-MenuCommand 'ファイル' '文書を保存'
+    $expectedPending="* First`r`n`r`n** Child`r`n* Last"
+    $null=Wait-Until -Description 'Unsaved Enter plus Tab persisted the nested marker' -Condition {
+        [Convert]::ToBase64String([IO.File]::ReadAllBytes($pendingPath)) -ceq
+            [Convert]::ToBase64String([byte[]]($withBom.GetPreamble()+$withBom.GetBytes($expectedPending)))
+    }
+    Use-FilePicker $pendingPath
+    Select-LiveLine '項目本文 3 行目 1 番目' 'Child' -RenderedText
+    Write-Host 'PASS: real Windows list structure: Tab and Shift+Tab, structural undo/redo, Enter insert, exact save and reopen.'
+
     # Open a copy with a document-relative image, change the image in place, then insert a table at character 4.
     $catalogEdit = Join-Path $fixtures.FullName 'catalog-edit.adoc'
     $svgFixture = Join-Path $PSScriptRoot '../samples/element-catalog/assets/window.svg'

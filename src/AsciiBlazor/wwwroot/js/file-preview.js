@@ -151,6 +151,12 @@ export async function verifyVisual(source, edits, previous) {
     });
 }
 
+// Source-only parser metadata for C# structural edits. No file or quote provider is called.
+export async function listStructureSlots(source) {
+    const doc=await prepareDocument(source,true,true);
+    return doc.editable(true).slots.filter(slot=>slot.listPrefix);
+}
+
 // The local syntax editor owns one table, not a pair of loose delimiters that
 // could swallow the next table or paragraph. Parse without resolving any assets.
 export function tableMatches(document,expected){

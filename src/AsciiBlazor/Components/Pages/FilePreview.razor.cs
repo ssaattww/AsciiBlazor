@@ -97,7 +97,15 @@ public partial class FilePreview : IAsyncDisposable
             if (session != visualSession) return;
             receiver ??= DotNetObjectReference.Create(this);
             var mounted = await module.InvokeAsync<IJSObjectReference>("mountVisual", visualFrame, current.Html, receiver, session);
-            if (session == visualSession) controller = mounted;
+            if (session == visualSession)
+            {
+                controller = mounted;
+                if (pendingListFocus is { } focus)
+                {
+                    pendingListFocus = null;
+                    await mounted.InvokeVoidAsync("focusListItem", focus);
+                }
+            }
             else { await mounted.InvokeVoidAsync("close"); await mounted.DisposeAsync(); }
         }
         catch (Exception ex) when (ex is JSException or InvalidOperationException or OperationCanceledException)
@@ -159,7 +167,7 @@ public partial class FilePreview : IAsyncDisposable
         await ResumeVisualAsync();
     }
 
-    private async Task<bool> ReadVisualAsync()
+    private async Task<bool> ReadVisualAsync(Action<string, VisualTextEdit, int, int, string>? trackReplacement = null)
     {
         if (visual is null) return true;
         if (busy || buffer is null) return false;
@@ -169,7 +177,7 @@ public partial class FilePreview : IAsyncDisposable
             if (controller is null) throw new InvalidOperationException();
             var edits = await controller.InvokeAsync<VisualTextEdit[]>("read");
             var tablePlacements = new List<PlacedTableCheck>();
-            var next = syntaxMode ? ElementSyntax.ApplyLive(visualSource, visual, edits, tablePlacements) : VisualTextEdits.Apply(visualSource, visual.Slots, edits);
+            var next = syntaxMode ? ElementSyntax.ApplyLive(visualSource, visual, edits, tablePlacements, trackReplacement) : VisualTextEdits.Apply(visualSource, visual.Slots, edits);
             if (syntaxMode && edits.Any(e => e.TableChecks?.Length > 0 || visual.Slots.Any(s => s.TableRange && s.Line == e.Line)))
             {
                 await using var module = await JS.InvokeAsync<IJSObjectReference>("import", "./js/file-preview.js");
@@ -195,8 +203,14 @@ public partial class FilePreview : IAsyncDisposable
         return false;
     }
 
-    private async Task LeaveVisualAsync()
+    private async Task LeaveVisualAsync(bool preserveListHistory = false)
     {
+        if (!preserveListHistory)
+        {
+            listUndo.Clear();
+            listRedo.Clear();
+            pendingListFocus = null;
+        }
         CloseGuard.CheckVisualClose = null;
         visual = null;
         mountFailed = false;

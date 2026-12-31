@@ -211,6 +211,61 @@ try {
         throw new InvalidDataException("Multi-line paragraph changed adjacent source or mixed newlines.");
     Console.WriteLine("PASS: multi-line repeated inline edit and hardbreak retain mixed newlines and neighboring text.");
 }
+{
+    static VisualSlot Item(int line, int? parent, string marker, string text, string? prefix = null, bool continuation = false) =>
+        new(line, "", text, Part: 1, Offset: (prefix ?? marker + " ").Length, Kind: "list-text",
+            ListPrefix: prefix ?? marker + " ", ListMarker: marker, ListRootLine: 0, ListParentLine: parent, ListHasContinuation: continuation);
+    static void Require(bool condition, string message)
+    {
+        if (!condition) throw new InvalidDataException(message);
+    }
+    VisualSlot[] list = [Item(0, null, "*", "A"), Item(1, 0, "**", "B"),
+        Item(2, 1, "***", "C"), Item(3, 0, "**", "D"), Item(4, null, "*", "E")];
+    const string original = "\uFEFF* A\r\n** B\n*** C\r\n** D\n* E";
+    var indent = ListStructure.Apply(original, list, 3, "indent", 1, 1);
+    Require(indent.Source == original.Replace("** D", "*** D") && indent.Focus == new ListFocus(3, 1),
+        "Indent must preserve neighboring lines, CRLF/BOM and caret.");
+    Require(ListStructure.Verify(indent, [list[0],list[1],list[2],Item(3,1,"***","D"),list[4]]), "Indent parent proof");
+    Require(!ListStructure.Verify(indent, list), "Unexpected list structure accepted after indentation");
+    var outdent = ListStructure.Apply(original, list, 1, "outdent", 1, 1);
+    Require(outdent.Source == "\uFEFF* A\r\n** D\n* B\r\n** C\n* E" && outdent.Focus == new ListFocus(2, 1),
+        "Outdent must move the subtree after remaining siblings without changing their ancestry.");
+    Require(ListStructure.Verify(outdent, [list[0],Item(1,0,"**","D"),Item(2,null,"*","B"),Item(3,2,"**","C"),list[4]]),
+        "Outdent parent proof");
+    var enter = ListStructure.Apply(original, list, 1, "enter", 1, 1);
+    Require(enter.Source == "\uFEFF* A\r\n** B\n*** C\r\n** {empty}\r\n** D\n* E" && enter.Focus == new ListFocus(3, 0, true),
+        "Enter inserts after the existing subtree, not before its children.");
+    var task = ListStructure.Apply("* [x] Done", [Item(0,null,"*","Done","* [x] ")], 0, "enter", 4, 4);
+    Require(task.Source == "* [x] Done\n* [ ] {empty}", "The new checklist item must be unchecked.");
+    var exit = ListStructure.Apply("* A\r\n* {empty}\r\n", [Item(0,null,"*","A"), Item(1,null,"*","{empty}")], 1, "enter", 0, 0);
+    Require(exit.Source == "* A\r\n\r\n{empty}\r\n" && exit.Focus == new ListFocus(2,0,true), "Exit empty list item.");
+    Require(ListStructure.RebaseLine(3, "A\r\nB\nC\r\n* D", 0, 1, "A\r\nSecond") == 4, "Track item through preceding block insertion.");
+    Require(ListStructure.RebaseLine(3, "A\r\nB\nC\r\n* D", 8, 11, "* D revised") == 3, "Track unchanged physical list line.");
+    var draftSource = "* First\r\n* Last";
+    var draftView = new VisualDocument("", [
+        new(0, "* ", "First", Kind: "item"), new(1, "* ", "Last", Kind: "item")], null, 0);
+    var trackedLine = -1;
+    var draft = ElementSyntax.ApplyLive(draftSource, draftView, [
+        new(0, "* First\n\n* {empty}", Operation: "replace")], trackReplacement: (before, edit, from, to, text) =>
+        trackedLine = ElementSyntax.PhysicalLine(before, from) +
+            ElementSyntax.PhysicalLine(text, ElementSyntax.PlacedOffset(edit.Text, text, "* {empty}", 2)));
+    Require(draft == "* First\r\n\r\n* {empty}\r\n* Last" && trackedLine == 2, "Locate an unsaved newly inserted item.");
+    var draftIndent = ListStructure.Apply(draft, [
+        Item(0,null,"*","First"),Item(2,null,"*","{empty}"),Item(3,null,"*","Last")], trackedLine, "indent", 0, 0);
+    Require(draftIndent.Source == draft.Replace("* {empty}", "** {empty}") && draftIndent.Focus == new ListFocus(2,0,true),
+        "Tab applies to the newly created empty item, not the original item.");
+    foreach (var invalid in new[] { "indent", "outdent" })
+    {
+        try { ListStructure.Apply(original, list, 0, invalid, 0, 0); throw new Exception("Unsupported level edit accepted."); }
+        catch (InvalidDataException) { }
+    }
+    try {
+        ListStructure.Apply("* A\n+\nText\n* B", [Item(0,null,"*","A",continuation:true),Item(3,null,"*","B")], 0, "enter", 1, 1);
+        throw new Exception("Unproven continuation range accepted.");
+    } catch (InvalidDataException) { }
+    Console.WriteLine("PASS: structural list edit, subtree/indent/outdent/checklist/empty exit/caret/source and parser topology.");
+}
+
 void VerifyLiveList(string source, string expected, params VisualTextEdit[] edits)
 {
     var slots = source.Split('\n').Select((line,i) => (line,i)).Where(x=>x.line.Length>0).Select(x =>
