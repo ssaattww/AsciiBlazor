@@ -8,10 +8,28 @@ internal static class OwnerCredentialScenarios
     private const string Sha = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     private sealed class MemoryStore : IPluginSecretStore
     {
-        internal readonly Dictionary<string, string> Values = new() { ["github-read-token"] = "untouched" };
-        public Task<string?> GetAsync(string key) => Task.FromResult(Values.GetValueOrDefault(key));
-        public Task SetAsync(string key, string value) { Values[key] = value; return Task.CompletedTask; }
-        public void Remove(string key) => Values.Remove(key);
+        internal const string Legacy = "github-read-token";
+        internal const string Marker = "fixture_old_secret";
+        internal readonly Dictionary<string, string> Values = new() { [Legacy] = Marker, ["other-plugin-token"] = "other" };
+        internal readonly List<string> Operations = [];
+        internal bool FailLegacyRemoval = true;
+        public Task<string?> GetAsync(string key)
+        {
+            Operations.Add("get:" + key);
+            return Task.FromResult(Values.GetValueOrDefault(key));
+        }
+        public Task SetAsync(string key, string value)
+        {
+            Operations.Add("set:" + key);
+            Values[key] = value;
+            return Task.CompletedTask;
+        }
+        public void Remove(string key)
+        {
+            Operations.Add("remove:" + key);
+            if (key == Legacy && FailLegacyRemoval) throw new IOException(Marker);
+            Values.Remove(key);
+        }
     }
     private sealed class Transport : HttpMessageHandler
     {
@@ -52,7 +70,23 @@ internal static class OwnerCredentialScenarios
     internal static async Task RunAsync()
     {
         var store = new MemoryStore();
-        var settings = new GitHubCredential(store);
+        GitHubCredential StartPlugin()
+        {
+            var first = store.Operations.Count;
+            using var diagnostics = new StringWriter();
+            using var listener = new System.Diagnostics.TextWriterTraceListener(diagnostics);
+            System.Diagnostics.Trace.Listeners.Add(listener);
+            try
+            {
+                var credential = new GitHubCredential(store);
+                listener.Flush();
+                Verify(!diagnostics.ToString().Contains(MemoryStore.Marker));
+                Verify(store.Operations.Skip(first).SequenceEqual(["remove:" + MemoryStore.Legacy]));
+                return credential;
+            }
+            finally { System.Diagnostics.Trace.Listeners.Remove(listener); }
+        }
+        var settings = StartPlugin();
         var handler = new Transport();
         using var http = new HttpClient(handler);
         var a = "fixture_" + Guid.NewGuid().ToString("N");
@@ -60,7 +94,7 @@ internal static class OwnerCredentialScenarios
         var a2 = "fixture_" + Guid.NewGuid().ToString("N");
         await settings.SetAsync("Alpha", a); await settings.SetAsync("beta", b);
         handler.Expected["alpha"] = a; handler.Expected["beta"] = b;
-        settings = new GitHubCredential(store);
+        settings = StartPlugin(); // Failed cleanup still permits registered and anonymous quotations.
         Verify((await settings.OwnersAsync()).SequenceEqual(["alpha", "beta"]));
         var git = new GitHubQuotes(http, settings.AccessAsync);
         async Task Check(string owner)
@@ -78,6 +112,17 @@ internal static class OwnerCredentialScenarios
             Verify(!new[]{a,b,a2}.Any(text.Contains));
         }
         await Check("ALphA"); await Check("Beta"); await Check("unregistered");
+        Verify(store.Values[MemoryStore.Legacy] == MemoryStore.Marker);
+        var retained = store.Values.Where(kv => kv.Key != MemoryStore.Legacy).ToDictionary();
+        store.FailLegacyRemoval = false;
+        foreach (var restart in new[] { 1, 2 })
+        {
+            settings = StartPlugin();
+            git = new GitHubQuotes(http, settings.AccessAsync);
+            Verify(!store.Values.ContainsKey(MemoryStore.Legacy) &&
+                store.Values.Count == retained.Count && retained.All(kv => store.Values.GetValueOrDefault(kv.Key) == kv.Value));
+            await Check("alpha"); await Check("beta"); await Check("unregistered");
+        }
         handler.WrongOwner = true;
         try { await git.RepositoriesAsync("alpha", 1); throw new Exception("Cross-owner result accepted."); }
         catch (InvalidDataException) { }
@@ -96,7 +141,9 @@ internal static class OwnerCredentialScenarios
         await settings.RemoveAsync("aLpha"); handler.Expected.Remove("alpha");
         await Check("alpha"); await Check("beta");
         Verify((await new GitHubCredential(store).OwnersAsync()).SequenceEqual(["beta"]));
-        Verify(store.Values["github-read-token"] == "untouched");
+        Verify(!store.Operations.Contains("get:" + MemoryStore.Legacy) && !store.Operations.Contains("set:" + MemoryStore.Legacy));
+        Verify(store.Values["other-plugin-token"] == "other");
+        Console.WriteLine("PASS: legacy cleanup retries after failure; no old value read, exposed or copied; both owner and anonymous quotes survive both restarts.");
         Console.WriteLine("PASS: two owners, case variants, public fallback, restart, rotation, stale response, deletion and pinned range/tag/API isolation.");
     }
 }
