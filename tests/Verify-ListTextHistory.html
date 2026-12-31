@@ -46,12 +46,16 @@ try{
         await controller.focusListItem({line:1,offset:1},localRedo);
     }
     const field=()=>frame.contentDocument.querySelector('[data-live-line="1"] textarea');
-    const key=(name,params={})=>field().dispatchEvent(new KeyboardEvent('keydown',{key:name,bubbles:true,cancelable:true,...params}));
+    // History is a document shortcut even if reading the candidate temporarily
+    // makes the frame inert and releases the text area's focus.
+    const key=(name,params={})=>(params.ctrlKey?frame.contentDocument.activeElement:field())
+        .dispatchEvent(new KeyboardEvent('keydown',{key:name,bubbles:true,cancelable:true,...params}));
     async function edits(){const a=await controller.read();controller.resume();await until(()=>!frame.contentDocument.body.inert);return a;}
     await mount(initial);await until(()=>field());key('Tab');await until(()=>session===2&&field()?.value==='B');
     field().setRangeText('X',1,1,'end');field().dispatchEvent(new InputEvent('input',{bubbles:true,data:'X',inputType:'insertText'}));
     const expect=await edits();if(expect[0]?.text!=='BX')throw Error('B入力');
     key('z',{ctrlKey:true});if((await edits()).length)throw Error('B取消');
+    field()?.blur();await until(()=>!field());
     key('z',{ctrlKey:true});await until(()=>session===3&&field()?.value==='* B');
     if((await edits()).length || source!==initial)throw Error('A取消');
     key('y',{ctrlKey:true});await until(()=>session===4&&field()?.value==='B');
