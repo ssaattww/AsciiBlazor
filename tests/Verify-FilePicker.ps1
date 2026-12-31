@@ -317,7 +317,37 @@ try {
     if (Find-VisibleName '赤い印') { throw 'Previous document image still visible after switching.' }
     # Read the text the app actually exposes in the selected preview, including
     # lines scrolled out of the native window. Use only this app's UIA roots.
-    function Get-PreviewText {
+    function Get-ScopedRunText($Group, $TextCondition) {
+        # Concatenate only the text leaves of a single live group. Nested
+        # paragraphs, lists/table cells and other groups keep their boundaries.
+        $structuralTypes = @(
+            [System.Windows.Automation.ControlType]::Group,
+            [System.Windows.Automation.ControlType]::Document,
+            [System.Windows.Automation.ControlType]::Table,
+            [System.Windows.Automation.ControlType]::List,
+            [System.Windows.Automation.ControlType]::ListItem,
+            [System.Windows.Automation.ControlType]::DataItem)
+        $leaves = @($Group.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition))
+        if (@($leaves | Where-Object { $_.Current.ControlType -in $structuralTypes }).Count) { return }
+        $runs = @($Group.FindAll([System.Windows.Automation.TreeScope]::Descendants, $TextCondition))
+        if ($runs.Count -lt 2) { return }
+        $value = [Text.StringBuilder]::new()
+        $previous = $null
+        foreach ($run in $runs) {
+            $bounds = $run.Current.BoundingRectangle
+            # The provider includes literal line breaks in Text.Name. Also
+            # retain a layout line boundary when separate glyph runs expose it.
+            if (!$bounds.IsEmpty -and $bounds.Height -gt 0) {
+                if ($null -ne $previous -and $bounds.Top -ge $previous.Bottom - 1 -and
+                    $value.Length -gt 0 -and $value[$value.Length-1] -ne "`n") { $null = $value.Append("`n") }
+                $previous = $bounds
+            }
+            $null = $value.Append($run.Current.Name)
+        }
+        return $value.ToString()
+    }
+
+    function Get-PreviewText([string[]]$Observe = @()) {
         $textCondition = [System.Windows.Automation.PropertyCondition]::new(
             [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
             [System.Windows.Automation.ControlType]::Text)
@@ -326,20 +356,61 @@ try {
                 $text.Current.Name
             }
         }
-        # TextPattern gives the rendered document's actual text, including
-        # boundaries between paragraphs but without splitting a styled token run.
-        # Never concatenate unrelated accessibility elements (e.g. Left/Right).
+        $rawText = $names -join "`n"
+        $innerDocumentCondition = [System.Windows.Automation.AndCondition]::new(
+            [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Document),
+            [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::AutomationIdProperty, 'RootWebArea'))
+        $liveGroupCondition = [System.Windows.Automation.AndCondition]::new(
+            [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Group),
+            [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ClassNameProperty, 'live-block'))
         $documentText = foreach ($preview in @(Get-PreviewRoots)) {
-            $pattern = $null
-            if ($preview.TryGetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern, [ref]$pattern)) {
-                $pattern.DocumentRange.GetText(-1)
+            # document-frame is the iframe host; its descendant RootWebArea
+            # owns the Chromium text provider, including read-only quotations.
+            foreach ($document in $preview.FindAll([System.Windows.Automation.TreeScope]::Descendants, $innerDocumentCondition)) {
+                $pattern = $null
+                if (!$document.TryGetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern, [ref]$pattern)) { continue }
+                $whole = $pattern.DocumentRange
+                $value = $whole.GetText(-1)
+                foreach ($part in $Observe) {
+                    if (!$rawText.Contains($part) -and $value.Contains($part)) {
+                        $range = $whole.FindText($part, $false, $false)
+                        if ($null -ne $range) {
+                            if (@($range.GetBoundingRectangles()).Count -eq 0) { $range.ScrollIntoView($true) }
+                            if ($range.GetText(-1) -ceq $part) { Write-Host 'Observed styled text through the inner document text range.' }
+                        }
+                    }
+                }
+                $value
             }
         }
-        ($names -join "`n") + "`n" + ($documentText -join "`n")
+        $semanticText = $rawText + "`n" + ($documentText -join "`n")
+        # A complete inner document range is the authoritative text. The
+        # group fallback is for providers/ranges missing required styled text.
+        if ($documentText -and !@($Observe | Where-Object { !$semanticText.Contains($_) }).Count) { return $semanticText }
+        $localGroups = foreach ($preview in @(Get-PreviewRoots)) {
+            foreach ($group in $preview.FindAll([System.Windows.Automation.TreeScope]::Descendants, $liveGroupCondition)) {
+                $value = Get-ScopedRunText $group $textCondition
+                if (!$value) { continue }
+                # If the provider cannot expose the complete text range, reveal
+                # the actual matching live group and read its runs again.
+                foreach ($part in $Observe) {
+                    if (!$semanticText.Contains($part) -and $value.Contains($part)) {
+                        if ($group.Current.IsOffscreen -and $group.Current.Name) {
+                            $revealed = Find-RevealedName $group.Current.Name ([System.Windows.Automation.ControlType]::Group) $true
+                            if (!$revealed) { $value = $null; break }
+                            $value = Get-ScopedRunText $revealed $textCondition
+                        }
+                        if ($value -and $value.Contains($part)) { Write-Host 'Observed styled text inside one live group.' }
+                    }
+                }
+                if ($value) { $value }
+            }
+        }
+        $semanticText + "`n" + ($localGroups -join "`n")
     }
     function Assert-PreviewText([string[]]$Present, [string[]]$Absent) {
         $actual = Wait-Until -Description ("Actual preview: " + ($Present -join ', ')) -Condition {
-            $value = Get-PreviewText
+            $value = Get-PreviewText -Observe $Present
             foreach ($part in $Present) { if (!$value.Contains($part)) { return } }
             return $value
         }

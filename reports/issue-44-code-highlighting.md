@@ -22,4 +22,5 @@ Asciidoctor.js は `source` ブロックと属性を読み、引用は既存の�
 - Chromium：8ページの既存・追加検証が成功。色付きの `12` の中央を実ポインターでクリックし、Shift+左で1文字選んで `42` に変更。取り消し・やり直し後の差分はコード1箇所だった。`Verify-CodeColors.html` の色データは実DLLの実行結果。
 - レビュー指摘の回帰：コールアウトの太字要素・元テキスト・選択文字列の一致、取得失敗時のヒント欠落・DLL呼び出し0、未保存の新規挿入と保存後の色HTML一致を確認。Python・JSONも実DLLで色分けした。依存DLLを欠いた場合は通常表示を維持し、`dotnet publish` 後のホストからも専用フォルダのDLLで全ホスト検証が成功した。
 - Windows CI：`Verify-PluginPackage.ps1` と `Verify-FilePicker.ps1` で、配布DLLと、GitHub引用画面で生成した文書・書き出したHTMLを検証する。Windowsの結果はPRのチェックに記録する。
+- Windows UIA の回帰：先行CIで色付きのコードが複数の Text 要素に分割され、外側の iframe に対する範囲取得では一行を検索できなかった。内側 RootWebArea の実文書 TextPattern を使い、必要なら同一編集グループの文字列を復元して表示範囲へ移動する。別段落は個別に区切る。PowerShell 構文解析、失敗ログの文字列・境界を使った代替プロバイダーでの正負対照、Chromium の実アクセシビリティ構造を確認。Windows実プロバイダーでの確認はCIで行う。
 - 実機の日本語IMEと実際の非公開アカウントは今回の検証範囲外。
