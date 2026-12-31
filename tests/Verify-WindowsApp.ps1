@@ -152,6 +152,9 @@ $start.WorkingDirectory = Split-Path -Parent $path
 $start.UseShellExecute = $false
 $start.EnvironmentVariables['WEBVIEW2_USER_DATA_FOLDER'] = $userData
 $start.EnvironmentVariables['WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS'] = '--force-renderer-accessibility'
+if (!$PluginUnavailable) {
+    $start.EnvironmentVariables['WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS'] += ' --remote-debugging-address=127.0.0.1 --remote-debugging-port=0'
+}
 Write-Host 'Launching the extracted application with an isolated WebView profile.'
 $process = [Diagnostics.Process]::Start($start)
 Write-Host "Application process started: PID=$($process.Id)."

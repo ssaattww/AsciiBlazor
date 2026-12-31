@@ -868,37 +868,26 @@ try {
     function Select-LiveLine([string]$Label,[string]$Expected = '',[switch]$RenderedText) {
         $item=Wait-Until -Description $Label -Condition { Find-RevealedName $Label ([System.Windows.Automation.ControlType]::Group) $true }
         if ($RenderedText) {
-            # Offscreen=False can also describe a clipped item. Hit-test the actual
-            # glyph bounds against this row/part identity before sending mouse input.
-            $target = Wait-Until -Description "Painted list text under pointer: $Label ($Expected)" -Condition {
-                $group = Find-RevealedName $Label ([System.Windows.Automation.ControlType]::Group) $true
-                if (!$group) { return $false }
-                $textNode = Find-DialogControl $group ([System.Windows.Automation.AutomationElement]::NameProperty) $Expected
-                if (!$textNode -or $textNode.Current.ControlType -ne [System.Windows.Automation.ControlType]::Text) { return $false }
-                $rect = $textNode.Current.BoundingRectangle
-                if (!$rect.IsEmpty -and !$textNode.Current.IsOffscreen) {
-                    $p = [System.Windows.Point]::new([int]($rect.Left + $rect.Width/2), [int]($rect.Top + $rect.Height/2))
-                    $hit = [System.Windows.Automation.AutomationElement]::FromPoint($p)
-                    $walker = [System.Windows.Automation.TreeWalker]::RawViewWalker
-                    for ($ancestor = $hit; $ancestor; $ancestor = $walker.GetParent($ancestor)) {
-                        if ([System.Windows.Automation.Automation]::Compare($ancestor,$group)) {
-                            Write-Host "Hit $Label / $Expected at $p ($($hit.Current.ControlType.ProgrammaticName))."
-                            return $textNode
-                        }
-                    }
-                    Write-Host "Clipped $Label at $p; actual hit: $($hit.Current.ControlType.ProgrammaticName) $($hit.Current.Name)."
+            $port = @(Get-ChildItem -LiteralPath $userData -Filter DevToolsActivePort -File -Recurse)
+            if ($port.Count -ne 1) { throw 'Expected one loopback endpoint in the test profile.' }
+            $data = @{ label=$Label; text=$Expected } | ConvertTo-Json -Compress
+            $encoded = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($data))
+            $ready = Join-Path $fixtures.FullName ([guid]::NewGuid().ToString('N')+'.json')
+            $observer = Start-Process -FilePath 'node' -ArgumentList @(
+                ('"{0}"' -f (Join-Path $PSScriptRoot 'Observe-ListPointer.mjs')), ('"{0}"' -f $port[0].FullName), $encoded, ('"{0}"' -f $ready)
+            ) -NoNewWindow -PassThru
+            try {
+                $null=Wait-Until -Seconds 20 -Description "DOM hit before clicking $Label" -Condition {
+                    if ($observer.HasExited) { throw "Pointer observer exited before $Label ($($observer.ExitCode))." }
+                    Test-Path -LiteralPath $ready
                 }
-                foreach ($preview in @(Get-PreviewRoots)) {
-                    $pattern = $null
-                    if ($preview.TryGetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern,[ref]$pattern)) {
-                        try { $pattern.RangeFromChild($textNode).ScrollIntoView($true); return $false }
-                        catch [System.ArgumentException] { continue }
-                    }
-                }
-                Scroll-OwnedPreview
-                return $false
-            }
-            Click-VisibleButton $target -Pointer
+                Write-Host "DOM hit $Label / $(Get-Content -LiteralPath $ready -Raw -Encoding UTF8)"
+                $item=Find-RevealedName $Label ([System.Windows.Automation.ControlType]::Group) $true
+                $glyphs=Find-DialogControl $item ([System.Windows.Automation.AutomationElement]::NameProperty) $Expected
+                if (!$glyphs -or $glyphs.Current.ControlType -ne [System.Windows.Automation.ControlType]::Text) { throw "Missing rendered text: $Expected" }
+                Click-VisibleButton $glyphs -Pointer
+                if (!$observer.WaitForExit(15000) -or $observer.ExitCode -ne 0) { throw "Pointer or focus did not reach $Label." }
+            } finally { if (!$observer.HasExited) { $observer.Kill() }; $observer.Dispose() }
         } else {
             Click-VisibleButton $item -Pointer
         }
