@@ -43,12 +43,21 @@ internal static class ElementSyntax
                 return source[..start] + buffer.Current + source[end..];
             }
             case "image":
+            case "image-blocks":
             {
                 var image = slots.SingleOrDefault(s => s.Line == edit.Line && s.Kind == "image");
-                if (!raw.StartsWith("image::", StringComparison.Ordinal) || !raw.EndsWith(']') || raw.Contains('\r') || raw.Contains('\n'))
+                static bool IsImage(string line) => line.StartsWith("image::", StringComparison.Ordinal) && line.EndsWith(']') && line.IndexOfAny(['\r','\n']) < 0;
+                var pieces = raw.ReplaceLineEndings("\n").Split("\n\n", StringSplitOptions.RemoveEmptyEntries);
+                if (edit.Operation == "image" ? !IsImage(raw) : pieces.Length < 2 || !pieces.Any(IsImage))
                     throw new InvalidDataException("ブロック画像は image::参照先[説明] の一行で指定してください。");
                 if (image is null) throw new InvalidDataException("画像の位置をもう一度選んでください。");
                 start = LineOffset(image.Line);
+                if (edit.Operation == "image-blocks" && !IsImage(pieces[0]) && image.Line > 0)
+                {
+                    var previous = source[LineOffset(image.Line - 1)..start].TrimEnd('\r','\n');
+                    if (previous.StartsWith('[') || previous.Length > 1 && previous[0] == '.' && !char.IsWhiteSpace(previous[1]))
+                        throw new InvalidDataException("画像の題名・属性を保つため、画像の末尾で挿入してください。");
+                }
                 end = source.IndexOfAny(['\r', '\n'], start);
                 if (end < 0) end = source.Length;
                 if (!source.AsSpan(start, end - start).SequenceEqual(image.Original))
@@ -198,7 +207,7 @@ internal static class ElementSyntax
         var result = VisualTextEdits.Apply(source, view.Slots, plain);
         var blocks = edits.Where(e => e.Operation is not null).ToArray();
         if (blocks.GroupBy(e => e.Line).Any(g => g.Count() != 1) ||
-            blocks.Any(e => e.Part != 0 || !(e.Operation == "end" && e.Line == -1 || e.Operation is ("replace" or "code" or "join" or "image" or "range") && e.Line >= 0)))
+            blocks.Any(e => e.Part != 0 || !(e.Operation == "end" && e.Line == -1 || e.Operation is ("replace" or "code" or "join" or "image" or "image-blocks" or "range") && e.Line >= 0)))
             throw new InvalidDataException("編集位置を確認できません。");
         var byLine = blocks.ToDictionary(e => e.Line);
         foreach (var edit in blocks.OrderByDescending(e => e.Operation == "end" ? int.MaxValue : e.Line))

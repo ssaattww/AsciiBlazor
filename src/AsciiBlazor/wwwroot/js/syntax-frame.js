@@ -10,7 +10,7 @@ export function syntaxFrame({headerLine, empty}) {
     function changes() {
         return groups.filter(g => groupValue(g)!==g.original).map(g => ({
             line:g.line, part:g.part, text:groupValue(g),
-            operation:g.tail ? 'end' : !g.blocks.length ? 'join' : g.kind==='code' ? 'code' : g.kind==='image'?'image':g.kind==='range'?'range':g.literal ? null : 'replace'
+            operation:g.tail ? 'end' : !g.blocks.length ? 'join' : g.kind==='code' ? 'code' : g.kind==='image'?(g.blocks.length>1?'image-blocks':'image'):g.kind==='range'?'range':g.literal ? null : 'replace'
         }));
     }
     function dirty() { port?.postMessage(changes().length!==0); }
@@ -120,7 +120,14 @@ export function syntaxFrame({headerLine, empty}) {
                 offset=rawOffset(b,r.toString().length);
             }
             const image=event.target.closest('img');
-            edit(b,offset,image?[...el.querySelectorAll('img')].indexOf(image):null);
+            const parsed=image&&image.dataset.editImageTarget?imageMacros(b.raw):[];
+            const candidates=parsed.map((m,i)=>({m,i})).filter(({m})=>{
+                const dir=b.group.imagesDir?.replace(/\/$/,'');
+                const src=dir?dir+'/'+m[1]:m[1], alt=m[2].split(',')[0];
+                return src===image.dataset.editImageTarget&&alt===image.alt;
+            });
+            const idx=candidates.length===1?candidates[0].i:null;
+            edit(b,idx!==null?parsed[idx].index:image?null:offset,idx);
         });
         el.addEventListener('keydown',event=>{
             if (event.target!==el) return;
@@ -139,7 +146,7 @@ export function syntaxFrame({headerLine, empty}) {
     function register(target,tail=false) {
         const original=tail?'':(target.dataset.liveRaw ?? target.dataset.syntaxPrefix+target.textContent);
         const g={line:tail?-1:Number(target.dataset.editLine),part:Number(target.dataset.editPart||0),
-            original,kind:target.dataset.editKind,sourceOnly:target.dataset.sourceOnly==='true',regionLabel:target.getAttribute('aria-label')||'',imagesDir:target.dataset.imagesDir||'',tail,joinBefore:target.dataset.joinBefore==='true',blocks:[],anchor:document.createComment('source')};
+            original,kind:target.dataset.editKind,beforeMetadata:target.dataset.beforeMetadata==='true',sourceOnly:target.dataset.sourceOnly==='true',regionLabel:target.getAttribute('aria-label')||'',imagesDir:target.dataset.imagesDir||'',tail,joinBefore:target.dataset.joinBefore==='true',blocks:[],anchor:document.createComment('source')};
         g.literal=['cell','quote','code','range'].includes(g.kind);
         if(g.kind==='cell'){
             // Keep native table rows/cells and their value-based accessible names.
@@ -182,7 +189,7 @@ export function syntaxFrame({headerLine, empty}) {
     function finish(keepTable=false) {
         if (!active) return;
         const {block,input,cellStart}=active; if(cellStart===undefined)block.raw=input.value;
-        lastCaret={block,start:(cellStart||0)+input.selectionStart,end:(cellStart||0)+input.selectionEnd};
+        lastCaret={block,start:(cellStart||0)+input.selectionStart,end:(cellStart||0)+input.selectionEnd,needsPosition:input.readOnly};
         const selection=getSelection();
         const anchor=selection&&!selection.isCollapsed ? point(selection.anchorNode,selection.anchorOffset) : null;
         const focus=anchor ? point(selection.focusNode,selection.focusOffset) : null;
@@ -245,18 +252,28 @@ export function syntaxFrame({headerLine, empty}) {
         layoutLists();edit(left.group.blocks[i],start+text.length);dirty();return true;
     }
     function rawOffset(b,offset) {
-        const visible=b.el.textContent.replaceAll('\u200b',''),first=b.raw.indexOf(visible);
-        if(first>=0)return first+offset;
-        let src=(parts(b.raw)[1]||'').length;
-        for(let i=0;i<offset&&i<visible.length;i++){const next=b.raw.indexOf(visible[i],src);if(next<0)break;src=next+1;}
-        return src;
+        const visible=b.el.textContent.replaceAll('\u200b',''), prefix=parts(b.raw)[1]?.length||0, src=b.raw.slice(prefix);
+        if(src===visible)return prefix+offset;
+        // Only recognize a fully verified sequence of elementary emphasis markers.
+        if(src.replace(/[*_`]/g,'')===visible){
+            let index=0,n=0;
+            for(;n<offset&&index<src.length;index++)if(!/[*_`]/.test(src[index]))n++;
+            return prefix+index;
+        }
+        const attrs=[...src.matchAll(/\{[\w-]+\}/gu)];
+        if(attrs.length){
+            const left=src.slice(0,attrs[0].index),last=attrs.at(-1), right=src.slice(last.index+last[0].length);
+            if(!/[\[\]{}<>*_\x60\\]/.test(left)&&left&&visible.startsWith(left)&&offset<=left.length)return prefix+offset;
+            if(!/[\[\]{}<>*_\x60\\]/.test(right)&&right&&visible.endsWith(right)&&offset>=visible.length-right.length)return b.raw.length-(visible.length-offset);
+        }
+        return null;
     }
     function point(node,offset) {
         const el=(node.nodeType===Node.ELEMENT_NODE?node:node.parentElement)?.closest('[data-live-id]');
         const b=ordered().find(b=>b.el===el);
         if(!b)return null;
         const range=document.createRange();range.selectNodeContents(el);range.setEnd(node,offset);
-        return {b,pos:rawOffset(b,range.toString().length)};
+        const pos=rawOffset(b,range.toString().length);return pos===null?null:{b,pos};
     }
     function domPoint(b,pos) {
         const walker=document.createTreeWalker(b.el,NodeFilter.SHOW_TEXT);
@@ -309,6 +326,13 @@ export function syntaxFrame({headerLine, empty}) {
         const prior=b.el.firstElementChild;
         if(prior){const style=getComputedStyle(prior);input.style.font=style.font;input.style.marginBlock=style.marginBlock;}input.setAttribute('aria-label','要素の AsciiDoc 構文');
         input.value=b.raw; b.el.replaceChildren(input);
+        if(offset===null){
+            const prompt=document.createElement('small');prompt.textContent='原文をクリックするか、矢印キーで入力位置を選んでください。';
+            prompt.setAttribute('role','status');b.el.append(prompt);input.readOnly=true;
+            const unlock=()=>{input.readOnly=false;prompt.remove();input.removeEventListener('pointerdown',unlock);input.removeEventListener('keydown',choose,true);};
+            const choose=e=>{if(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home','End'].includes(e.key)||((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='a'))unlock();};
+            input.addEventListener('pointerdown',unlock);input.addEventListener('keydown',choose,true);offset=0;
+        }
         active={block:b,input,initial:b.raw};
         let compositionStart;
         input.addEventListener('compositionstart',()=>{composing=true;compositionStart=snapshot(b.group);});
@@ -328,7 +352,7 @@ export function syntaxFrame({headerLine, empty}) {
         }
         input.addEventListener('blur',depart);
         input.addEventListener('keydown',e=>{
-            if (composing || e.isComposing || e.keyCode===229) return;
+            if (composing || e.isComposing || e.keyCode===229 || input.readOnly) return;
             if (e.key==='ContextMenu'||(e.shiftKey&&e.key==='F10')) {e.preventDefault();showHelper();return;}
             if (e.key==='Escape') {e.preventDefault();if(helper){off();input.focus();return;}
                 setText(active.initial,0);finish();b.el.focus();return;}
@@ -376,11 +400,12 @@ export function syntaxFrame({headerLine, empty}) {
         if(b.group.kind==='image'||imageIndex!==null||/^image::/.test(b.raw))imageFields(b,input,imageIndex??0);
         input.focus({preventScroll:true});input.setSelectionRange(offset,offset);grow(input);
     }
+    function imageMacros(raw){return [...raw.matchAll(/(?<![\\\w])image:{1,2}([^\s[\]]+)\[([^\]\n]*)\]/gu)];}
     function imageFields(b,raw,index){
         // Positional macros have an unambiguous round trip. Named/quoted attributes
         // remain available in the same inline source editor; never normalize or discard them.
         const parse=()=>{
-            const candidates=[...raw.value.matchAll(/(?<![\\\w])image:{1,2}([^\s[\]]+)\[([^\]\n]*)\]/gu)];
+            const candidates=imageMacros(raw.value);
             const m=candidates[index];if(!m||/[="'\\]/.test(m[2]))return;
             const args=m[2]?m[2].split(','):[];
             if(args.length>3)return;
@@ -420,11 +445,12 @@ export function syntaxFrame({headerLine, empty}) {
     function insertAtCaret(kind) {
         if (!Object.hasOwn(insertions,kind) || composing) return;
         if(active?.cellStart!==undefined)finish();
-        const position=active?{block:active.block,start:active.input.selectionStart,end:active.input.selectionEnd}:lastCaret;
+        const position=active?{block:active.block,start:active.input.selectionStart,end:active.input.selectionEnd,needsPosition:active.input.readOnly}:lastCaret;
         let b=position?.block;
         if (!b || !b.el.isConnected) b=groups.at(-1)?.blocks.at(-1);
         if (!b) return;
         const group=b.group;
+        if(position?.needsPosition){if(!active)edit(b,null);return;}
         if (group.literal || group.line===headerLine) {
             // A block inside a title or table cell would change the meaning of nearby source.
             off();
@@ -434,6 +460,11 @@ export function syntaxFrame({headerLine, empty}) {
         }
         const start=Math.min(position?.block===b ? position.start : b.raw.length,b.raw.length);
         const end=Math.min(position?.block===b ? position.end : start,b.raw.length);
+        if(group.kind==='image'&&b.raw.startsWith('image::')&&(start!==end||start!==0&&start!==b.raw.length||start===0&&group.beforeMetadata)){
+            off();const hint=document.createElement('small');hint.setAttribute('role','status');
+            hint.textContent=group.beforeMetadata?'この画像は題名・属性を保持するため、末尾で次の要素を挿入できます。':'画像の先頭か末尾にカーソルを置いて挿入してください。';
+            b.el.append(hint);return;
+        }
         if(!active)edit(b,start);
         const input=active.input;
         off();
@@ -508,7 +539,7 @@ export function syntaxFrame({headerLine, empty}) {
         b.el.append(form);fields[0].focus();fields[0].select();return true;
     }
     function showHelper(){
-        if(!active)return;
+        if(!active||active.input.readOnly)return;
         let {block:b,input}=active;
         if(active.cellStart!==undefined){finish();edit(b,0);input=active.input;}
         off();

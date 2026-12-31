@@ -117,7 +117,7 @@ export function visualMapping(source, live = false) {
             if (!live || !local(n)) return html;
             const line=n.sourceLocation?.lineno-1,original=lines[line];
             if(!/^image::[^\n]+\[.*\]$/u.test(original??''))return html;
-            const id=register({line,part:0,offset:0,prefix:'',original,kind:'image',imagesDir:n.document.getAttribute('imagesdir','')});
+            const id=register({line,part:0,offset:0,prefix:'',original,kind:'image',beforeMetadata:/^(?:\[|\.[^\s.])/.test(lines[line-1]||''),imagesDir:n.document.getAttribute('imagesdir','')});
             return html.replace(/^<div\b/,m=>m+' '+key+'="'+id+'"');
         }
         async convert_listing(n) {
@@ -173,9 +173,10 @@ export function visualMapping(source, live = false) {
                 ? mark(html, /<p\b/, n.sourceLocation?.lineno - 1, false, n) : html;
         }
     }
-    const nodes = new Map();
+    const nodes = new Map(), resolvedImages = new WeakMap();
     return {
         converter: MappedHtml, structure,
+        rememberImage(node,target){resolvedImages.set(node,target);},
         remember(input, output) {
             if(input.hasAttribute(anchorKey)){
                 const loc=anchors.get(Number(input.getAttribute(anchorKey)));if(loc)anchorNodes.set(output,loc);
@@ -198,6 +199,7 @@ export function visualMapping(source, live = false) {
             while(originalWalker.nextNode()){
                 const original=originalWalker.currentNode, clone=cloneWalker.nextNode();
                 if(nodes.has(original))editableNodes.set(clone,nodes.get(original));
+                if(resolvedImages.has(original))clone.dataset.editImageTarget=resolvedImages.get(original);
                 if(anchorNodes.has(original))editableAnchors.set(clone,anchorNodes.get(original));
             }
             const used = new Set(), duplicate = new Set(), result = [];
@@ -208,7 +210,7 @@ export function visualMapping(source, live = false) {
             }
             for (const [node, slot] of editableNodes) {
                 if (duplicate.has(slot.line + ':' + slot.part)) continue;
-                if(live) {node.dataset.liveRaw=slot.prefix+slot.original;if(slot.imagesDir)node.dataset.imagesDir=slot.imagesDir;}
+                if(live) {node.dataset.liveRaw=slot.prefix+slot.original;if(slot.imagesDir)node.dataset.imagesDir=slot.imagesDir;if(slot.beforeMetadata)node.dataset.beforeMetadata='true';}
                 node.dataset.editPart = String(slot.part);
                 node.dataset.editKind = slot.kind;
                 node.dataset.syntaxPrefix = slot.prefix;
@@ -294,7 +296,7 @@ export function mountVisual(frame, html, dotnet, generation) {
                     const prepared=await prepareDocument(raw,false,false,typeof e.data.imagesDir==='string'?e.data.imagesDir:'');
                     const targets=prepared.imageTargets();
                     const images=targets.length?await dotnet.invokeMethodAsync('ReadLiveImages',generation,targets):[];
-                    const parsed=new DOMParser().parseFromString(await prepared.render(images,[]),'text/html');
+                    const parsed=new DOMParser().parseFromString(await prepared.render(images,[],true),'text/html');
                     port1.postMessage({type:'block-html',id,revision,html:parsed.body.innerHTML});
                 }).catch(()=>{ /* Raw text stays visible when the fragment cannot be rendered. */ });
                 return;

@@ -99,6 +99,45 @@ try {
         x.key('z',{ctrlKey:true});check((await x.read())[0].text.includes('|左 |右'),'table resize undo');
         x.input()?.blur();await wait(0);x.ctrl.close();x.f.remove();
     }
+    {
+        const src='Photo image:missing.svg[First] and image:shown.svg[Second] end.';
+        const svg='data:image/svg+xml;base64,'+btoa('<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12"/>');
+        const x=await fixture(src,{'shown.svg':svg});
+        const image=x.at(0).querySelector('img');check(image.alt==='Second'&&x.at(0).querySelectorAll('img').length===1,'missing-image fixture');
+        image.click();const box=x.d.querySelector('.image-options');
+        check(box?.querySelector('[aria-label=参照先]').value==='shown.svg','absent image shifted macro identity');
+        const alt=box.querySelector('[aria-label=代替テキスト]');alt.value='Visible';alt.dispatchEvent(new Event('input',{bubbles:true}));
+        check((await x.read())[0].text===src.replace('Second','Visible'),'edited wrong macro in mixed results');
+        x.ctrl.close();x.f.remove();
+        const y=await fixture('Photo image:shown.svg[Same] image:shown.svg[Same] end.',{'shown.svg':svg});
+        y.at(0).querySelectorAll('img')[1].click();check(!y.d.querySelector('.image-options')&&y.input().readOnly,'ambiguous identical images accepted a guessed index');
+        y.ctrl.close();y.f.remove();
+    }
+    {
+        const src='= T\n:release: version-2026\n\n{release} follows text.';
+        const x=await fixture(src), line=3;
+        function clickChar(offset){
+            const host=x.at(line), value=host.querySelector('p').firstChild, r=x.d.createRange();
+            r.setStart(value,offset);r.collapse(true);const box=r.getBoundingClientRect();
+            host.dispatchEvent(new MouseEvent('click',{clientX:box.x+.1,clientY:box.y+box.height/2,bubbles:true}));
+        }
+        clickChar('version-2026 '.length);
+        check(x.input()?.selectionStart==='{release} '.length&&!x.input().readOnly,'expanded text moved suffix caret');
+        x.type('!');check((await x.read())[0].text==='{release} !follows text.','wrong source changed after attribute expansion');
+        x.key('z',{ctrlKey:true});x.input()?.blur();await wait(0);
+        clickChar(3);check(x.input()?.readOnly,'uncertain caret was treated as literal source');
+        await x.ctrl.insertElement('heading');check((await x.read()).length===0,'unresolved caret accepted top-menu insert');
+        x.ctrl.close();x.f.remove();
+    }
+    for(const [where,op] of [['after','image-blocks'],['before','image-blocks'],['inside',null]]){
+        const x=await fixture('= T\n\nimage::a.svg[Photo]\n\nFollowing');
+        x.focus(2);const input=x.input(),offset=where==='after'?input.value.length:where==='before'?0:3;
+        input.setSelectionRange(offset,offset);await x.ctrl.insertElement('heading');await wait(20);
+        const result=await x.read();
+        if(op){check(result.length===1&&result[0].operation===op&&result[0].text===(where==='before'?'== 見出し\n\nimage::a.svg[Photo]':'image::a.svg[Photo]\n\n== 見出し'),'wrong image boundary '+where);}
+        else check(!result.length&&x.at(2).querySelector('[role=status]'),'mid-macro insertion changed source');
+        x.ctrl.close();x.f.remove();
+    }
     for(const route of ['menu','context']){
         const x=await fixture('= Title\n\nLeftRight\n\nNeighbor');
         x.focus(2);x.input().setSelectionRange(4,4);
