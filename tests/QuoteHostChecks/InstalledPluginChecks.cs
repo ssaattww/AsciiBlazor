@@ -62,10 +62,13 @@ internal static class InstalledPluginChecks
             var services = new ServiceCollection();
             services.AddLogging();
             services.AddSingleton<IErrorBoundaryLogger, BoundaryLogger>();
-            services.AddSingleton<IPluginSecretStore, EmptySecrets>();
+            var store = new EmptySecrets();
+            services.AddSingleton<IPluginSecretStore>(store);
             InstalledQuotePlugins.Register(services, app.FullName);
             using var sp = services.BuildServiceProvider();
             var plugins = sp.GetRequiredService<IReadOnlyList<QuotePlugin>>();
+            if (!store.Removals.SequenceEqual(enabled ? new[] { "github-read-token" } : Array.Empty<string>()))
+                throw new Exception("Legacy cleanup must run only when the GitHub plugin starts.");
             if (plugins.Count != (enabled ? 1 : 0)) throw new Exception("Unexpected number of installed plugins.");
             if (enabled && plugins[0].Source.GetType().Assembly.Location != installed)
                 throw new Exception("Expected source from manually installed DLL.");
@@ -99,6 +102,11 @@ internal static class InstalledPluginChecks
     {
         public Task<string?> GetAsync(string key) => Task.FromResult<string?>(null);
         public Task SetAsync(string key, string value) => throw new NotSupportedException();
-        public void Remove(string key) => throw new NotSupportedException();
+        internal readonly List<string> Removals = [];
+        public void Remove(string key)
+        {
+            Removals.Add(key);
+            throw new NotSupportedException();
+        }
     }
 }

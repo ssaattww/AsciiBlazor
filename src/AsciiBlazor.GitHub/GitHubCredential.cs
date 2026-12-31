@@ -9,8 +9,22 @@ internal sealed class GitHubAccess(string? token, CancellationToken changed = de
     internal CancellationToken Changed { get; } = changed;
 }
 
-internal sealed class GitHubCredential(IPluginSecretStore store)
+internal sealed class GitHubCredential
 {
+    private readonly IPluginSecretStore store;
+
+    public GitHubCredential(IPluginSecretStore store)
+    {
+        this.store = store;
+        // The host resolves this singleton on plugin startup, even without opening Settings.
+        try { store.Remove("github-read-token"); }
+        catch (Exception ex) when (ex is not (OutOfMemoryException or AccessViolationException))
+        {
+            // OS store errors can contain sensitive details. Leave the value for the next startup.
+            System.Diagnostics.Trace.TraceWarning("GitHub の旧共通トークンの削除を次回起動時に再試行します。");
+        }
+    }
+
     private const string Index = "github-owner-index-v1";
     private static string Key(string owner) => "github-owner-token-v1-" + owner;
     private readonly SemaphoreSlim gate = new(1);
