@@ -212,6 +212,13 @@ try {
     Console.WriteLine("PASS: multi-line repeated inline edit and hardbreak retain mixed newlines and neighboring text.");
 }
 {
+    const string original = "\uFEFFNOTE: Same\r\n\r\n Same\nNeighbor";
+    var view = new VisualDocument("", [new(0, "", "Same", 1, 6, "block-text"), new(2, "", "Same", 1, 1, "block-text")], null, 0);
+    var result = ElementSyntax.ApplyLive(original, view, [new(0, "Same!", 1), new(2, "Same?", 1)]);
+    if (result != "\uFEFFNOTE: Same!\r\n\r\n Same?\nNeighbor") throw new InvalidDataException("Block editing changed the prefix, line endings or a neighbor.");
+    Console.WriteLine("PASS: one-line parser-owned block bodies preserve their prefix, BOM, line endings and neighbors.");
+}
+{
     static VisualSlot Item(int line, int? parent, string marker, string text, string? prefix = null, bool continuation = false) =>
         new(line, "", text, Part: 1, Offset: (prefix ?? marker + " ").Length, Kind: "list-text",
             ListPrefix: prefix ?? marker + " ", ListMarker: marker, ListRootLine: 0, ListParentLine: parent, ListHasContinuation: continuation);

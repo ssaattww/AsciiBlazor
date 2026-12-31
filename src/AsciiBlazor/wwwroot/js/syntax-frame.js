@@ -4,7 +4,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
     let localBranchChanged = false;
     let port, active, helper, lastCaret, listRequestFocus, composing = false, pointerTransfer = false, listPending = false, nextId = 0, revision = 0;
     const pending = new Map();
-    const names = {heading:'見出し', paragraph:'段落', cell:'表のセル', quote:'引用本文', item:'項目','list-text':'項目本文', code:'コード',image:'画像',range:'原文'};
+    const names = {heading:'見出し', paragraph:'段落', cell:'表のセル', quote:'引用本文', item:'項目','list-text':'項目本文','block-text':'ブロック本文', code:'コード',image:'画像',range:'原文'};
     const insertions = {table:'表',image:'画像',heading:'見出し',ulist:'箇条書き',olist:'番号付きリスト',code:'コードブロック',quote:'引用'};
     const parts = value => value.match(/^(={1,6} |\* |\. )?(.*)$/su);
     const groupValue = g => g.blocks.filter(b=>b.raw.length && b.raw!==b.placeholder).map(b=>b.raw).join('\n\n');
@@ -389,7 +389,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
         const original=tail?'':(target.dataset.liveRaw ?? target.dataset.syntaxPrefix+target.textContent);
         const g={line:tail?-1:Number(target.dataset.editLine),part:Number(target.dataset.editPart||0),
             original,codeFormat:target.dataset.codeFormat ? JSON.parse(target.dataset.codeFormat) : null,listPrefix:target.dataset.listPrefix||null,paragraphRange:target.dataset.paragraphRange==='true',tableRange:target.dataset.tableRange==='true',kind:target.dataset.editKind,beforeMetadata:target.dataset.beforeMetadata==='true',sourceOnly:target.dataset.sourceOnly==='true',regionLabel:target.getAttribute('aria-label')||'',tableContext:tail?tailTableContext:(target.dataset.tableContext?JSON.parse(target.dataset.tableContext):null),imagesDir:target.dataset.imagesDir||'',tail,joinBefore:target.dataset.joinBefore==='true',blocks:[],anchor:document.createComment('source')};
-        g.literal=['cell','quote','code','range','list-text'].includes(g.kind);
+        g.literal=['cell','quote','code','range','list-text','block-text'].includes(g.kind);
         if(g.kind==='cell'){
             // Keep native table rows/cells and their value-based accessible names.
             g.cell=target.closest('td,th');
@@ -550,7 +550,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
     }
     function rawOffset(b,offset) {
         // list-text already excludes the marker; its first characters are authored text.
-        if(b.group.kind==='list-text')return b.raw===b.el.textContent?offset:null;
+        if(['block-text','list-text'].includes(b.group.kind))return b.raw===b.el.textContent?offset:null;
         const visible=b.el.textContent.replaceAll('\u200b',''), prefix=parts(b.raw)[1]?.length||0, src=b.raw.slice(prefix);
         if(src===visible)return prefix+offset;
         const projected=inlineProjection(b);

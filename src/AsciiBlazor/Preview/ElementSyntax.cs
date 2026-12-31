@@ -226,7 +226,7 @@ internal static class ElementSyntax
         Action<string, VisualTextEdit, int, int, string>? trackReplacement = null)
     {
         var plain = edits.Where(e => e.Operation is null).ToArray();
-        if (plain.Any(e => !view.Slots.Any(s => s.Line == e.Line && s.Part == e.Part && s.Kind is "cell" or "quote" or "list-text")))
+        if (plain.Any(e => !view.Slots.Any(s => s.Line == e.Line && s.Part == e.Part && s.Kind is "cell" or "quote" or "list-text" or "block-text")))
             throw new InvalidDataException("編集位置を確認できません。");
         var result = VisualTextEdits.Apply(source, view.Slots, plain);
         var blocks = edits.Where(e => e.Operation is not null).ToArray();

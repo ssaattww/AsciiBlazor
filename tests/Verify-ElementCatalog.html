@@ -68,6 +68,23 @@ try{
         const host=d.querySelector('[data-live-line="'+(line-1)+'"]');
         if(!host?.querySelector('p')||host.textContent.startsWith('原文'))throw Error('複数行段落の表示から編集できない: '+line);
     }
+    for(const [line,selector] of [[35,'h3'],[112,'td'],[114,'td'],[116,'td'],[118,'td'],[120,'td'],[157,'pre'],[224,'p'],[279,'blockquote']]){
+        const host=d.querySelector('[data-live-line="'+(line-1)+'"]');
+        const rendered=host?.closest(selector)||host?.querySelector(selector);
+        if(!rendered||host.textContent.startsWith('原文'))throw Error('表示本文に編集箇所がない: '+line);
+        (host.querySelector(selector)||host.firstElementChild||host).click();
+        const input=host.querySelector('textarea');
+        const slot=again.slots.find(s=>s.line===line-1);
+        if(!input||input.value!==slot.prefix+slot.original)throw Error('表示本文と原文の対応ずれ: '+line);
+        if(slot.kind==='block-text'){
+            input.setRangeText('追',input.value.length,input.value.length,'end');input.dispatchEvent(new InputEvent('input',{bubbles:true}));
+            const literal=await readEdits(), newSource=[...lines];
+            newSource[line-1]=lines[line-1].slice(0,slot.offset)+slot.original+'追';
+            if(literal.length!==1||literal[0].part!==1||literal[0].text!==slot.original+'追'||!await verifyVisual(newSource.join('\n'),literal,again.slots))
+                throw Error('ブロックの表示本文を編集・再解析できない: '+line);
+        }
+        key(input,'Escape');
+    }
     const paragraph=d.querySelector('[data-live-line="38"]');
     const marked=[...paragraph.querySelectorAll('mark')].find(n=>n.textContent==='一箇所だけ');
     if(!marked)throw Error('カタログの目印がない');

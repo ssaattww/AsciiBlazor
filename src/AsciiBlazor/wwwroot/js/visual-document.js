@@ -99,6 +99,24 @@ export function visualMapping(source, live = false) {
         if (live && node.getAttribute) {slots.get(id).imagesDir=node.document.getAttribute('imagesdir','');slots.get(id).tableContext=context??tableContext(node);}
         return html.replace(tag, match => match + ' ' + key + '="' + id + '"');
     }
+    // The converter chooses the body element; a match must agree at its original
+    // physical line as well. In particular an admonition's generated label is
+    // not a second editable copy of its source, even when its text is identical.
+    function mapLiteralBody(html,n){
+        const line=n.sourceLocation.lineno-1, raw=lines[line];
+        if(typeof raw!=='string'||n.lines?.length!==1)return html;
+        const body=n.lines[0];let select,prefix;
+        if(n.context==='admonition'){select='td.content';prefix=raw.match(/^(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION):[ \t]+/)?.[0];}
+        else if(n.context==='literal'){select='pre';prefix=raw.match(/^[ \t]+/)?.[0];}
+        else if(n.context==='open'&&n.style==='abstract'){select='blockquote';prefix='';}
+        if(!select||prefix===undefined||!body||raw!==prefix+body)return html;
+        const tpl=document.createElement('template');tpl.innerHTML=html;
+        const target=tpl.content.querySelector(select);
+        if(!oneText(target)||![body,'\n'+body+'\n'].includes(target.textContent))return html;
+        const span=document.createElement('span');span.textContent=body;
+        span.setAttribute(key,register({line,count:1,part:1,offset:prefix.length,prefix:'',original:body,kind:'block-text'}));
+        target.replaceChildren(span);return tpl.innerHTML;
+    }
     class MappedHtml extends Html5Converter {
         convert(node,transform=null,options=null) {
             const html=super.convert(node,transform,options);
@@ -106,7 +124,7 @@ export function visualMapping(source, live = false) {
                 ||!['admonition','audio','colist','dlist','example','floating_title','image','listing','literal','stem','olist','open','paragraph','pass','quote','sidebar','table','thematic_break','ulist','verse','video','page_break'].includes(node.context))return html;
             const id=anchors.size;
             anchors.set(id,{line:node.sourceLocation.lineno-1,context:node.context});
-            return Promise.resolve(html).then(value=>value?.replace(/^<[a-z][a-z0-9]*\b/i,m=>m+' '+anchorKey+'="'+id+'"'));
+            return Promise.resolve(html).then(value=>mapLiteralBody(value,node)?.replace(/^<[a-z][a-z0-9]*\b/i,m=>m+' '+anchorKey+'="'+id+'"'));
         }
         async convert_embedded(n) {
             if (n.hasHeader()) {
@@ -122,6 +140,10 @@ export function visualMapping(source, live = false) {
             const html = await super.convert_embedded(n);
             if(live)structure.tailTableContext=tableContext(n);
             return n.hasHeader() ? mark(html, /^<h1\b/, n.header?.sourceLocation?.lineno - 1, true, n,context) : html;
+        }
+        async convert_floating_title(n) {
+            const html=await super.convert_floating_title(n);
+            return live?mark(html, /<h[1-6]\b/, n.sourceLocation?.lineno-1, true, n) : html;
         }
         async convert_section(n) {
             const context=live?tableContext(n):null;
@@ -258,7 +280,7 @@ export function visualMapping(source, live = false) {
                     original:n.lines.join('\n'),paragraphRange:true,tableContext:context,imagesDir:n.document.getAttribute('imagesdir','')});
                 return html.replace(/<p\b/,match=>match+' '+key+'="'+id+'"');
             }
-            return n.lines?.length === 1 && !n.hasTitle()
+            return n.lines?.length === 1 && (live||!n.hasTitle())
                 ? mark(html, /<p\b/, line, false, n,context) : html;
         }
     }

@@ -211,7 +211,7 @@ export async function verifyVisual(source, edits, previous) {
     const before = new Map(previous.map(slot => [key(slot), slot]));
     // List labels exist only in the live parser map. Reproduce that map for their
     // save check; the one-line editor keeps its original literal-only contract.
-    const live = edits.some(edit => before.get(key(edit))?.kind === 'list-text');
+    const live = edits.some(edit => ['block-text','list-text'].includes(before.get(key(edit))?.kind));
     const prepared = await prepareDocument(source, true, live);
     const slots = prepared.editable(live).slots;
     const after = new Map(slots.map(slot => [key(slot), slot]));
