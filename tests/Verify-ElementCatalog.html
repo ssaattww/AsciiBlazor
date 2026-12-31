@@ -51,6 +51,16 @@ try{
         if(actual.length!==parts||actual.some(s=>s.kind!=='list-text')||d.querySelector('[data-live-line="'+(line-1)+'"]')?.closest('ul,ol,dl')==null)
             throw Error('リスト項目が表示位置から編集できない: '+line+' '+JSON.stringify(actual));
     }
+    // The catalog itself must expose the rendered paragraph, not just some editable
+    // source strip covering its line numbers.
+    for(const line of [17,20,39,44]){
+        const host=d.querySelector('[data-live-line="'+(line-1)+'"]');
+        if(!host?.querySelector('p')||host.textContent.startsWith('原文'))throw Error('複数行段落の表示から編集できない: '+line);
+    }
+    const paragraph=d.querySelector('[data-live-line="38"]');
+    paragraph.querySelectorAll('mark')[1].click();
+    if(!paragraph.querySelector('textarea'))throw Error('カタログの強調表示から局所編集を開けない');
+    await readEdits();
     // This is the pre-save check the real FilePreview host uses for literal edits.
     const listEdits=[{line:57,part:1,text:'レンズを確認する'},{line:69,part:1,text:'室温'},{line:69,part:2,text:'摂氏で測る'}];
     const candidate=source.replace('** レンズを拭く','** レンズを確認する').replace('温度:: 摂氏で記録します。','室温:: 摂氏で測る');

@@ -29,7 +29,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
         b.revision=token;
         if (!port || !b.raw || b.group.literal&&b.group.kind!=='range' || b.raw===b.group.original) return;
         pending.set(b.id,{b,raw:b.raw});
-        port.postMessage({type:'render-block', id:b.id, revision:token, raw:b.raw,imagesDir:b.group.imagesDir,tableExpected:b.tableExpected,tableContext:b.tableExpected||b.group.tableRange||/^\[cols=.*\]\n\|===/.test(b.raw)?b.group.tableContext:null});
+        port.postMessage({type:'render-block', id:b.id, revision:token, raw:b.raw,imagesDir:b.group.imagesDir,tableExpected:b.tableExpected,tableContext:b.group.paragraphRange||b.tableExpected||b.group.tableRange||/^\[cols=.*\]\n\|===/.test(b.raw)?b.group.tableContext:null});
     }
     const off = () => { if (helper) { helper.remove(); helper=null; } };
     function label(b) {
@@ -70,7 +70,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
             // Asciidoctor wraps a reparsed paragraph in "<div>\n<p>…</p>\n</div>".
             // Only the two outer layout newlines are absent from the source.
             const shell=tpl.content.firstChild;
-            if(g.kind==='paragraph' && tpl.content.childNodes.length===1 && shell.tagName==='DIV'){
+            if((g.kind==='paragraph'||g.paragraphRange) && tpl.content.childNodes.length===1 && shell.tagName==='DIV'){
                 const [before,paragraph,after]=shell.childNodes;
                 if(shell.childNodes.length===3 && paragraph.tagName==='P' && before.nodeType===Node.TEXT_NODE &&
                     before.data==='\n' && after.nodeType===Node.TEXT_NODE && after.data==='\n'){
@@ -152,7 +152,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
     // Prove the whole surrounding paragraph from its DOM, keeping element identity.
     // Equal-looking repeated tokens are distinguished by position, never a text search.
     function formattedToken(b,target){
-        if(!['heading','paragraph','item'].includes(b.group.kind)||!target)return null;
+        if((!['heading','paragraph','item'].includes(b.group.kind)&&!b.group.paragraphRange)||!target)return null;
         let raw=parts(b.raw)[1]||'', candidate;
         function walk(n){
             if(n.nodeType===Node.TEXT_NODE){raw+=n.data;return true;}
@@ -344,7 +344,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
     function register(target,tail=false) {
         const original=tail?'':(target.dataset.liveRaw ?? target.dataset.syntaxPrefix+target.textContent);
         const g={line:tail?-1:Number(target.dataset.editLine),part:Number(target.dataset.editPart||0),
-            original,tableRange:target.dataset.tableRange==='true',kind:target.dataset.editKind,beforeMetadata:target.dataset.beforeMetadata==='true',sourceOnly:target.dataset.sourceOnly==='true',regionLabel:target.getAttribute('aria-label')||'',tableContext:tail?tailTableContext:(target.dataset.tableContext?JSON.parse(target.dataset.tableContext):null),imagesDir:target.dataset.imagesDir||'',tail,joinBefore:target.dataset.joinBefore==='true',blocks:[],anchor:document.createComment('source')};
+            original,paragraphRange:target.dataset.paragraphRange==='true',tableRange:target.dataset.tableRange==='true',kind:target.dataset.editKind,beforeMetadata:target.dataset.beforeMetadata==='true',sourceOnly:target.dataset.sourceOnly==='true',regionLabel:target.getAttribute('aria-label')||'',tableContext:tail?tailTableContext:(target.dataset.tableContext?JSON.parse(target.dataset.tableContext):null),imagesDir:target.dataset.imagesDir||'',tail,joinBefore:target.dataset.joinBefore==='true',blocks:[],anchor:document.createComment('source')};
         g.literal=['cell','quote','code','range','list-text'].includes(g.kind);
         if(g.kind==='cell'){
             // Keep native table rows/cells and their value-based accessible names.
@@ -491,6 +491,19 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
         if(b.group.kind==='list-text')return b.raw===b.el.textContent?offset:null;
         const visible=b.el.textContent.replaceAll('\u200b',''), prefix=parts(b.raw)[1]?.length||0, src=b.raw.slice(prefix);
         if(src===visible)return prefix+offset;
+        // A rendered explicit line break omits its authored " +". Use the
+        // original source position only when every other character matches.
+        if(b.group.paragraphRange&&b.el.querySelector('br')){
+            const omitted=[...src.matchAll(/ \+(?=\n)/g)].map(m=>m.index);
+            if(omitted.length===b.el.querySelectorAll('br').length&&src.replace(/ \+(?=\n)/g,'')===visible){
+                let index=0,n=0;
+                for(;n<offset&&index<src.length;index++){
+                    if(omitted.includes(index))index++;
+                    else n++;
+                }
+                return prefix+index;
+            }
+        }
         // Only recognize a fully verified sequence of elementary emphasis markers.
         if(src.replace(/[*_`]/g,'')===visible){
             let index=0,n=0;

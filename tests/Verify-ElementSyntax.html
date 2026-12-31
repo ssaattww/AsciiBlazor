@@ -26,6 +26,33 @@ async function fixture(source,assets={}){
 }
 try {
     {
+        const source='= T\r\n\r\n前は *同じ語* を確認。\r\n後は *同じ語* を修正。\r\n\r\n別の段落。 +\r\n明示改行の後。';
+        const x=await fixture(source),paragraph=x.at(2),bold=paragraph?.querySelectorAll('strong');
+        check(x.slots.some(s=>s.line===2&&s.kind==='range'&&s.count===2)&&bold?.length===2,'multi-line paragraph not bound to its rendering');
+        function clickText(node,index){
+            const range=x.d.createRange();range.setStart(node,index);range.collapse(true);
+            const rect=range.getBoundingClientRect();
+            node.parentElement.dispatchEvent(new MouseEvent('click',{bubbles:true,clientX:rect.x+.1,clientY:rect.y+rect.height/2}));
+        }
+        clickText(bold[1].firstChild,1);
+        check(x.input()?.value==='*同じ語*'&&x.input().selectionStart===2&&!x.input().readOnly,'second repeated token caret: '+JSON.stringify([x.input()?.value,x.input()?.selectionStart]));
+        x.type('追');x.input().blur();
+        await until(()=>paragraph.querySelectorAll('strong')[1]?.textContent==='同追じ語','second token did not re-render');
+        check(paragraph.querySelector('strong')?.textContent==='同じ語','first token changed');
+        let edits=await x.read();
+        check(edits.length===1&&edits[0].line===2&&edits[0].operation==='range'&&edits[0].text==='前は *同じ語* を確認。\n後は *同追じ語* を修正。','wrong paragraph source');
+        x.key('z',{ctrlKey:true});check((await x.read()).length===0,'multi-line undo');
+        x.key('y',{ctrlKey:true});check((await x.read())[0].text.includes('*同追じ語*'),'multi-line redo');
+        const hard=x.at(5);check(hard?.querySelector('br'),'hardbreak missing from local paragraph');
+        const walker=x.d.createTreeWalker(hard,NodeFilter.SHOW_TEXT);let n;
+        while(n=walker.nextNode())if(n.data.includes('明示改行の後。'))break;
+        check(n,'hardbreak text missing');clickText(n,n.data.indexOf('明示')+1);
+        check(!x.input()?.readOnly&&x.input()?.selectionStart==='別の段落。 +\n明'.length,'hardbreak caret did not preserve the source break: '+JSON.stringify([x.input()?.value,x.input()?.selectionStart]));
+        x.type('追');edits=await x.read();
+        check(edits.some(e=>e.line===5&&e.text==='別の段落。 +\n明追示改行の後。'),'hardbreak markup changed or lost');
+        x.ctrl.close();x.f.remove();
+    }
+    {
         const x=await fixture('* Parent\n** = Title-like\n** . Bullet-like\n** Text');
         for(const [line,text] of [[1,'= Title-like'],[2,'. Bullet-like']]){
             const el=x.at(line), walker=x.d.createTreeWalker(el,NodeFilter.SHOW_TEXT);

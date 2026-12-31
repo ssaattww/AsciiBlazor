@@ -240,8 +240,17 @@ export function visualMapping(source, live = false) {
                 const tpl=document.createElement('template');tpl.innerHTML=html;
                 if(lines[line]===n.lines[0] && listLabel(tpl.content.querySelector('p'),line,1,0,lines[line]))return tpl.innerHTML;
             }
+            const line=n.sourceLocation?.lineno-1;
+            if(live && local(n) && !n.hasTitle() && n.lines?.length>1 &&
+                n.lines.every((value,i)=>lines[line+i]===value)){
+                // Asciidoctor supplies the block start and physical lines. Bind the entire
+                // paragraph to those exact lines instead of displaying a separate source strip.
+                const id=register({line,part:0,offset:0,prefix:'',kind:'range',count:n.lines.length,
+                    original:n.lines.join('\n'),paragraphRange:true,tableContext:context,imagesDir:n.document.getAttribute('imagesdir','')});
+                return html.replace(/<p\b/,match=>match+' '+key+'="'+id+'"');
+            }
             return n.lines?.length === 1 && !n.hasTitle()
-                ? mark(html, /<p\b/, n.sourceLocation?.lineno - 1, false, n,context) : html;
+                ? mark(html, /<p\b/, line, false, n,context) : html;
         }
     }
     const nodes = new Map(), resolvedImages = new WeakMap();
@@ -290,7 +299,7 @@ export function visualMapping(source, live = false) {
             }
             for (const [node, slot] of editableNodes) {
                 if (duplicate.has(slot.line + ':' + slot.part)) continue;
-                if(live) {node.dataset.liveRaw=slot.prefix+slot.original;if(slot.tableRange)node.dataset.tableRange='true';if(slot.tableContext)node.dataset.tableContext=JSON.stringify(slot.tableContext);if(slot.imagesDir)node.dataset.imagesDir=slot.imagesDir;if(slot.beforeMetadata)node.dataset.beforeMetadata='true';}
+                if(live) {node.dataset.liveRaw=slot.prefix+slot.original;if(slot.tableRange)node.dataset.tableRange='true';if(slot.paragraphRange)node.dataset.paragraphRange='true';if(slot.tableContext)node.dataset.tableContext=JSON.stringify(slot.tableContext);if(slot.imagesDir)node.dataset.imagesDir=slot.imagesDir;if(slot.beforeMetadata)node.dataset.beforeMetadata='true';}
                 node.dataset.editPart = String(slot.part);
                 node.dataset.editKind = slot.kind;
                 node.dataset.syntaxPrefix = slot.prefix;

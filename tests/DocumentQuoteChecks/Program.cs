@@ -199,6 +199,18 @@ try {
 } catch (InvalidDataException) { }
 
 // The same fixtures are exercised by the real renderer in Verify-ElementSyntax.html.
+{
+    const string source = "= T\r\n\r\n前は *同じ語* を確認。\r\n後は *同じ語* を修正。\n\n別の段落。 +\r\n明示改行の後。\r\n";
+    var view = new VisualDocument("", [
+        new(2, "", "前は *同じ語* を確認。\n後は *同じ語* を修正。", Kind: "range", Count: 2),
+        new(5, "", "別の段落。 +\n明示改行の後。", Kind: "range", Count: 2)], 0, 2);
+    var edited = ElementSyntax.ApplyLive(source, view, [
+        new(2, "前は *同じ語* を確認。\n後は *同追じ語* を修正。", Operation: "range"),
+        new(5, "別の段落。 +\n明追示改行の後。", Operation: "range")]);
+    if (edited != source.Replace("後は *同じ語*", "後は *同追じ語*").Replace("明示改行の後。", "明追示改行の後。"))
+        throw new InvalidDataException("Multi-line paragraph changed adjacent source or mixed newlines.");
+    Console.WriteLine("PASS: multi-line repeated inline edit and hardbreak retain mixed newlines and neighboring text.");
+}
 void VerifyLiveList(string source, string expected, params VisualTextEdit[] edits)
 {
     var slots = source.Split('\n').Select((line,i) => (line,i)).Where(x=>x.line.Length>0).Select(x =>
