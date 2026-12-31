@@ -19,6 +19,7 @@
     <Compile Include="../../src/AsciiBlazor/Preview/DocumentEditBuffer.cs" />
     <Compile Include="../../src/AsciiBlazor/Preview/DocumentImages.cs" />
     <Compile Include="../../src/AsciiBlazor/Preview/ElementSyntax.cs" />
+    <Compile Include="../../src/AsciiBlazor/Preview/ListStructure.cs" />
     <Compile Include="../../src/AsciiBlazor/Preview/FolderWorkspace.cs" />
     <Compile Include="../../src/AsciiBlazor/Preview/VisualTextEdit.cs" />
     <Compile Include="../../src/AsciiBlazor/Preview/DocumentExport.cs" />
