@@ -18,6 +18,8 @@ dotnet run --project src/AsciiBlazor/AsciiBlazor.csproj -f net10.0-windows10.0.1
 ```
 
 「ファイル → 文書を開く」から[代表構文の文書例](tests/fixtures/standard/sample.adoc)を選ぶと、見出し・属性を使った強調・リスト・表・C# コードを確認できます。変換にインターネット接続や Node.js のインストールは不要です。
+確認したい要素を選んで試すには、[要素の操作見本](samples/element-catalog/README.md)のフォルダをまとめてコピーし、`element-catalog.adoc` を同じ操作で開きます。表・画像・ローカル引用・コメント・条件分岐などを一つの文書で見比べられます。
+
 
 「ファイル → 文書を開く」でローカルの `.adoc` を選ぶと、文書と同じフォルダや、その配下に置いた SVG（.dio.svg を含む）・PNG・JPEG も表示します。[画像付きの文書例](tests/fixtures/local-images/first/images.adoc)は、隣の `figures/` と一緒に開いてください。
 

@@ -4,7 +4,7 @@ $edge = Join-Path ${env:ProgramFiles(x86)} 'Microsoft/Edge/Application/msedge.ex
 
 # The browser is launched in a unique profile and only its own DevTools port is used.
 # Poll the actual output element rather than racing --dump-dom against module evaluation.
-$fixtures = @('Verify-FilePreview.html', 'Verify-VisualEditing.html', 'Verify-ElementSyntax.html', 'Verify-LocalImages.html', 'Verify-Quotes.html')
+$fixtures = @('Verify-FilePreview.html', 'Verify-ElementCatalog.html', 'Verify-VisualEditing.html', 'Verify-ElementSyntax.html', 'Verify-LocalImages.html', 'Verify-Quotes.html')
 if ($ExportedHtml) { $fixtures += $ExportedHtml }
 foreach ($fixture in $fixtures) {
     $profile = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString('N'))
