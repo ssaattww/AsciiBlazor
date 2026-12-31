@@ -1,21 +1,6 @@
 ﻿# Called from Verify-WindowsApp.ps1 after the app has opened in its isolated profile.
 param([IntPtr]$AppHandle, [string]$ExportEvidencePath, [switch]$PluginUnavailable)
 
-function Send-OwnedMenuKey([string]$Key) {
-    $focus = [AppSmokeInput]::ForegroundFocus()
-    if ($focus -eq [IntPtr]::Zero -or [AppSmokeInput]::GetForegroundWindow() -ne $AppHandle) {
-        throw "No keyboard focus inside the foreground test app (key=$Key)."
-    }
-    [uint32]$owner = 0
-    $null = [AppSmokeInput]::GetWindowThreadProcessId($focus, [ref]$owner)
-    $owned = @($process.Id) + @(Get-CimInstance Win32_Process -Filter "Name = 'msedgewebview2.exe'" |
-        Where-Object { $_.CommandLine -like "*$userData*" } | ForEach-Object { $_.ProcessId })
-    if ($owner -notin $owned -or ($focus -ne $AppHandle -and -not [AppSmokeInput]::IsChild($AppHandle, $focus)) -or
-        [AppSmokeInput]::GetForegroundWindow() -ne $AppHandle -or [AppSmokeInput]::ForegroundFocus() -ne $focus) {
-        throw "Keyboard target is outside the owned test window (key=$Key hwnd=$focus pid=$owner)."
-    }
-    [System.Windows.Forms.SendKeys]::SendWait($Key)
-}
 function Get-OwnedOpenDialog {
     $root = [System.Windows.Automation.AutomationElement]::FromHandle($AppHandle)
     if ($root.Current.ProcessId -ne $process.Id -or $root.Current.NativeWindowHandle -ne $AppHandle.ToInt64()) {
@@ -462,7 +447,6 @@ try {
     Click-VisibleButton (Wait-Until -Description 'Open GitHub source panel' -Condition { Get-PickerItem 'GitHub からコードを引用' })
     $edit = Wait-Until -Description 'GitHub URL field' -Condition { Get-PickerItem 'GitHub ファイル URL' $true }
     $link = 'https://github.com/ssaattww/AsciiBlazor/blob/main/src/AsciiBlazor/MainPage.xaml.cs#L7'
-    Add-Type -AssemblyName System.Windows.Forms
     # The WebView2 edit has HWND=0 and appears in two UIA trees on Windows CI.
     # Activate/click only the scoped field using the same native ownership checks
     # as the other controls. WebView focus is asynchronous; verify it before Ctrl+V.
