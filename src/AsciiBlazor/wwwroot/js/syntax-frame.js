@@ -51,6 +51,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
     function paint(b) {
         paintContent(b);
         const table=localTable(b);
+        b.el.classList.toggle('editable-table',!!table);
         if(table){
             for(const row of table.rows)for(const cell of row.cells){
                 cell.tabIndex=0;cell.setAttribute('aria-label',cellName(cell,cell.textContent.trim()));
@@ -149,7 +150,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
         cell.replaceChildren(input,warning);active={block:b,input,initial:original,cellStart:start,cellWarning:warning};
         let accepted=value;
         const unsafe=text=>/[\\|\r\n]/.test(text||'');
-        const explain=()=>{warning.textContent='区切りやバックスラッシュは「AsciiDoc構文を編集」で入力してください。';warning.hidden=false;};
+        const explain=()=>{warning.textContent='区切りやバックスラッシュは表の余白をクリックし、表全体の原文で入力してください。';warning.hidden=false;};
         const save=()=>{
             if(unsafe(input.value)){
                 if(!composing){const caret=input.selectionStart;input.value=accepted;input.setSelectionRange(caret,caret);explain();}
@@ -283,14 +284,31 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
     function hoverBoundary(b,e){
         if(boundary?.button.contains(e.target))return;
         if(helper||composing||e.buttons){clearBoundary();return;}
-        const cell=e.target.closest('th,td'),table=cell?.closest('table');
-        if(!cell||table!==localTable(b)){clearBoundary();return;}
+        const table=localTable(b);
+        if(!table){clearBoundary();return;}
+        let cell=e.target.closest('th,td');
+        if(!cell){
+            // A collapsed border or the outer gutter can hit the table/block, not a cell.
+            const first=table.rows[0]?.cells[0],last=table.rows[table.rows.length-1]?.lastElementChild;
+            if(!first||!last){clearBoundary();return;}
+            const a=first.getBoundingClientRect(),z=last.getBoundingClientRect(),x=e.clientX,y=e.clientY;
+            if(x<a.left-6||x>z.right+6||y<a.top-6||y>z.bottom+6){clearBoundary();return;}
+            cell=document.elementFromPoint(Math.min(z.right-1,Math.max(a.left+1,x)),
+                Math.min(z.bottom-1,Math.max(a.top+1,y)))?.closest('th,td');
+        }
+        if(cell?.closest('table')!==table){clearBoundary();return;}
         const rect=cell.getBoundingClientRect(),ri=cell.parentElement.rowIndex,ci=cell.cellIndex;
         const tops=[[Math.abs(e.clientY-rect.top),'row',ri,rect.top],[Math.abs(e.clientY-rect.bottom),'row',ri+1,rect.bottom],
             [Math.abs(e.clientX-rect.left),'column',ci,rect.left],[Math.abs(e.clientX-rect.right),'column',ci+1,rect.right]];
         const [dist,axis,at,edge]=tops.sort((a,z)=>a[0]-z[0])[0];
         if(dist>Math.min(6,(axis==='row'?rect.height:rect.width)/4)){clearBoundary();return;}
-        if(boundary?.block===b&&boundary.cell===cell&&boundary.axis===axis&&boundary.at===at)return;
+        if(boundary?.block===b&&boundary.button.isConnected&&boundary.axis===axis&&boundary.at===at&&boundary.cell===cell){
+            // Follow the pointer along the same edge rather than leaving the + at its entry point.
+            const box=b.el.getBoundingClientRect();
+            if(axis==='row')boundary.button.style.left=e.clientX-box.left+'px';
+            else boundary.button.style.top=e.clientY-box.top+'px';
+            return;
+        }
         clearBoundary();if(!tableGrid(b.raw,table)?.can(axis,at,false))return;
         const box=b.el.getBoundingClientRect(),button=document.createElement('button');
         button.type='button';button.className='table-boundary';button.textContent='＋';
@@ -314,15 +332,16 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
             const btn=document.createElement('button');btn.type='button';btn.textContent=name;btn.disabled=!enabled;
             btn.addEventListener('click',event=>{event.stopPropagation();run();});menu.append(btn);
         };
-        action('AsciiDoc構文を編集',()=>{off();edit(b,0);});
         if(grid?.layout&&cell){
             action(ri===0&&grid.head?'見出し行を保持':(ri+1)+' 行目を削除',
                 ()=>tableChange(b,table,'row',ri,true),grid.can('row',ri,true));
             action((ci+1)+' 列目を削除',()=>tableChange(b,table,'column',ci,true),grid.can('column',ci,true));
-        }
+        }else if(!grid?.layout){
+            action('AsciiDoc構文を編集',()=>{off();edit(b,0);});
+        }else{off();return;}
         menu.addEventListener('keydown',event=>{if(event.key==='Escape'){event.preventDefault();off();anchor.focus();}});
         menu.addEventListener('focusout',()=>queueMicrotask(()=>{if(helper===menu&&!pointerTransfer&&!menu.contains(document.activeElement))off();}));
-        b.el.append(menu);menu.firstElementChild.focus({preventScroll:true});
+        b.el.append(menu);menu.tabIndex=-1;(menu.querySelector('button:enabled')??menu).focus({preventScroll:true});
     }
 
     function add(g,raw,at,state=null) {
