@@ -7,13 +7,13 @@ import {mountVisual} from '../src/AsciiBlazor/wwwroot/js/visual-document.js';
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
 function check(value,msg){if(!value)throw Error(msg);}
 async function until(test,msg){for(let i=0;i<200;i++){if(test())return;await wait(10);}throw Error(msg);}
-async function fixture(source){
+async function fixture(source,assets={}){
     const view=await prepareDocument(source,true,true);
-    const plain=await view.render([],['External']);
+    const plain=await view.render(view.imageTargets().map(t=>assets[t]),['External']);
     check(!plain.includes('live-block')&&!plain.includes('data-live-raw'),'export contains editor');
     const {html,slots}=view.editable(true), f=document.createElement('iframe');
     f.allow='focus-without-user-activation *';f.style='width:800px;height:450px';f.sandbox.add('allow-scripts','allow-same-origin');document.body.append(f);
-    const calls=[];const ctrl=mountVisual(f,html,{invokeMethodAsync:async(method,...args)=>calls.push([method,...args])},1);
+    const calls=[];const ctrl=mountVisual(f,html,{invokeMethodAsync:async(method,...args)=>method==='ReadLiveImages'?args[1].map(t=>assets[t]):calls.push([method,...args])},1);
     await ctrl.read();ctrl.resume();const d=f.contentDocument;
     await until(()=>!d.body.inert,'locked at startup');
     const at=(line,n=0)=>d.querySelectorAll('[data-live-line="'+line+'"]')[n];
@@ -25,6 +25,29 @@ async function fixture(source){
     return {d,ctrl,at,key,input,type,focus,read,slots,f,calls};
 }
 try {
+    {
+        const svg='data:image/svg+xml;base64,'+btoa('<svg xmlns="http://www.w3.org/2000/svg" width="16" height="8"/>');
+        const assets={'fig/a.svg':svg,'fig/b.svg':svg};
+        const source='= 画像\n:imagesdir: fig\n\n.観測窓\nimage::a.svg[一枚目,24,12]\n\n手前 image:a.svg[左] と image:b.svg[右] 奥';
+        const x=await fixture(source,assets);
+        async function clickImage(line,index){
+            const parent=x.at(line);check(parent,'no image slot '+line);const img=parent.querySelectorAll('img')[index];
+            check(img,'no rendered image '+line);img.click();await wait(0);return parent.querySelector('fieldset');
+        }
+        let box=await clickImage(4,0);check(box,'no block image helper');
+        function field(label,v){
+            const el=box.querySelector('[aria-label="'+label+'"]');el.focus();el.value=v;el.dispatchEvent(new Event('input',{bubbles:true}));
+        }
+        field('参照先','b.svg');field('代替テキスト','改訂窓');field('表示幅','80');field('表示高さ','40');
+        box.querySelector('[aria-label="表示高さ"]').blur();
+        await until(()=>x.at(4).querySelector('img')?.alt==='改訂窓'&&x.at(4).querySelector('img').width===80,'image repaint');
+        box=await clickImage(6,1);check(box,'no inline image helper');field('代替テキスト','右だけ');box.querySelector('[aria-label="代替テキスト"]').blur();
+        try { await until(()=>x.at(6).querySelectorAll('img')[1]?.alt==='右だけ','inline image repaint'); }catch(e){throw Error(e.message+' '+x.at(6).outerHTML.slice(0,1600)+' '+JSON.stringify(await x.read()));}
+        const changed=await x.read();
+        check(changed.find(e=>e.line===4)?.text==='image::b.svg[改訂窓,80,40]','block image save');
+        check(changed.find(e=>e.line===6)?.text==='手前 image:a.svg[左] と image:b.svg[右だけ] 奥','wrong inline image saved');
+        x.ctrl.close();x.f.remove();
+    }
     for(const route of ['menu','context']){
         const x=await fixture('= Title\n\nLeftRight\n\nNeighbor');
         x.focus(2);x.input().setSelectionRange(4,4);

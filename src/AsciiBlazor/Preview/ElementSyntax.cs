@@ -29,6 +29,19 @@ internal static class ElementSyntax
         int start, end;
         switch (edit.Operation)
         {
+            case "image":
+            {
+                var image = slots.SingleOrDefault(s => s.Line == edit.Line && s.Kind == "image");
+                if (!raw.StartsWith("image::", StringComparison.Ordinal) || !raw.EndsWith(']') || raw.Contains('\r') || raw.Contains('\n'))
+                    throw new InvalidDataException("ブロック画像は image::参照先[説明] の一行で指定してください。");
+                if (image is null) throw new InvalidDataException("画像の位置をもう一度選んでください。");
+                start = LineOffset(image.Line);
+                end = source.IndexOfAny(['\r', '\n'], start);
+                if (end < 0) end = source.Length;
+                if (!source.AsSpan(start, end - start).SequenceEqual(image.Original))
+                    throw new InvalidDataException("画像の元の行が変わりました。");
+                return source[..start] + raw + source[end..];
+            }
             case "code":
             {
                 var code = slots.SingleOrDefault(s => s.Line == edit.Line && s.Kind == "code");
@@ -172,7 +185,7 @@ internal static class ElementSyntax
         var result = VisualTextEdits.Apply(source, view.Slots, plain);
         var blocks = edits.Where(e => e.Operation is not null).ToArray();
         if (blocks.GroupBy(e => e.Line).Any(g => g.Count() != 1) ||
-            blocks.Any(e => e.Part != 0 || !(e.Operation == "end" && e.Line == -1 || e.Operation is ("replace" or "code" or "join") && e.Line >= 0)))
+            blocks.Any(e => e.Part != 0 || !(e.Operation == "end" && e.Line == -1 || e.Operation is ("replace" or "code" or "join" or "image") && e.Line >= 0)))
             throw new InvalidDataException("編集位置を確認できません。");
         var byLine = blocks.ToDictionary(e => e.Line);
         foreach (var edit in blocks.OrderByDescending(e => e.Operation == "end" ? int.MaxValue : e.Line))

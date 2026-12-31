@@ -62,6 +62,7 @@ export function visualMapping(source, live = false) {
         if ((!live || quote) && !allowed.test(original) || !original || original.endsWith(' ') || /^\d+\. /.test(original)) return html;
         const id = register({ line: index, prefix, original, part: 0, offset: 0,
             kind: quote ? 'quote' : heading ? 'heading' : 'paragraph' });
+        if (live && node.getAttribute) slots.get(id).imagesDir=node.document.getAttribute('imagesdir','');
         return html.replace(tag, match => match + ' ' + key + '="' + id + '"');
     }
     class MappedHtml extends Html5Converter {
@@ -98,6 +99,14 @@ export function visualMapping(source, live = false) {
                 target.setAttribute(key,register({line,prefix,original,kind:'item',part:0,offset:0}));
             }
             return tpl.innerHTML;
+        }
+        async convert_image(n) {
+            const html=await super.convert_image(n);
+            if (!live || !local(n)) return html;
+            const line=n.sourceLocation?.lineno-1,original=lines[line];
+            if(!/^image::[^\n]+\[.*\]$/u.test(original??''))return html;
+            const id=register({line,part:0,offset:0,prefix:'',original,kind:'image',imagesDir:n.document.getAttribute('imagesdir','')});
+            return html.replace(/^<div\b/,m=>m+' '+key+'="'+id+'"');
         }
         async convert_listing(n) {
             const html=await super.convert_listing(n);
@@ -147,7 +156,9 @@ export function visualMapping(source, live = false) {
         remember(input, output) {
             if (!input.hasAttribute(key)) return;
             const slot = slots.get(Number(input.getAttribute(key)));
-            if (slot && input.childNodes.length === 1 && input.firstChild.nodeType === Node.TEXT_NODE &&
+            if(live && slot?.kind==='image')nodes.set(output,slot);
+            else if(live && slot?.kind==='paragraph' && input.querySelector('img') && !/^include::/.test(slot.original))nodes.set(output,slot);
+            else if (slot && input.childNodes.length === 1 && input.firstChild.nodeType === Node.TEXT_NODE &&
                 input.textContent === slot.original) nodes.set(output, slot);
             else if(live && slot && ['paragraph','heading'].includes(slot.kind) && input.childNodes.length &&
                 [...input.querySelectorAll('*')].every(n=>['STRONG','EM','CODE'].includes(n.tagName)) &&
@@ -162,7 +173,7 @@ export function visualMapping(source, live = false) {
             }
             for (const [node, slot] of nodes) {
                 if (duplicate.has(slot.line + ':' + slot.part)) continue;
-                if(live) node.dataset.liveRaw=slot.prefix+slot.original;
+                if(live) {node.dataset.liveRaw=slot.prefix+slot.original;if(slot.imagesDir)node.dataset.imagesDir=slot.imagesDir;}
                 node.dataset.editPart = String(slot.part);
                 node.dataset.editKind = slot.kind;
                 node.dataset.syntaxPrefix = slot.prefix;
@@ -240,12 +251,14 @@ export function mountVisual(frame, html, dotnet, generation) {
     const ready = new Promise((resolve) => {
         port1.onmessage = e => {
             if (e.data?.type === 'render-block') {
-                // This preview resolves no images, includes or credentials. Reuse the production sanitizer.
+                // Only local images are eligible; include and credential providers are never called.
                 const {id,revision,raw}=e.data;
                 if (typeof raw!=='string' || !Number.isSafeInteger(id) || !Number.isSafeInteger(revision)) return;
                 import('./file-preview.js').then(async ({prepareDocument})=>{
-                    const prepared=await prepareDocument(raw);
-                    const parsed=new DOMParser().parseFromString(await prepared.render([],[]),'text/html');
+                    const prepared=await prepareDocument(raw,false,false,typeof e.data.imagesDir==='string'?e.data.imagesDir:'');
+                    const targets=prepared.imageTargets();
+                    const images=targets.length?await dotnet.invokeMethodAsync('ReadLiveImages',generation,targets):[];
+                    const parsed=new DOMParser().parseFromString(await prepared.render(images,[]),'text/html');
                     port1.postMessage({type:'block-html',id,revision,html:parsed.body.innerHTML});
                 }).catch(()=>{ /* Raw text stays visible when the fragment cannot be rendered. */ });
                 return;
