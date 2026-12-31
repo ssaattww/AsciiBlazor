@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="ja"><meta charset="utf-8"><title>通常の文書として開く要素見本</title>
+<body><output>RUNNING</output><script type="module">
+import { prepareDocument } from '../src/AsciiBlazor/wwwroot/js/file-preview.js';
+const out=document.querySelector('output');
+try{
+    const dir='../samples/element-catalog/';
+    const read=async file=>{const response=await fetch(dir+file);if(!response.ok&&response.status!==0)throw Error(file);return response.text()};
+    const doc=await prepareDocument(await read('element-catalog.adoc'),true,true);
+    const images=doc.imageTargets();
+    if(images.join('|')!=='assets/window.svg|assets/window.svg')throw Error('画像の参照先: '+images.join('|'));
+    const targets=doc.quoteTargets();
+    if(targets.length!==1||targets[0].target!=='assets/Reading.cs'||targets[0].selector!=='tag'||targets[0].value!=='sample')throw Error('コードの引用範囲');
+    const snippet=(await read(targets[0].target)).split('// tag::sample[]\n')[1].split('\n// end::sample[]')[0];
+    const data='data:image/svg+xml;base64,'+btoa(await read(images[0]));
+    const html=await doc.render(images.map(()=>data),[snippet]);
+    const preview=new DOMParser().parseFromString(html,'text/html');
+    if(preview.querySelector('h1')?.textContent!=='AsciiDoc 操作見本：観測ノート'||preview.images.length!==2||
+       preview.images[0].width!==160||preview.images[1].width!==48||
+       ![...preview.querySelectorAll('code')].some(el=>el.textContent===snippet)||
+       preview.body.textContent.includes('引用範囲の外です。')||
+       !preview.body.textContent.includes('条件が真のときの段落です。')||preview.body.textContent.includes('条件が偽のときにだけ見える段落です。')||
+       preview.querySelectorAll('table').length<5)throw Error('要素・ローカル素材の再現');
+    if(!doc.editable(true).slots.length)throw Error('編集モードに切替');
+    out.textContent='PASS';
+}catch(e){out.textContent='FAIL: '+e.message}
+</script></body></html>
