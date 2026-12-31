@@ -19,10 +19,10 @@ internal sealed partial class GitHubQuotes
         var owner = Uri.EscapeDataString(parts[0]);
         if (parts.Length == 2)
         {
-            var name = await JsonAsync($"repos/{owner}/{Uri.EscapeDataString(parts[1])}", root => Repository(root));
+            var name = await JsonAsync($"repos/{owner}/{Uri.EscapeDataString(parts[1])}", root => Repository(root, parts[0]));
             return new([name], false);
         }
-        return await ListAsync($"users/{owner}/repos", page, Repository);
+        return await ListAsync($"users/{owner}/repos", page, item => Repository(item, parts[0]));
     }
 
     internal Task<Page<Revision>> RevisionsAsync(string repository, bool tags, int page) =>
@@ -64,7 +64,12 @@ internal sealed partial class GitHubQuotes
 
     private static bool ValidRepoPart(string value) => ValidSegment(value) && RepoPart().IsMatch(value);
 
-    private static string Repository(JsonElement item) => Repo(item.GetProperty("full_name").GetString() ?? "");
+    private static string Repository(JsonElement item, string owner)
+    {
+        var full = Repo(item.GetProperty("full_name").GetString() ?? "");
+        if (!full.Split('/')[0].Equals(owner, StringComparison.OrdinalIgnoreCase)) throw InvalidContent();
+        return full;
+    }
 
     private static string Repo(string name)
     {
@@ -85,15 +90,20 @@ internal sealed partial class GitHubQuotes
 
     private async Task<T> JsonAsync<T>(string route, Func<JsonElement, T> parse)
     {
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
-        using var request = ApiRequest(route, "application/vnd.github+json", readToken is null ? null : await readToken());
+        // Only internally built /repos/{owner}/... or /users/{owner}/repos routes enter here.
+        var access = await AccessAsync(route.Split('/')[1]);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(access.Changed);
+        timeout.CancelAfter(TimeSpan.FromSeconds(20));
+        using var request = ApiRequest(route, "application/vnd.github+json", access.Token);
         using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
         Check(response);
         var body = await LimitedAsync(response, 4 * 1024 * 1024, timeout.Token);
         try
         {
             using var json = JsonDocument.Parse(body);
-            return parse(json.RootElement);
+            var value = parse(json.RootElement);
+            timeout.Token.ThrowIfCancellationRequested();
+            return value;
         }
         catch (Exception ex) when (ex is JsonException or InvalidOperationException or KeyNotFoundException)
         { throw InvalidContent(); }

@@ -31,10 +31,13 @@ else if (choosing)
     [Parameter, EditorRequired] public string Html { get; set; } = "";
     [Parameter] public bool RequiresWarning { get; set; }
     [Parameter] public bool Disabled { get; set; }
+    [Parameter] public Func<bool>? CanSave { get; set; }
     [Parameter] public bool ShowLauncher { get; set; } = true;
     private string destination = "";
     private string? status;
     private bool choosing, overwrite, saving;
+
+    internal bool IsSaving => saving;
 
     internal void Begin()
     {
@@ -47,7 +50,7 @@ else if (choosing)
 
     private async Task SaveAsync()
     {
-        if (saving || Disabled || !choosing) return;
+        if (saving || Disabled || !choosing || CanSave?.Invoke() == false) return;
         saving = true;
         try
         {

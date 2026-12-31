@@ -1,49 +1,59 @@
-@using AsciiBlazor.Plugins.GitHub
 @inject GitHubCredential Credential
-
 <button type="button" aria-expanded="@open.ToString().ToLowerInvariant()" @onclick="ToggleAsync" disabled="@busy">GitHub 認証設定</button>
 @if (open)
 {
     <section aria-label="GitHub 認証設定">
-        <p>引用元のリポジトリに「Contents: Read-only」のアクセス権があるトークンを使用してください。</p>
+        <p>個人またはOrganizationごとに Contents の読み取り権限を持つトークンを登録します。classic PATも指定したOwnerだけに使います。</p>
+        <label>Owner <input aria-label="Owner" @bind="owner" @bind:event="oninput" @bind:after="ClearSecret" autocomplete="off" spellcheck="false" disabled="@busy" /></label>
         <label>新しいアクセストークン
-            <input @key="inputVersion" type="password" autocomplete="off" spellcheck="false" disabled="@busy"
-                   @oninput="e => input = e.Value?.ToString() ?? string.Empty" />
+            <input aria-label="新しいアクセストークン" @key="inputVersion" type="password" autocomplete="off" spellcheck="false" disabled="@(busy || owner.Trim().Length == 0)"
+                @oninput="e => input = e.Value?.ToString() ?? string.Empty" />
         </label>
-        <button type="button" @onclick="StoreAsync" disabled="@(busy || input.Length == 0)">トークンを保存</button>
-        <button type="button" @onclick="DeleteAsync" disabled="@busy">トークンを削除</button>
+        <button type="button" @onclick="StoreAsync" disabled="@(busy || input.Length == 0 || owner.Trim().Length == 0)">トークンを保存</button>
+        @if (owners.Length == 0) { <p>未登録</p> }
+        <ul>
+        @foreach (var name in owners)
+        {
+            <li @key="name"><span>@(name + "：登録済み")</span>
+                <button type="button" disabled="@busy" @onclick="() => Select(name)">@(name + " を変更")</button>
+                <button type="button" disabled="@busy" @onclick="() => DeleteAsync(name)">@(name + " を削除")</button>
+            </li>
+        }
+        </ul>
         <p role="status">@status</p>
     </section>
 }
 
 @code {
+    [CascadingParameter(Name="ApplyQuoteSettings")] public Func<Func<Task>, Task>? ApplySettings { get; set; }
     private bool open, busy;
     private int inputVersion;
-    private string input = "", status = "";
+    private string input = "", owner = "", status = "";
+    private string[] owners = [];
 
+    private void ClearSecret() { if (input.Length != 0) inputVersion++; input = ""; status = ""; }
+    private void Select(string name) { owner = name; ClearSecret(); }
     private async Task ToggleAsync()
     {
-        open = !open;
-        input = "";
-        if (open) await UpdateAsync(async () => (await Credential.LoadAsync()) is null ? "未登録" : "登録済み");
+        open = !open; owner = ""; ClearSecret();
+        if (open) await UpdateAsync(null);
     }
-
-    private Task StoreAsync() => UpdateAsync(async () =>
-    {
-        await Credential.SetAsync(input);
-        return "登録済み";
-    });
-
-    private Task DeleteAsync() => UpdateAsync(async () =>
-    {
-        Credential.Remove();
-        return (await Credential.LoadAsync()) is null ? "未登録" : "削除できませんでした。";
-    });
-
-    private async Task UpdateAsync(Func<Task<string>> action)
+    private Task StoreAsync() => UpdateAsync(() => Credential.SetAsync(owner, input));
+    private Task DeleteAsync(string name) => UpdateAsync(() => Credential.RemoveAsync(name));
+    private async Task UpdateAsync(Func<Task>? action)
     {
         busy = true;
-        try { status = await action(); }
+        try
+        {
+            if (action is not null)
+            {
+                if (ApplySettings is null) throw new InvalidDataException("引用元の設定画面を開き直してください。");
+                await ApplySettings(action);
+                owner = "";
+                ClearSecret();
+            }
+            owners = await Credential.OwnersAsync();
+        }
         catch (InvalidDataException ex) { status = ex.Message; }
         finally { input = ""; inputVersion++; busy = false; }
     }

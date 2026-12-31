@@ -13,7 +13,7 @@ internal static class PrivateGitHubScenarios
     internal static async Task<(string Excerpt, bool Warning)> ReadFixtureAsync()
     {
         using var client = new HttpClient(new PrivateContent());
-        var api = new GitHubQuotes(client, () => Task.FromResult<string?>(Active));
+        var api = new GitHubQuotes(client, owner => Task.FromResult(new GitHubAccess(owner == "example" ? Active : null)));
         var doc = new DocumentQuotes("unused", api);
         var excerpt = await doc.ReadAsync(await api.PinAsync(Link, ""));
         Require(excerpt == "<sample>" && !excerpt.Contains(Active));
@@ -25,7 +25,7 @@ internal static class PrivateGitHubScenarios
         var stub = new PrivateContent();
         using var client = new HttpClient(stub);
         string? saved = Active;
-        var api = new GitHubQuotes(client, () => Task.FromResult<string?>(saved));
+        var api = new GitHubQuotes(client, owner => Task.FromResult(new GitHubAccess(owner == "example" ? saved : null)));
         var view = new DocumentQuotes("unused", api);
         var quote = await api.PinAsync(Link, "");
         Require(quote.Target == $"https://raw.githubusercontent.com/example/limited/{A}/folder/source.cs");

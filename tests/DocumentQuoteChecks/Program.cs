@@ -43,6 +43,7 @@ await GitHubScenarios.RunAsync();
 await PluginScenarios.RunAsync(Path.Combine(fixtures, "a/docs/sample.adoc"));
 
 await BrowserScenarios.RunAsync();
+await OwnerCredentialScenarios.RunAsync();
 await SourceEditScenarios.RunAsync();
 
 var exportDirectory = Directory.CreateTempSubdirectory("AsciiBlazor-Html-");

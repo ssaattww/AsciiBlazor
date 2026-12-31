@@ -22,5 +22,6 @@
 | TASK-016 | P05 | 選択要素の構文を直接・GUIで変更し、要素を追加して保存できる | [実装・Windows検証](../reports/issue-32-element-syntax.md) |
 | TASK-017 | P05 | [Issue #34](https://github.com/ssaattww/AsciiBlazor/issues/34)：クリックした文字位置で編集、Enter で段落分割、現在位置で見出し追加、フォーカス移動、取消・やり直し、保存再読込。IME と未編集範囲も確認 | [完了（実OSの日本語IME未検証）](../reports/issue-34-live-editing.md) |
 | TASK-018 | P08 | [Issue #17](https://github.com/ssaattww/AsciiBlazor/issues/17)：外部引用プラグインDLLを追加・無効化・再導入し、GitHub 機能を個別に配布できる | [検証記録](../reports/issue-17-installed-quote-plugins.md) |
+| TASK-019 | P03 | [Issue #46](https://github.com/ssaattww/AsciiBlazor/issues/46)：GitHubの引用にOwner別の資格情報を使用する | [検証記録](../reports/issue-46-owner-credentials.md) |
 
 検証・レビューの結果は reports/ に記録する。技術要件を守り、各作業の具体的な実装方式は対応範囲に合わせて決める。

@@ -9,12 +9,15 @@ using AsciiBlazor.Preview;
 namespace AsciiBlazor.Plugins.GitHub;
 
 /// <summary>GitHub のファイル URL を固定し、指定コミットからコードを取得します。</summary>
-internal sealed partial class GitHubQuotes(HttpClient client, Func<Task<string?>>? readToken = null) : IQuoteSource
+internal sealed partial class GitHubQuotes(HttpClient client, Func<string, Task<GitHubAccess>>? readAccess = null) : IQuoteSource
 {
-    internal static GitHubQuotes Create(Func<Task<string?>>? readToken = null) => new(new HttpClient(new HttpClientHandler
+    internal static GitHubQuotes Create(Func<string, Task<GitHubAccess>>? readAccess = null) => new(new HttpClient(new HttpClientHandler
     {
         AllowAutoRedirect = false, UseCookies = false, UseDefaultCredentials = false
-    }), readToken);
+    }), readAccess);
+
+    private Task<GitHubAccess> AccessAsync(string owner) => readAccess is null ?
+        Task.FromResult(new GitHubAccess(null)) : readAccess(owner);
 
     public bool Handles(Uri target) => OnHost(target, "raw.githubusercontent.com");
 
@@ -43,17 +46,19 @@ internal sealed partial class GitHubQuotes(HttpClient client, Func<Task<string?>
     // URL ではブランチ名にもファイル名にも / が入る。最も長く一致した参照を使用する。
     private async Task<(string Sha, int FileStart)> ResolveAsync(string repo, string[] parts)
     {
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(25));
-        var token = readToken is null ? null : await readToken();
+        var access = await AccessAsync(parts[0]);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(access.Changed);
+        timeout.CancelAfter(TimeSpan.FromSeconds(25));
         for (var split = parts.Length - 1; split >= 4; split--)
         {
             var name = Uri.EscapeDataString(string.Join("/", parts[3..split]));
-            using var request = ApiRequest($"repos/{repo}/commits/{name}", "application/vnd.github.sha", token);
+            using var request = ApiRequest($"repos/{repo}/commits/{name}", "application/vnd.github.sha", access.Token);
             using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
             if (response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.UnprocessableEntity) continue;
             Check(response);
             var sha = Encoding.ASCII.GetString(await LimitedAsync(response, 80, timeout.Token)).Trim();
             if (!Sha().IsMatch(sha)) throw new InvalidDataException("GitHub の応答からコミット SHA を確定できません。");
+            timeout.Token.ThrowIfCancellationRequested();
             return (sha, split);
         }
         throw new InvalidDataException("指定した版が見つかりません。版名とリポジトリの閲覧権限を確認してください。");
@@ -68,8 +73,10 @@ internal sealed partial class GitHubQuotes(HttpClient client, Func<Task<string?>
             url.Query.Length != 0 || url.Fragment.Length != 0 || !TryParts(url, out var parts) ||
             parts.Length < 4 || !Sha().IsMatch(parts[2]))
             throw QuoteReadDiagnostic.Create("GitHub の完全なコミット SHA を含む固定 URL を指定してください。");
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-        var token = readToken is null ? null : await readToken();
+        var access = await AccessAsync(parts[0]);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(access.Changed);
+        timeout.CancelAfter(TimeSpan.FromSeconds(15));
+        var token = access.Token;
         if (token is not null)
         {
             var repo = string.Join("/", parts[..2].Select(Uri.EscapeDataString));
@@ -90,6 +97,7 @@ internal sealed partial class GitHubQuotes(HttpClient client, Func<Task<string?>
                 if (root.GetProperty("encoding").GetString() != "base64") throw InvalidContent();
                 var bytes = Convert.FromBase64String(root.GetProperty("content").GetString() ?? throw InvalidContent());
                 if (bytes.Length != size) throw InvalidContent();
+                timeout.Token.ThrowIfCancellationRequested();
                 return new(bytes, RequiresExportWarning: true);
             }
             catch (Exception ex) when (ex is JsonException or InvalidOperationException or KeyNotFoundException or FormatException)
@@ -98,7 +106,9 @@ internal sealed partial class GitHubQuotes(HttpClient client, Func<Task<string?>
 
         using var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
         Check(response);
-        return new(await LimitedAsync(response, limit, timeout.Token), RequiresExportWarning: false);
+        var publicBytes = await LimitedAsync(response, limit, timeout.Token);
+        timeout.Token.ThrowIfCancellationRequested();
+        return new(publicBytes, RequiresExportWarning: false);
     }
 
     private static async Task<byte[]> LimitedAsync(HttpResponseMessage response, int limit, CancellationToken cancel)

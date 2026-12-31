@@ -1,0 +1,119 @@
+using AsciiBlazor.Plugins.GitHub;
+using AsciiBlazor.Preview;
+using Microsoft.JSInterop;
+using System.Net;
+using System.Text;
+using System.Text.Json;
+
+namespace AsciiBlazor.Components.Pages;
+
+public partial class FilePreview
+{
+    private const string FixtureTarget = "https://raw.githubusercontent.com/alpha/project/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/code.cs";
+    private const string FixtureExcerpt = "PRIVATE-FIXTURE";
+
+    internal static async Task CheckOwnerSettingsAsync()
+    {
+        var store = new FixtureStore();
+        var credentials = new GitHubCredential(store);
+        await credentials.SetAsync("alpha", "fixture_active");
+        using var http = new HttpClient(new FixtureGitHub());
+        var github = new GitHubQuotes(http, credentials.AccessAsync);
+        var js = new FixtureJs();
+        var doc = "= Doc\n\ninclude::" + FixtureTarget + "[lines=1]\n";
+        var file = Path.GetTempFileName();
+        try
+        {
+            await File.WriteAllTextAsync(file, doc);
+            var page = new FilePreview { CloseGuard = new(), JS = js, Plugins = [new(github, typeof(QuotePluginOutlet))],
+                buffer = new(doc), path = file, editing = true };
+            await page.ShowPreviewAsync();
+            Require(page.preview == FixtureExcerpt && page.requiresExportWarning);
+            // Begin with a real exported-screen snapshot and a reviewed quote.
+            var canWriteOld = page.ExportGuard(page.documentGeneration);
+            page.openExportAfterRender = true;
+            page.draft = new(doc, new(FixtureTarget, "lines", "1"), "draft", FixtureExcerpt, FixtureExcerpt, true, null);
+            await page.OpenQuoteSettingsAsync();
+            await page.ShowPreviewAsync();  // original regression: Settings -> private preview -> delete
+            var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var change = page.ApplyQuoteSettingsAsync(async () =>
+            {
+                entered.SetResult(); await release.Task; await credentials.RemoveAsync("alpha");
+            });
+            await entered.Task;
+            page.ClosePanel();
+            await page.BeginQuoteAsync(); await page.BeginExport(); await page.SaveQuoteAsync();
+            await page.SaveDocumentAsync(); await page.EnterSyntaxAsync();
+            await page.PreviewAsync(() => throw new Exception("Quote began during settings."));
+            Require(page.panel == Panel.Settings && page.editing && page.preview is null && page.visual is null &&
+                page.draft is null && !page.openExportAfterRender && !canWriteOld());
+            release.SetResult(); await change; page.ClosePanel();
+            await page.ShowPreviewAsync();
+            Require(page.preview is not null && !page.preview.Contains(FixtureExcerpt) && !canWriteOld());
+            Require(await File.ReadAllTextAsync(file) == doc);
+
+            // Enter visual mode from a formerly anonymous preview after registration.
+            await page.OpenQuoteSettingsAsync();
+            await page.ApplyQuoteSettingsAsync(() => credentials.SetAsync("alpha", "fixture_active"));
+            page.ClosePanel(); await page.EnterSyntaxAsync();
+            Require(page.requiresExportWarning && page.visual?.Html == FixtureExcerpt);
+            page.controller = js; // simulate the mounted read/close bridge, with no edits
+            await page.OpenQuoteSettingsAsync();
+            Require(page.visual is null && page.preview is null && page.editing && page.buffer!.Current == doc);
+            await page.ApplyQuoteSettingsAsync(() => credentials.SetAsync("alpha", "fixture_replaced"));
+            page.ClosePanel(); await page.ShowPreviewAsync();
+            Require(page.preview is not null && !page.preview.Contains(FixtureExcerpt));
+            Console.WriteLine("PASS: real host commands: Settings excludes re-preview, save, quote confirmation and export; deletion/rotation discards old visual, export and excerpt while preserving source.");
+        }
+        finally { File.Delete(file); }
+    }
+
+    private static void Require(bool value)
+    {
+        if (!value) throw new Exception("Owner settings host boundary check failed.");
+    }
+
+    private sealed class FixtureStore : IPluginSecretStore
+    {
+        private readonly Dictionary<string,string> value = new();
+        public Task<string?> GetAsync(string k) => Task.FromResult(value.GetValueOrDefault(k));
+        public Task SetAsync(string k,string v) { value[k] = v; return Task.CompletedTask; }
+        public void Remove(string k) => value.Remove(k);
+    }
+
+    private sealed class FixtureGitHub : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage req, CancellationToken ct)
+        {
+            if (req.Headers.Authorization?.Parameter != "fixture_active")
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+            var bytes = Encoding.UTF8.GetBytes(FixtureExcerpt);
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(
+                JsonSerializer.Serialize(new {type="file", size=bytes.Length, encoding="base64", content=Convert.ToBase64String(bytes)})) });
+        }
+    }
+
+    // Model only the JS conversion boundary; document commands, source resolution and credential storage are real.
+    private sealed class FixtureJs : IJSRuntime, IJSObjectReference
+    {
+        private string html = "";
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        public ValueTask<T> InvokeAsync<T>(string method, object?[]? args) => InvokeAsync<T>(method, default, args);
+        public ValueTask<T> InvokeAsync<T>(string method, CancellationToken ct, object?[]? args)
+        {
+            object? value = method switch
+            {
+                "import" or "prepareDocument" => this,
+                "quoteTargets" => new QuoteRequest[] {new(FixtureTarget,"lines","1")},
+                "imageTargets" => Array.Empty<string>(),
+                "render" => html = ((List<string>)args![1]!)[0],
+                "editable" => new VisualDocument(html, [], null, null),
+                "read" => Array.Empty<VisualTextEdit>(),
+                "close" or "resume" => null,
+                _ => throw new InvalidOperationException("Unknown fixture JS call: " + method)
+            };
+            return ValueTask.FromResult(value is null ? default! : (T)value);
+        }
+    }
+}

@@ -13,7 +13,7 @@ internal static class BrowserScenarios
         foreach (var credential in new string?[] { null, "fixture_only" })
         {
             using var http = new HttpClient(new Catalog(credential));
-            var git = new GitHubQuotes(http, () => Task.FromResult(credential));
+            var git = new GitHubQuotes(http, owner => Task.FromResult(new GitHubAccess(owner == "tester" ? credential : null)));
             var first = await git.RepositoriesAsync("tester", 1);
             var next = await git.RepositoriesAsync("tester", 2);
             var exact = await git.RepositoriesAsync("tester/example", 1);

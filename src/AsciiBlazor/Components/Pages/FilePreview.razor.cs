@@ -70,6 +70,7 @@ public partial class FilePreview : IAsyncDisposable
             var result = await RenderAsync(path, buffer.Current, visualEditing: true, syntax: syntax);
             await LeaveVisualAsync();
             syntaxMode = syntax;
+            (preview, quoteCount, requiresExportWarning) = (result.Html, result.Count, result.RequiresWarning);
             visual = result.Visual!;
             visualSource = buffer.Current;
             CloseGuard.CheckVisualClose = CheckVisualCloseAsync;
