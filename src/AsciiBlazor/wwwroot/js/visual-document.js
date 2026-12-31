@@ -189,7 +189,7 @@ export function visualMapping(source, live = false) {
         async convert_table(n) {
             const html = await super.convert_table(n);
             if (!local(n)) return html;
-            
+
             const template = document.createElement('template');
             template.innerHTML = html;
             const table = template.content.firstElementChild;
