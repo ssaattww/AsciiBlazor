@@ -4,7 +4,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
     let localBranchChanged = false;
     let port, active, helper, lastCaret, listRequestFocus, composing = false, pointerTransfer = false, listPending = false, nextId = 0, revision = 0;
     const pending = new Map();
-    let deferredLayout;
+    let deferredLayout, quoteRefreshQueued = false;
     const names = {heading:'見出し', paragraph:'段落', cell:'表のセル', quote:'引用本文', item:'項目','list-text':'項目本文','block-text':'ブロック本文', code:'コード',image:'画像',range:'原文'};
     const insertions = {table:'表',image:'画像',heading:'見出し',ulist:'箇条書き',olist:'番号付きリスト',code:'コードブロック',quote:'引用'};
     const parts = value => value.match(/^(={1,6} |\* |\. )?(.*)$/su);
@@ -35,12 +35,30 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
         b.colorRevision=++revision;
         port.postMessage({type:'color-code',id:b.id,revision:b.colorRevision,listing:{...b.group.codeFormat,text:b.raw,quoteExtension:null}});
     }
+    // Commit citation states at the display boundary (including Undo/Redo).
+    // The host recomputes the shared quota in document order, not edit order.
+    function refreshQuotes() {
+        if(!port||quoteRefreshQueued)return;
+        quoteRefreshQueued=true;
+        queueMicrotask(()=>{
+            quoteRefreshQueued=false;
+            const token=++revision,sites=[];
+            for(const g of groups.filter(g=>g.quoteDirective)){
+                const b=g.blocks[0];
+                g.quoteChanged=true;
+                if(b){b.revision=token;pending.set(b.id,{b,raw:g.quoteRaw});}
+                sites.push({id:b?.id,line:g.line,raw:g.quoteRaw,format:g.quoteFormat,imagesDir:g.imagesDir,context:g.tableContext});
+            }
+            port.postMessage({type:'refresh-quotes',revision:token,sites});
+        });
+    }
     function notify(b) {
+        if (b.group.quoteDirective) return;
         const token = ++revision;
         b.revision=token;
         if (!port || !b.raw || b.group.literal&&b.group.kind!=='range' || b.raw===b.group.original&&!b.group.quoteChanged) return;
         pending.set(b.id,{b,raw:b.raw});
-        port.postMessage({type:'render-block', id:b.id, revision:token, raw:b.raw,quoteLine:b.group.quoteDirective?b.group.line:null,quoteFormat:b.group.quoteFormat,imagesDir:b.group.imagesDir,tableExpected:b.tableExpected,tableContext:b.group.quoteDirective||b.group.paragraphRange||b.tableExpected||b.group.tableRange||/^\[cols=.*\]\n\|===/.test(b.raw)?b.group.tableContext:null});
+        port.postMessage({type:'render-block', id:b.id, revision:token, raw:b.raw,imagesDir:b.group.imagesDir,tableExpected:b.tableExpected,tableContext:b.group.paragraphRange||b.tableExpected||b.group.tableRange||/^\[cols=.*\]\n\|===/.test(b.raw)?b.group.tableContext:null});
     }
     const off = () => { if (helper) { helper.remove(); helper=null; } };
     function label(b) {
@@ -89,7 +107,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
         if (g.kind==='range'&&g.sourceOnly){
             const hint=document.createElement('small');hint.textContent=g.regionLabel+'：'+(b.raw.split('\n')[0]||'空行').slice(0,64);host.append(hint);return;
         }
-        if (g.quoteDirective && b.raw!==g.original)g.quoteChanged=true;
+        if (g.quoteDirective && g.quoteRaw!==b.raw){g.quoteRaw=b.raw;g.quoteChanged=true;refreshQuotes();}
         if (!g.quoteChanged && b.raw===g.original && g.blocks.length===1 && g.originalNode) {
             host.append(g.originalNode.cloneNode(true)); return;
         }
@@ -115,7 +133,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
         }
         if(g.quoteDirective && /^include::[^\r\n]+\[.*\]$/.test(b.raw)){
             const status=document.createElement('small');status.setAttribute('role','status');status.textContent='引用を取得中…';
-            host.append(status);notify(b);return;
+            host.append(status);return;
         }
         const [,prefix,body]=parts(b.raw);
         const tag=g.literal?'span':prefix?.startsWith('=')?'h'+(prefix.length-1):'p';
@@ -444,7 +462,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
     function register(target,tail=false) {
         const original=tail?'':(target.dataset.liveRaw ?? target.dataset.syntaxPrefix+target.textContent);
         const g={sourceOwner:target.dataset.sourceOnly?undefined:target.closest('[data-source-owner]')?.dataset.sourceOwner,line:tail?-1:Number(target.dataset.editLine),part:Number(target.dataset.editPart||0),
-            original,quoteDirective:target.dataset.quoteDirective==='true',quoteFormat:target.dataset.quoteDirective&&target.querySelector('[data-code-format]')?JSON.parse(target.querySelector('[data-code-format]').dataset.codeFormat):null,termDelimiter:target.dataset.termDelimiter,callout:target.dataset.callout==='true',definition:target.dataset.definition==='true',codeFormat:target.dataset.codeFormat ? JSON.parse(target.dataset.codeFormat) : null,listPrefix:target.dataset.listPrefix||null,paragraphRange:target.dataset.paragraphRange==='true',tableRange:target.dataset.tableRange==='true',kind:target.dataset.editKind,beforeMetadata:target.dataset.beforeMetadata==='true',sourceOnly:target.dataset.sourceOnly==='true',regionLabel:target.getAttribute('aria-label')||'',tableContext:tail?tailTableContext:(target.dataset.tableContext?JSON.parse(target.dataset.tableContext):null),imagesDir:target.dataset.imagesDir||'',tail,joinBefore:target.dataset.joinBefore==='true',blocks:[],anchor:document.createComment('source')};
+            original,quoteRaw:original,quoteDirective:target.dataset.quoteDirective==='true',quoteFormat:target.dataset.quoteDirective&&target.querySelector('[data-code-format]')?JSON.parse(target.querySelector('[data-code-format]').dataset.codeFormat):null,termDelimiter:target.dataset.termDelimiter,callout:target.dataset.callout==='true',definition:target.dataset.definition==='true',codeFormat:target.dataset.codeFormat ? JSON.parse(target.dataset.codeFormat) : null,listPrefix:target.dataset.listPrefix||null,paragraphRange:target.dataset.paragraphRange==='true',tableRange:target.dataset.tableRange==='true',kind:target.dataset.editKind,beforeMetadata:target.dataset.beforeMetadata==='true',sourceOnly:target.dataset.sourceOnly==='true',regionLabel:target.getAttribute('aria-label')||'',tableContext:tail?tailTableContext:(target.dataset.tableContext?JSON.parse(target.dataset.tableContext):null),imagesDir:target.dataset.imagesDir||'',tail,joinBefore:target.dataset.joinBefore==='true',blocks:[],anchor:document.createComment('source')};
         g.literal=['cell','quote','code','range','list-text','block-text'].includes(g.kind);
         if(g.kind==='cell'){
             // Keep native table rows/cells and their value-based accessible names.
@@ -615,6 +633,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
     function rebuild(g,values){
         for(const b of g.blocks){pending.delete(b.id);b.el.remove();}
         g.blocks=[];values.forEach((v,i)=>add(g,v,i,values.states?.[i]));
+        if(g.quoteDirective&&!values.length){g.quoteRaw='';refreshQuotes();}
     }
     // A structural undo replaces the frame. Preserve its remaining text redo steps
     // as data only; group references belong exclusively to this instance of the frame.

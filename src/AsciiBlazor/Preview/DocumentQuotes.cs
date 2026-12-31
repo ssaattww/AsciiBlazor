@@ -164,19 +164,20 @@ internal sealed partial class DocumentQuotes(string documentPath, params IQuoteS
     private static partial Regex TagMarker();
 }
 
-/// <summary>ライブ文書の引用位置ごとに読み取り量を管理し、同じ指定の取得結果を共有します。</summary>
-internal sealed class LiveQuoteReads(string path, IQuoteSource[] sources, LiveQuoteReads.Entry[] entries)
+/// <summary>現在の引用を原文の順序で評価し、同一指定の取得結果を共有します。</summary>
+internal sealed class LiveQuoteReads(string path, IQuoteSource[] sources, LiveQuoteReads.Entry?[] entries)
 {
     internal sealed record Entry(QuoteRequest Request, DocumentQuotes.PreviewResult Preview, int Bytes, bool Warn);
     private readonly SemaphoreSlim gate = new(1, 1);
     private int externalReads;
     private Entry? lastRead;
-    internal bool MayContainPrivate => externalReads > 0 || lastRead?.Warn == true || entries.Any(e => e.Warn);
+    internal bool MayContainPrivate => externalReads > 0 || lastRead?.Warn == true || entries.Any(e => e?.Warn == true);
 
-    internal async Task<DocumentQuotes.PreviewResult?> ReadAsync(int index, QuoteRequest request, Func<bool> current)
+    internal async Task<DocumentQuotes.PreviewResult?[]?> RefreshAsync(
+        IReadOnlyDictionary<int, QuoteRequest?> changes, Func<bool> current)
     {
-        if (entries.Length > 64 || (uint)index >= (uint)entries.Length || !current()) return null;
-        var external = request.Target.Contains("://", StringComparison.Ordinal);
+        if (entries.Length > 64 || changes.Keys.Any(i => (uint)i >= (uint)entries.Length) || !current()) return null;
+        var external = changes.Values.Any(r => r?.Target.Contains("://", StringComparison.Ordinal) == true) || entries.Any(e => e?.Request.Target.Contains("://", StringComparison.Ordinal) == true);
         if (external) externalReads++;
         try
         {
@@ -184,19 +185,37 @@ internal sealed class LiveQuoteReads(string path, IQuoteSource[] sources, LiveQu
             try
             {
                 if (!current()) return null;
-                var available = DocumentQuotes.DocumentLimit - entries.Where((_, i) => i != index).Sum(e => e.Bytes);
-                bool Reusable(Entry e) => e.Request == request && e.Preview.Succeeded && e.Bytes <= available;
-                var existing = lastRead is not null && Reusable(lastRead) ? lastRead : entries.FirstOrDefault(Reusable);
-                if (existing is null)
+                var next = new Entry?[entries.Length];
+                var available = DocumentQuotes.DocumentLimit;
+                var previousAvailable = available;
+                for (var i = 0; i < entries.Length; i++)
                 {
-                    var reader = new DocumentQuotes(path, sources, available);
-                    var preview = await reader.ReadPreviewAsync(request);
-                    existing = new(request, preview, available - reader.Remaining, reader.RequiresExportWarning);
-                    lastRead = existing;
+                    var prior = entries[i];
+                    var request = changes.TryGetValue(i, out var changed) ? changed : prior?.Request;
+                    var priorBudget = previousAvailable;
+                    previousAvailable -= prior?.Bytes ?? 0;
+                    if (request is null) continue;
+                    bool Reusable(Entry? e) => e?.Request == request && e.Preview.Succeeded && e.Bytes <= available;
+                    var existing = Reusable(prior) ? prior :
+                        Reusable(lastRead) ? lastRead : next.FirstOrDefault(Reusable) ?? entries.FirstOrDefault(Reusable);
+                    // An unchanged failure can be retained while its budget is unchanged;
+                    // removing an earlier citation can allow a previously refused read.
+                    if (existing is null && prior?.Request == request && !prior.Preview.Succeeded && priorBudget == available)
+                        existing = prior;
+                    if (existing is null)
+                    {
+                        var reader = new DocumentQuotes(path, sources, available);
+                        var preview = await reader.ReadPreviewAsync(request);
+                        existing = new(request, preview, available - reader.Remaining, reader.RequiresExportWarning);
+                        lastRead = existing;
+                    }
+                    if (!current()) return null;
+                    next[i] = existing;
+                    available -= existing.Bytes;
                 }
                 if (!current()) return null;
-                entries[index] = existing;
-                return existing.Preview;
+                Array.Copy(next, entries, next.Length);
+                return entries.Select(e => e?.Preview).ToArray();
             }
             finally { gate.Release(); }
         }

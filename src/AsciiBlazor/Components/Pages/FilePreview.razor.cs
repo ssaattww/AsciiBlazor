@@ -44,23 +44,30 @@ public partial class FilePreview : IAsyncDisposable
     public string? ColorLiveCode(int session, CodeListing listing, bool hasFailedQuote = false) =>
         session == visualSession && syntaxMode && visual is not null ? CodeColoring.Paint(listing, hasFailedQuote ? [] : Highlighters) : null;
 
-    private readonly Dictionary<int, long> quoteRevisions = [];
+    private long quoteRevision;
+    public sealed record LiveQuoteEdit(int Line, QuoteRequest? Request);
 
-    /// <summary>現在の文書の引用位置に、最新の編集で指定された範囲を返します。</summary>
+    /// <summary>引用の変更・除去を一括で反映し、現在の原文に対応する引用結果を返します。</summary>
     [JSInvokable]
-    public async Task<object?> ReadLiveQuote(int session, int line, long revision, QuoteRequest request)
+    public async Task<object?> ReadLiveQuotes(int session, long revision, LiveQuoteEdit[] edits)
     {
         var view = visual;
         if (session != visualSession || !syntaxMode || panel == Panel.Settings || view?.QuoteReads is not { } reads ||
-            request is not { Target.Length: > 0, Selector: not null, Value: not null }) return null;
-        var index = Array.IndexOf(view.QuoteLines, line);
-        if (index < 0 || Array.LastIndexOf(view.QuoteLines, line) != index ||
-            !view.Slots.Any(s => s.Line == line && s.Kind == "range" && s.Original.StartsWith("include::", StringComparison.Ordinal)) ||
-            revision <= quoteRevisions.GetValueOrDefault(line)) return null;
-        quoteRevisions[line] = revision;
-        bool Current() => session == visualSession && ReferenceEquals(view, visual) && panel != Panel.Settings &&
-            quoteRevisions.GetValueOrDefault(line) == revision;
-        return await reads.ReadAsync(index, request, Current);
+            edits.Length > 64 || revision <= quoteRevision) return null;
+        var changes = new Dictionary<int, QuoteRequest?>();
+        foreach (var edit in edits)
+        {
+            var line = edit.Line;
+            var index = Array.IndexOf(view.QuoteLines, line);
+            if (index < 0 || Array.LastIndexOf(view.QuoteLines, line) != index ||
+                !view.Slots.Any(s => s.Line == line && s.Kind == "range" && s.Original.StartsWith("include::", StringComparison.Ordinal)) ||
+                (edit.Request is not null && edit.Request is not { Target.Length: > 0, Selector: not null, Value: not null }) ||
+                !changes.TryAdd(index, edit.Request)) return null;
+        }
+        quoteRevision = revision;
+        bool Current() => session == visualSession && ReferenceEquals(view, visual) && panel != Panel.Settings && quoteRevision == revision;
+        var result = await reads.RefreshAsync(changes, Current);
+        return result is null ? null : edits.Select(e => result[Array.IndexOf(view.QuoteLines, e.Line)]).ToArray();
     }
 
     private bool syntaxMode;
@@ -270,7 +277,7 @@ public partial class FilePreview : IAsyncDisposable
         }
         CloseGuard.CheckVisualClose = null;
         visual = null;
-        quoteRevisions.Clear();
+        quoteRevision = 0;
         mountFailed = false;
         visualSession++;
         visualDirty = false;
