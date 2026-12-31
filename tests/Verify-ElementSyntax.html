@@ -15,7 +15,10 @@ async function fixture(source,assets={}){
     check(!plain.includes('live-block')&&!plain.includes('data-live-raw'),'export contains editor');
     const {html,slots}=view.editable(true), f=document.createElement('iframe');
     f.allow='focus-without-user-activation *';f.style='width:800px;height:450px';f.sandbox.add('allow-scripts','allow-same-origin');document.body.append(f);
-    const calls=[];const ctrl=mountVisual(f,html,{invokeMethodAsync:async(method,...args)=>method==='ReadLiveImages'?args[1].map(t=>assets[t]):calls.push([method,...args])},1);
+    const calls=[];const ctrl=mountVisual(f,html,{invokeMethodAsync:async(method,...args)=>{
+        if(method==='ReadLiveImages')return args[1].map(t=>assets[t]);
+        calls.push([method,...args]);return false;
+    }},1);
     await ctrl.read();ctrl.resume();const d=f.contentDocument;
     await until(()=>!d.body.inert,'locked at startup');
     const at=(line,n=0)=>d.querySelectorAll('[data-live-line="'+line+'"]')[n];
@@ -35,7 +38,7 @@ try {
         check(child?.listMarker==='**'&&child.listParentLine===0,'child parser identity');
         x.focus(3);
         for(const [key,opts,action] of [['Tab',{},'indent'],['Tab',{shiftKey:true},'outdent'],['Enter',{},'enter']]){
-            x.input().setSelectionRange(1,1);x.key(key,opts);
+            x.input().setSelectionRange(3,3);x.key(key,opts);
             await until(()=>x.calls.some(call=>call[0]==='EditLiveList'&&call[4]===action),'list key did not reach the C# boundary: '+action);
             const call=x.calls.find(call=>call[0]==='EditLiveList'&&call[4]===action);
             check(call[2]===3&&call[3]===1&&call[5]===1&&call[6]===1,'wrong list position or caret: '+action);
@@ -44,11 +47,11 @@ try {
         x.ctrl.close();x.f.remove();
         const empty=await fixture('* Parent\n** Child\n* {empty}\n* Last');
         const slot=empty.slots.find(s=>s.line===2&&s.listPrefix);
-        check(slot?.original==='{empty}'&&slot.listMarker==='*'&&slot.listParentLine===null,'Asciidoctor empty item lost its physical marker');
+        check(slot?.original==='* {empty}'&&slot.listMarker==='*'&&slot.listParentLine===null,'Asciidoctor empty item lost its physical marker');
         await empty.ctrl.focusListItem({line:2,offset:0,selectAll:true});
-        await until(()=>empty.input()?.value==='{empty}','new empty item did not receive focus');
-        check(empty.input().selectionStart===0&&empty.input().selectionEnd===7,'empty item cannot be replaced by first input');
-        empty.type('New');check((await empty.read())[0]?.text==='New','new item label did not accept typing');
+        await until(()=>empty.input()?.value==='* {empty}','new empty item did not receive focus');
+        check(empty.input().selectionStart===2&&empty.input().selectionEnd===9,'empty item cannot be replaced by first input');
+        empty.type('New');check((await empty.read())[0]?.text==='* New','new item label did not accept typing');
         empty.ctrl.close();empty.f.remove();
         const pending=await fixture('* First\n* Last');
         pending.focus(0);pending.input().setSelectionRange(pending.input().value.length,pending.input().value.length);
@@ -98,10 +101,37 @@ try {
             const range=x.d.createRange();range.setStart(n,1);range.collapse(true);
             const rect=range.getBoundingClientRect();
             n.parentElement.dispatchEvent(new MouseEvent('click',{bubbles:true,clientX:rect.x+.1,clientY:rect.y+rect.height/2}));
-            check(x.input()?.value===text && x.input().selectionStart===1 && !x.input().readOnly,'list label starting in markup lost caret: '+text);
+            check(x.input()?.value==='** '+text && x.input().selectionStart===4 && !x.input().readOnly,'list label starting in markup lost caret: '+text);
             x.key('Escape');
         }
         x.ctrl.close();x.f.remove();
+    }
+    {
+        const src='* [x] 済\n** 子\n\n温度:: 摂氏';
+        const x=await fixture(src);
+        function click(line,n,text){
+            const host=x.at(line,n);host.scrollIntoView({block:'center'});
+            const w=x.d.createTreeWalker(host,NodeFilter.SHOW_TEXT);let t;
+            while((t=w.nextNode())&&!t.data.includes(text)){}
+            check(t,'rendered label missing: '+text);
+            const r=x.d.createRange();r.setStart(t,t.data.indexOf(text));r.collapse(true);
+            const rect=r.getBoundingClientRect(),px=rect.x+.1,py=rect.y+rect.height/2;
+            x.d.elementFromPoint(px,py).dispatchEvent(new MouseEvent('click',{bubbles:true,clientX:px,clientY:py}));
+        }
+        click(0,0,'済');check(x.input()?.value==='* [x] 済'&&x.input().selectionStart===6,'check label has wrong physical caret');
+        x.input().setSelectionRange(3,4);x.type(' ');x.key('Escape');
+        check(!x.input()&&x.at(0).textContent.includes('❏ 済')&&x.at(1).textContent.includes('子'),'Escape lost a valid checkbox edit');
+        click(3,0,'温度');check(x.input()?.value==='温度::','definition delimiter missing at clicked term');
+        x.input().setSelectionRange(2,4);x.type(';;');x.key('Escape');
+        await until(()=>x.calls.some(c=>c[0]==='RenderLiveListTag')&&!x.d.body.inert,'edited delimiter was not submitted for structural redraw');
+        const request=x.calls.find(c=>c[0]==='RenderLiveListTag');
+        check(request[2]===3&&request[3]===1&&request[4].length===1&&request[4][0].edits.length===1&&request[4][0].edits[0].text==='* [ ] 済','redraw undo snapshot lost the preceding edit');
+        const edits=await x.read(),updated='* [ ] 済\n** 子\n\n温度;; 摂氏';
+        check(edits.length===2&&await verifyVisual(updated,edits,x.slots),'parsed source no longer matches the two edited fields');
+        x.key('z',{ctrlKey:true});check((await x.read()).length===1,'definition undo crossed the preceding checkbox edit');
+        x.key('y',{ctrlKey:true});check((await x.read()).length===2,'definition redo lost the marker');
+        const reopened=await fixture(updated);reopened.focus(3);check(reopened.input().value==='温度;;','reopened term did not preserve its delimiter');
+        reopened.ctrl.close();reopened.f.remove();x.ctrl.close();x.f.remove();
     }
     {
         const svg='data:image/svg+xml;base64,'+btoa('<svg xmlns="http://www.w3.org/2000/svg" width="16" height="8"/>');
@@ -205,7 +235,11 @@ try {
         x.type('!');check((await x.read())[0].text==='{release} !follows text.','wrong source changed after attribute expansion');
         x.key('z',{ctrlKey:true});x.input()?.blur();await wait(0);
         clickChar(3);check(x.input()?.readOnly,'uncertain caret was treated as literal source');
-        await x.ctrl.insertElement('heading');check((await x.read()).length===0,'unresolved caret accepted top-menu insert');
+        x.input().dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}));
+        x.key('Escape',{isComposing:true});check(x.input()?.readOnly,'IME Escape closed the editor');
+        x.input().dispatchEvent(new CompositionEvent('compositionend',{bubbles:true}));
+        x.key('Escape');check(!x.input()&&!x.d.querySelector('[role=status]'),'Escape left the unresolved editor open');
+        clickChar(3);await x.ctrl.insertElement('heading');check((await x.read()).length===0,'unresolved caret accepted top-menu insert');
         x.ctrl.close();x.f.remove();
     }
     {

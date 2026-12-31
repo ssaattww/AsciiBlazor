@@ -40,8 +40,9 @@ export function visualMapping(source, live = false, quoteLine = ()=>undefined, u
     const lines = source.split(/\r\n|\r|\n/);
     const structure = { headerLine: null, bodyStartLine: 0, empty: source.trim() === '' };
     const key = 'data-ab-' + crypto.randomUUID();
-    const slots = new Map(), anchors = new Map(), anchorNodes = new Map(), listItems = [];
+    const slots = new Map(), anchors = new Map(), anchorNodes = new Map(), listItems = [], definitions = [];
     let completeListStructure = true;
+    const incompleteListRoots=new Set();
     const anchorKey=key+'-block';
     const allowed = /^[\p{L}\p{N}（「『(][\p{L}\p{M}\p{N} （）「」『』()、。！？・，．,.!?]*$/u;
     function local(node) {
@@ -63,11 +64,12 @@ export function visualMapping(source, live = false, quoteLine = ()=>undefined, u
         return node?.childNodes.length===1 && node.firstChild.nodeType===Node.TEXT_NODE;
     }
     // Preserve the renderer's <dt>, <em>, <p> and checkbox glyph around the editable span.
-    function listLabel(target,line,part,offset,original,lead='',structure=null) {
+    function listLabel(target,line,part,offset,original,lead='',structure=null,sourceStart=offset,sourceEnd=offset+original.length) {
         const empty=structure&&original==='{empty}'&&target?.textContent===lead;
         if ((!oneText(target)&&!empty) || !original || !empty&&target.textContent!==lead+original ||
             lines[line]?.slice(offset,offset+original.length)!==original) return false;
-        target.setAttribute(key,register({line,part,offset,original,prefix:'',kind:'list-text',lead,...structure}));
+        target.setAttribute(key,register({line,part,offset:sourceStart,original:lines[line].slice(sourceStart,sourceEnd),
+            displayed:original,prefix:'',kind:'list-text',lead,...structure}));
         return true;
     }
     // AbstractBlock.convert has replayed the document's attributes for this
@@ -163,11 +165,14 @@ export function visualMapping(source, live = false, quoteLine = ()=>undefined, u
                     ['*','.'].includes(it.marker) && oneText(list.children[i].firstElementChild) &&
                     list.children[i].firstElementChild.textContent===it.text &&
                     lines[it.sourceLocation?.lineno-1]?.match(/^(?:\*|\.) +/u)?.[0]+it.text===lines[it.sourceLocation?.lineno-1]);
+            let root=n;
+            while(root.parent?.context==='list_item'&&['ulist','olist'].includes(root.parent.parent?.context))root=root.parent.parent;
+            const incomplete=()=>{completeListStructure=false;incompleteListRoots.add(root.sourceLocation?.lineno-1);};
             parsed.forEach((it,i)=>{
                 const line=it.sourceLocation?.lineno-1, raw=lines[line], label=aligned?list.children[i].firstElementChild:null;
-                if (!raw || !it.marker || it.sourceLocation?.file){completeListStructure=false;return;}
+                if (!raw || !it.marker || it.sourceLocation?.file){incomplete();return;}
                 const m=raw.match(/^(\s*)(\S+)([ \t]+)(?:\[([xX *])\]([ \t]+))?/u);
-                if (!m || m[2]!==it.marker||!/^([*]+|[.]+)$/.test(it.marker)){completeListStructure=false;return;}
+                if (!m || m[2]!==it.marker||!/^([*]+|[.]+)$/.test(it.marker)){incomplete();return;}
                 const authored=raw.slice(m[0].length);
                 // Formatted text is still a physical label, even without an editor.
                 // A multiline or transformed label cannot establish its complete extent.
@@ -175,9 +180,7 @@ export function visualMapping(source, live = false, quoteLine = ()=>undefined, u
                 let rawLabel;
                 // Asciidoctor ListItem#getText returns its raw value while substitutions are disabled.
                 try{it.subs=[];rawLabel=it.getText();}finally{it.subs=substitutions;}
-                if(authored!==rawLabel&&!(authored==='{empty}'&&rawLabel===''))completeListStructure=false;
-                let root=n;
-                while(root.parent?.context==='list_item'&&['ulist','olist'].includes(root.parent.parent?.context))root=root.parent.parent;
+                if(authored!==rawLabel&&!(authored==='{empty}'&&rawLabel===''))incomplete();
                 const attachments=it.getBlocks().filter(child=>!['ulist','olist'].includes(child.context));
                 let through=line;
                 // Authorize a physical extent only when every attachment is a
@@ -197,7 +200,7 @@ export function visualMapping(source, live = false, quoteLine = ()=>undefined, u
                 if(!label||label.tagName!=='P')return;
                 if(authored!==it.text&&!(authored==='{empty}'&&it.text===''))return;
                 if (simple)label.setAttribute(key,register({line,prefix:m[0],original:it.text,kind:'item',part:0,offset:0,tableContext:context,...structure}));
-                else listLabel(label,line,1,m[0].length,authored,m[4]?(it.hasAttribute('checked')?'✓ ':'❏ '):'',structure);
+                else listLabel(label,line,1,m[0].length,authored,m[4]?(it.hasAttribute('checked')?'✓ ':'❏ '):'',structure,0);
             });
             return tpl.innerHTML;
         }
@@ -210,7 +213,7 @@ export function visualMapping(source, live = false, quoteLine = ()=>undefined, u
             items.forEach((item,i)=>{
                 const line=item.sourceLocation?.lineno-1,raw=lines[line],prefix=raw?.match(/^<(?:[0-9]+|\.)>[ \t]+/)?.[0];
                 if(!item.sourceLocation?.file&&prefix&&raw===prefix+item.text)
-                    listLabel(labels[i],line,1,prefix.length,item.text);
+                    listLabel(labels[i],line,1,prefix.length,item.text,'',{callout:true},0);
             });
             return tpl.innerHTML;
         }
@@ -224,6 +227,10 @@ export function visualMapping(source, live = false, quoteLine = ()=>undefined, u
             const entries=n.getItems();
             let index=0;
             for(const [terms,dd] of entries){
+                const dtLine=terms[0]?.sourceLocation?.lineno-1;
+                if(Number.isInteger(dtLine))definitions.push({line:dtLine,listMarker:terms[0].marker,listRootLine:n.sourceLocation.lineno-1,
+                    listParentLine:n.parent?.context==='list_item'?n.parent.sourceLocation?.lineno-1:null,
+                    listHasContinuation:!!dd?.hasBlocks()});
                 const row=root.children[index];
                 const term=horizontal?row?.cells[0]:qanda?row?.querySelector(':scope > p > em'):row;
                 const desc=horizontal?row?.cells[1]?.querySelector(':scope > p'):qanda?row?.children[terms.length]:root.children[index+terms.length]?.querySelector(':scope > p');
@@ -236,7 +243,10 @@ export function visualMapping(source, live = false, quoteLine = ()=>undefined, u
                     !raw.startsWith(dt.text) || !raw.endsWith(dd.text))continue;
                 const offset=raw.length-dd.text.length;
                 if(!/^(?::{2,4}|;;)[ \t]+$/.test(raw.slice(dt.text.length,offset)))continue;
-                listLabel(term,line,1,0,dt.text);listLabel(desc,line,2,offset,dd.text);
+                const delimiter=raw.slice(dt.text.length,offset).trimEnd();
+                const owner=n.parent?.context==='list_item'?n.parent.sourceLocation?.lineno-1:null;
+                listLabel(term,line,1,0,dt.text,'',{termDelimiter:delimiter,listParentLine:owner},0,dt.text.length+delimiter.length);
+                listLabel(desc,line,2,offset,dd.text);
             }
             return tpl.innerHTML;
         }
@@ -342,6 +352,13 @@ export function visualMapping(source, live = false, quoteLine = ()=>undefined, u
                 throw Error('リストの原文と全項目の対応を特定できません。');
             return listItems;
         },
+        listTagSites(changed){
+            const all=[...listItems,...definitions];
+            const roots=new Set(all.filter(item=>changed.includes(item.line)).map(item=>item.listRootLine));
+            if(roots.has(NaN)||incompleteListRoots.has(NaN)||[...roots].some(root=>incompleteListRoots.has(root))||
+                new Set(all.map(item=>item.line)).size!==all.length)throw Error('変更するリストの原文と全項目の対応を特定できません。');
+            return all;
+        },
         rememberCode(node,language){ codeLanguages.set(node,language); },
         rememberImage(node,target){resolvedImages.set(node,target);},
         remember(input, output) {
@@ -352,8 +369,8 @@ export function visualMapping(source, live = false, quoteLine = ()=>undefined, u
             const slot = slots.get(Number(input.getAttribute(key)));
             if(live && (slot?.kind==='image'||slot?.kind==='range'))nodes.set(output,slot);
             else if(live && slot?.kind==='list-text' &&
-                (oneText(input)&&input.textContent===slot.lead+slot.original ||
-                 slot.listPrefix&&slot.original==='{empty}'&&input.textContent===slot.lead))nodes.set(output,slot);
+                (oneText(input)&&input.textContent===slot.lead+slot.displayed ||
+                 slot.listPrefix&&slot.displayed==='{empty}'&&input.textContent===slot.lead))nodes.set(output,slot);
             else if(live && slot?.localText)nodes.set(output,slot);
             else if (slot && input.childNodes.length === 1 && input.firstChild.nodeType === Node.TEXT_NODE &&
                 input.textContent === slot.original) nodes.set(output, slot);
@@ -377,8 +394,8 @@ export function visualMapping(source, live = false, quoteLine = ()=>undefined, u
             // retain their original structure, and a checkbox stays outside the input.
             for (const [node,slot] of [...editableNodes]) {
                 if(slot.kind!=='list-text')continue;
-                const span=document.createElement('span');span.textContent=slot.listPrefix&&slot.original==='{empty}'?'\u200b':slot.original;
-                node.replaceChildren(slot.lead,span);
+                const span=document.createElement('span');span.textContent=slot.listPrefix&&slot.displayed==='{empty}'?'\u200b':slot.lead+slot.displayed;
+                node.replaceChildren(span);
                 editableNodes.delete(node);editableNodes.set(span,slot);
             }
             const used = new Set(), duplicate = new Set(), result = [];
@@ -394,6 +411,8 @@ export function visualMapping(source, live = false, quoteLine = ()=>undefined, u
                 node.dataset.editKind = slot.kind;
                 node.dataset.syntaxPrefix = slot.prefix;
                 if(slot.listPrefix)node.dataset.listPrefix=slot.listPrefix;
+                if(slot.termDelimiter)node.dataset.termDelimiter=slot.termDelimiter;
+                if(slot.callout)node.dataset.callout='true';
                 node.setAttribute('data-edit-line', String(slot.line));
                 result.push(slot);
             }
@@ -495,6 +514,12 @@ export function mountVisual(frame, html, dotnet, generation) {
                 return;
             }
             if (e.data === 'save-document') { dotnet.invokeMethodAsync('SaveLiveDocument', generation).catch(() => {}); return; }
+            if(e.data?.type==='list-retag'){
+                const {line,part,beforeFrame,timeline,focus}=e.data;
+                dotnet.invokeMethodAsync('RenderLiveListTag',generation,line,part,timeline,beforeFrame,focus)
+                    .then(ok=>{if(ok!==true)port1.postMessage('resume');}).catch(()=>port1.postMessage('resume'));
+                return;
+            }
             if(e.data?.type==='list-structure'){
                 const {line,part,action,start,end,relativeLine,blockRaw,beforeFrame}=e.data;
                 dotnet.invokeMethodAsync('EditLiveList',generation,line,part,action,start,end,relativeLine,blockRaw,beforeFrame)

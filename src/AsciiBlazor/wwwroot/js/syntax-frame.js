@@ -4,6 +4,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
     let localBranchChanged = false;
     let port, active, helper, lastCaret, listRequestFocus, composing = false, pointerTransfer = false, listPending = false, nextId = 0, revision = 0;
     const pending = new Map();
+    let deferredLayout;
     const names = {heading:'見出し', paragraph:'段落', cell:'表のセル', quote:'引用本文', item:'項目','list-text':'項目本文','block-text':'ブロック本文', code:'コード',image:'画像',range:'原文'};
     const insertions = {table:'表',image:'画像',heading:'見出し',ulist:'箇条書き',olist:'番号付きリスト',code:'コードブロック',quote:'引用'};
     const parts = value => value.match(/^(={1,6} |\* |\. )?(.*)$/su);
@@ -16,8 +17,8 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
         }
         return checks;
     }
-    function changes() {
-        return groups.filter(g => groupValue(g)!==g.original).map(g => ({
+    function changes(from=groups) {
+        return from.filter(g => groupValue(g)!==g.original).map(g => ({
             line:g.line, part:g.part, text:groupValue(g),
             ...(g.tableRange&&g.blocks[0]?.lineMap?{lineMap:g.blocks[0].lineMap}:{}),
             ...(g.blocks.some(b=>b.tableExpected)?{tableChecks:tableChecks(g)}:{}),
@@ -56,6 +57,22 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
             }
         }
         if(b.el.parentElement?.tagName==='LI')b.el.parentElement.setAttribute('aria-label',b.el.textContent);
+    }
+    // Map the rendered label to its parser-identified physical source segment.
+    function listLabelParts(g,raw){
+        if(g.listPrefix||g.callout){
+            const marker=g.callout?/^<(?:[0-9]+|\.)>[ \t]+/:/^[ \t]*(?:\*+|\.+)[ \t]+(?:\[([xX *])\][ \t]+)?/;
+            const m=raw.match(marker);
+            if(m){
+                const lead=m[1]?(m[1]===' '?'❏ ':'✓ '):'';
+                const body=raw.slice(m[0].length);
+                return {text:lead+(body==='{empty}'?'\u200b':body),offset:m[0].length,lead:lead.length};
+            }
+        }else if(g.termDelimiter){
+            const delimiter=raw.match(/(?::{2,4}|;;)$/)?.[0];
+            if(delimiter)return {text:raw.slice(0,-delimiter.length),offset:0,lead:0};
+        }
+        return {text:raw,offset:0,lead:0};
     }
     function paintContent(b) {
         const g=b.group, host=b.el;
@@ -97,7 +114,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
         const [,prefix,body]=parts(b.raw);
         const tag=g.literal?'span':prefix?.startsWith('=')?'h'+(prefix.length-1):'p';
         const node=document.createElement(g.kind==='code'?'code':tag);
-        node.textContent=(g.literal?b.raw:body)||'\u200b';
+        node.textContent=(g.kind==='list-text'?listLabelParts(g,b.raw).text:g.literal?b.raw:body)||'\u200b';
         host.append(node);
         if (g.codeFormat) { if (b.coloredRaw===b.raw && typeof b.coloredHtml==='string') node.innerHTML=b.coloredHtml; else requestColor(b); }
         if ((g.kind==='cell'||g.kind==='quote') && (!/^[\p{L}\p{N}（「『(][\p{L}\p{M}\p{N} （）「」『』()、。！？・，．,.!?]*$/u.test(b.raw) || /^\d+\. | $/.test(b.raw))) {
@@ -221,7 +238,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
         input.addEventListener('keydown',e=>{
             if(composing||e.isComposing)return;
             if(e.key==='ContextMenu'||e.shiftKey&&e.key==='F10'){e.preventDefault();showHelper();return;}
-            if(e.key==='Escape'){e.preventDefault();if(helper){off();input.focus();return;}setText(original,0);finish();b.el.focus();}
+            if(e.key==='Escape'){e.preventDefault();if(helper){off();input.focus();return;}finish();b.el.focus();}
             if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();finish();b.el.focus();}
         });
         if(!marker)imageFields(b,input,0,holder);
@@ -389,7 +406,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
     function register(target,tail=false) {
         const original=tail?'':(target.dataset.liveRaw ?? target.dataset.syntaxPrefix+target.textContent);
         const g={line:tail?-1:Number(target.dataset.editLine),part:Number(target.dataset.editPart||0),
-            original,definition:target.dataset.definition==='true',codeFormat:target.dataset.codeFormat ? JSON.parse(target.dataset.codeFormat) : null,listPrefix:target.dataset.listPrefix||null,paragraphRange:target.dataset.paragraphRange==='true',tableRange:target.dataset.tableRange==='true',kind:target.dataset.editKind,beforeMetadata:target.dataset.beforeMetadata==='true',sourceOnly:target.dataset.sourceOnly==='true',regionLabel:target.getAttribute('aria-label')||'',tableContext:tail?tailTableContext:(target.dataset.tableContext?JSON.parse(target.dataset.tableContext):null),imagesDir:target.dataset.imagesDir||'',tail,joinBefore:target.dataset.joinBefore==='true',blocks:[],anchor:document.createComment('source')};
+            original,termDelimiter:target.dataset.termDelimiter,callout:target.dataset.callout==='true',definition:target.dataset.definition==='true',codeFormat:target.dataset.codeFormat ? JSON.parse(target.dataset.codeFormat) : null,listPrefix:target.dataset.listPrefix||null,paragraphRange:target.dataset.paragraphRange==='true',tableRange:target.dataset.tableRange==='true',kind:target.dataset.editKind,beforeMetadata:target.dataset.beforeMetadata==='true',sourceOnly:target.dataset.sourceOnly==='true',regionLabel:target.getAttribute('aria-label')||'',tableContext:tail?tailTableContext:(target.dataset.tableContext?JSON.parse(target.dataset.tableContext):null),imagesDir:target.dataset.imagesDir||'',tail,joinBefore:target.dataset.joinBefore==='true',blocks:[],anchor:document.createComment('source')};
         g.literal=['cell','quote','code','range','list-text','block-text'].includes(g.kind);
         if(g.kind==='cell'){
             // Keep native table rows/cells and their value-based accessible names.
@@ -465,6 +482,39 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
             selection.setBaseAndExtent(...domPoint(anchor.b,anchor.pos),...domPoint(focus.b,focus.pos));
         }
         dirty();
+        if(deferredLayout){const prior=deferredLayout;deferredLayout=null;queueMicrotask(()=>retag(prior));}
+        if(block.group.kind==='list-text' && (block.group.listPrefix||block.group.termDelimiter) &&
+            (layoutMarker(block.group,initial)!==layoutMarker(block.group,block.raw)||undo.some(step=>step.changes.some(c=>c.g===block.group&&changesLayout(c))))) queueMicrotask(()=>retag(block));
+    }
+    function layoutMarker(g,raw){
+        return g.termDelimiter?raw?.match(/(?::{2,4}|;;)$/)?.[0]:raw?.match(/^[ \t]*(\*+|\.+)[ \t]+/)?.[1];
+    }
+    function changesLayout({g,before,after}){
+        return g.kind==='list-text'&&(g.listPrefix||g.termDelimiter)&&layoutMarker(g,before[0])!==layoutMarker(g,after[0]);
+    }
+    function retag(b){
+        const g=b.group,step=undo.at(-1);
+        if(!port||!step||!layoutMarker(g,b.raw)||composing||listPending||document.body.inert)return;
+        // The full raw editor can restore its caret after remount; a nested cell or inline helper keeps its existing form until exit.
+        if(active&&(active.inline||active.cellStart!==undefined||active.block.group.blocks.length!==1||helper)){deferredLayout=b;return;}
+        const structural=undo.findIndex(entry=>entry.changes.some(changesLayout));
+        if(structural<0)return;
+        let priorGroups=groups.slice();
+        const timeline=[];
+        for(let i=undo.length-1;i>=structural;i--){
+            const step=undo[i], prior=step.changes[0].g;
+            priorGroups=priorGroups.map((group,j)=>{
+                const old=step.changes.find(change=>change.g===groups[j])?.before;
+                return old?{...group,blocks:old.states.map((state,k)=>({...group.blocks[k],...state}))}:group;
+            });
+            timeline.unshift({edits:changes(priorGroups),focus:{line:prior.line,part:prior.part,offset:step.caret,rawOffset:true}});
+        }
+        const first=undo[structural],prior=first.changes[0].g;
+        const beforeFrame=frameState(priorGroups,undo.slice(0,structural),{group:groups.indexOf(prior),index:first.index,offset:first.caret});
+        const focus=active?{line:active.block.group.line,part:active.block.group.part,offset:active.input.readOnly?null:active.input.selectionStart,end:active.input.selectionEnd,rawOffset:true}:{line:g.line,part:g.part,offset:0,displayOnly:true};
+        if(active)listRequestFocus={b:active.block,start:active.input.selectionStart,end:active.input.selectionEnd};
+        listPending=true;document.body.inert=true;
+        port.postMessage({type:'list-retag',line:g.line,part:g.part,beforeFrame,timeline,focus});
     }
     function finishUnfocused(){
         if(active&&!composing&&!pointerTransfer&&!active.block.el.contains(document.activeElement))finish();
@@ -488,7 +538,6 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
     // A raw edit may change physical lines. Preserve origins of unchanged prefix
     // and suffix lines; changed lines retain their position if the count is stable.
     function setRaw(b,raw){
-        if(b.group.listPrefix&&b.group.blocks.length===1&&b.group.kind==='list-text'&&!raw)raw='{empty}';
         if(active?.block===b&&active.initialState?.raw===raw){restoreBlockState(b,active.initialState);return;}
         if(raw!==b.raw){b.tableExpected=null;b.invalidTable=null;}
         if(b.lineMap&&raw!==b.raw){
@@ -563,8 +612,11 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
         layoutLists();edit(left.group.blocks[i],start+text.length);dirty();return true;
     }
     function rawOffset(b,offset) {
-        // list-text already excludes the marker; its first characters are authored text.
-        if(['block-text','list-text'].includes(b.group.kind))return b.raw===b.el.textContent?offset:null;
+        if(b.group.kind==='list-text'){
+            const field=listLabelParts(b.group,b.raw);
+            return b.el.textContent===field.text?field.offset+Math.max(0,offset-field.lead):null;
+        }
+        if(b.group.kind==='block-text')return b.raw===b.el.textContent?offset:null;
         const visible=b.el.textContent.replaceAll('\u200b',''), prefix=parts(b.raw)[1]?.length||0, src=b.raw.slice(prefix);
         if(src===visible)return prefix+offset;
         const projected=inlineProjection(b);
@@ -647,6 +699,12 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
         record(g,old,snapshot(g),g.blocks.indexOf(b),(active.inline?.start||0)+start);grow(input);dirty();
     }
     function grow(input){if (active?.input===input && active.block.group.codeFormat) requestColor(active.block);input.style.height='auto';input.style.height=input.scrollHeight+'px';}
+    function frameState(from,steps,focus){
+        return {undo:exportSteps(steps),current:from.flatMap((g,i)=>{
+            const state=g.blocks.map(blockState);
+            return state.length===1&&state[0].raw===g.original&&!state[0].tableExpected?[]:[{group:i,state}];
+        }),focus};
+    }
     function listCommand(b,input,event){
         const g=b.group;
         if(!port||listPending||event.ctrlKey||event.metaKey||event.altKey)return false;
@@ -654,8 +712,8 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
             event.key==='Enter'&&!event.shiftKey&&g.kind==='list-text'?'enter':null;
         if(!action)return false;
         const literal=g.kind==='list-text'&&g.listPrefix;
-        const prefix=literal?'':(!g.literal&&!g.tail?input.value.match(/^[*.]+[ \t]+(?:\[[xX *]\][ \t]+)?/)?.[0]:null);
-        if(prefix===null||(!literal&&!prefix)||input.value.includes('\n'))return false;
+        const prefix=(literal||!g.literal&&!g.tail)?input.value.match(/^[ \t]*(?:\*+|\.+)[ \t]+(?:\[[xX *]\][ \t]+)?/)?.[0]:null;
+        if(!prefix||input.value.includes('\n'))return false;
         const text=input.value.slice(prefix.length), empty=text==='{empty}'||text==='';
         const start=empty?0:Math.max(0,input.selectionStart-prefix.length);
         const end=empty?0:Math.max(0,input.selectionEnd-prefix.length);
@@ -674,10 +732,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
             relativeLine=blocks.slice(0,i).reduce((n,b)=>n+b.raw.split('\n').length+1,0);
         }
         listRequestFocus=focus;
-        const beforeFrame={undo:exportSteps(undo),current:groups.flatMap((g,i)=>{
-            const state=g.blocks.map(blockState);
-            return state.length===1&&state[0].raw===g.original&&!state[0].tableExpected?[]:[{group:i,state}];
-        }),focus:{group:groups.indexOf(g),index:g.blocks.indexOf(b),offset:input.selectionStart}};
+        const beforeFrame=frameState(groups,undo,{group:groups.indexOf(g),index:g.blocks.indexOf(b),offset:input.selectionStart});
         event.preventDefault();listPending=true;document.body.inert=true;
         port.postMessage({type:'list-structure',line:g.line,part:g.part,action,start,end,relativeLine,blockRaw:literal?'':b.raw,beforeFrame});
         return true;
@@ -716,11 +771,17 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
         }
         input.addEventListener('blur',depart);
         input.addEventListener('keydown',e=>{
-            if (composing || e.isComposing || e.keyCode===229 || input.readOnly) return;
+            if (composing || e.isComposing || e.keyCode===229) return;
+            if(e.key==='Escape'){
+                e.preventDefault();
+                if(helper){off();input.focus();return;}
+                // Table raw editing has its own invalid-draft recovery contract.
+                if(b.group.tableRange||b.tableExpected)setText(active.initial,0);
+                finish();b.el.focus();return;
+            }
+            if(input.readOnly)return;
             if(listCommand(b,input,e))return;
             if (e.key==='ContextMenu'||(e.shiftKey&&e.key==='F10')) {e.preventDefault();showHelper();return;}
-            if (e.key==='Escape') {e.preventDefault();if(helper){off();input.focus();return;}
-                setText(active.initial,0);finish();b.el.focus();return;}
             if ((e.ctrlKey||e.metaKey)&&/^[0-6]$/.test(e.key)&&!b.group.literal){
                 e.preventDefault();changeKind(e.key==='0'?'':'='.repeat(Number(e.key))+' ');return;
             }
@@ -1061,12 +1122,17 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
                     if(b){b.el.scrollIntoView({block:'nearest'});edit(b,prior.focus.offset);}
                     dirty();return;
                 }
-                const f=data.focus, g=groups.find(g=>g.line===f.line&&(g.listPrefix||g.kind==='paragraph'&&g.original==='{empty}'));
+                const f=data.focus;
+                const g=groups.find(g=>g.line===f.line&&(f.rawOffset||f.displayOnly?g.part===f.part:g.listPrefix||g.kind==='paragraph'&&g.original==='{empty}'));
                 const b=g?.blocks[0];if(!b)return;
-                const prefix=g.kind==='item'?g.listPrefix.length:0;
                 b.el.scrollIntoView({block:'nearest'});
-                edit(b,prefix+f.offset);
-                if(f.selectAll&&active?.block===b)active.input.setSelectionRange(prefix,active.input.value.length);
+                if(f.displayOnly){b.el.focus({preventScroll:true});return;}
+                const prefix=g.listPrefix?.length??0;
+                edit(b,f.rawOffset?f.offset:prefix+f.offset);
+                if(active?.block===b){
+                    if(f.selectAll)active.input.setSelectionRange(prefix,active.input.value.length);
+                    else if(f.end!=null&&!active.input.readOnly)active.input.setSelectionRange(f.offset,f.end);
+                }
                 return;
             }
             if(data?.type==='table-invalid'){

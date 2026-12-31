@@ -2,7 +2,7 @@ using System.Text.RegularExpressions;
 
 namespace AsciiBlazor.Preview;
 
-internal sealed record ListFocus(int Line, int Offset, bool SelectAll = false);
+internal sealed record ListFocus(int Line, int? Offset, bool SelectAll = false, bool DisplayOnly = false, int Part = 0, bool RawOffset = false, int? End = null);
 internal sealed record ListStructureResult(string Source, ListFocus Focus, ListItemShape[] Expected);
 internal sealed record ListItemShape(int Line, int? ParentLine, int RootLine, string Marker, string Prefix, string Text, bool HasContinuation, int? OwnerLine);
 
@@ -196,6 +196,29 @@ internal static class ListStructure
 
     internal static bool Verify(ListStructureResult result, IReadOnlyList<VisualSlot> fresh) =>
         Shapes(fresh).OrderBy(s => s.Line).SequenceEqual(result.Expected);
+
+    internal static HashSet<int> ChangedTags(IReadOnlyList<VisualSlot> slots, IReadOnlyList<VisualTextEdit> edits)
+    {
+        var result = new HashSet<int>();
+        foreach (var edit in edits)
+        {
+            var slot = slots.First(s => s.Line == edit.Line && s.Part == edit.Part);
+            if (slot.ListPrefix is { } prefix && Regex.Match(edit.Text, @"^[ \t]*(?:\*+|\.+)[ \t]+(?:\[[xX *]\][ \t]+)?").Value != prefix ||
+                slot.TermDelimiter is { } delimiter && Regex.Match(edit.Text, @"(?::{2,4}|;;)$").Value != delimiter)
+                result.Add(edit.Line);
+        }
+        return result;
+    }
+
+    internal static bool KeepsNeighbors(IReadOnlyList<VisualSlot> before, IReadOnlyList<VisualSlot> after, ISet<int> changed)
+    {
+        if (before.Count != after.Count || after.DistinctBy(s => s.Line).Count() != after.Count) return false;
+        var next = after.ToDictionary(s => s.Line);
+        return before.All(s => next.TryGetValue(s.Line, out var n) &&
+            s.ListOwnerLine == n.ListOwnerLine && s.ListHasContinuation == n.ListHasContinuation &&
+            s.ListAttachedThrough == n.ListAttachedThrough &&
+            (changed.Contains(s.Line) || s.ListMarker == n.ListMarker && s.ListParentLine == n.ListParentLine));
+    }
 
     // Visual block edits are applied in descending source order. Track the
     // selected physical line through each preceding replacement, not by text search.

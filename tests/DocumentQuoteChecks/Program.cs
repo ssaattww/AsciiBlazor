@@ -137,6 +137,23 @@ Console.WriteLine("PASS: independent cell spans on one line and quoted paragraph
     Console.WriteLine("PASS: compact visual proof, BOM and mixed newline candidate, duplicate text and same-line cells, source kind and live parser selection.");
 }
 
+{
+    const string before="\uFEFF* 親\r\n** 子\n+\r\n本文\r\n* [x] 済\n\n温度:: 摂氏\r\n";
+    VisualSlot[] tags=[new(1,"","** 子",1,0,"list-text",ListPrefix:"** ",ListMarker:"**",ListParentLine:0,ListHasContinuation:true,ListAttachedThrough:3),
+        new(4,"","* [x] 済",1,0,"list-text",ListPrefix:"* [x] ",ListMarker:"*"),
+        new(6,"","温度::",1,0,"list-text",TermDelimiter:"::"),new(6,"","摂氏",2,5,"list-text")];
+    VisualTextEdit[] changes=[new(1,"** 子供",1),new(4,"* [ ] 未",1),new(6,"気温;;",1),new(6,"度",2)];
+    var actual=ElementSyntax.ApplyLive(before,new("",tags,null,0),changes);
+    if(actual!="\uFEFF* 親\r\n** 子供\n+\r\n本文\r\n* [ ] 未\n\n気温;; 度\r\n" ||
+        !ListStructure.ChangedTags(tags,changes).SetEquals([4,6]))throw new Exception("タグ編集が対象外の原文や改行を変更しました。");
+    var sites=tags.Take(3).ToArray();
+    if(!ListStructure.KeepsNeighbors(sites,sites,new HashSet<int>{4,6}) ||
+        ListStructure.KeepsNeighbors(sites,[sites[0] with{ ListParentLine=4 },sites[1],sites[2]],new HashSet<int>{4,6}) ||
+        ListStructure.KeepsNeighbors(sites,[sites[0] with{ ListHasContinuation=false },sites[1],sites[2]],new HashSet<int>{1}))
+        throw new Exception("タグ編集で別項目や継続の移動を受理しました。");
+    Console.WriteLine("PASS: raw list markers, check and definition edits preserve BOM, mixed line endings and unrelated ownership.");
+}
+
 static void ExpectElement(string expected, string actual)
 {
     if (expected != actual) throw new Exception($"Unexpected element edit: [{actual}] expected [{expected}]");

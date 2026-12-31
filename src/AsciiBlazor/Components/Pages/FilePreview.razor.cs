@@ -196,22 +196,7 @@ public partial class FilePreview : IAsyncDisposable
         {
             if (controller is null) throw new InvalidOperationException();
             var edits = await controller.InvokeAsync<VisualTextEdit[]>("read");
-            var tablePlacements = new List<PlacedTableCheck>();
-            var next = syntaxMode ? ElementSyntax.ApplyLive(visualSource, visual, edits, tablePlacements, trackReplacement) : VisualTextEdits.Apply(visualSource, visual.Slots, edits);
-            if (syntaxMode && TableVerification.For(next, visual.Slots, edits, tablePlacements) is { } tables)
-            {
-                await using var module = await JS.InvokeAsync<IJSObjectReference>("import", "./js/file-preview.js");
-                if (!await module.InvokeAsync<bool>("verifyTableRanges", tables))
-                    throw new InvalidDataException("表の構造・セル・参照属性を確認してください。取り消すか、AsciiDoc構文を編集してください。属性変更は先に保存して開き直してください。");
-            }
-            var literals = syntaxMode ? edits.Where(e => e.Operation is null).ToArray() : edits;
-            if (literals.Length > 0)
-            {
-                await using var module = await JS.InvokeAsync<IJSObjectReference>("import", "./js/file-preview.js");
-                var literalSource = syntaxMode ? VisualTextEdits.Apply(visualSource, visual.Slots, literals) : next;
-                if (!await module.InvokeAsync<bool>("verifyVisual", VisualVerification.For(literalSource, visual.Slots, literals)))
-                    throw new InvalidDataException("この入力は AsciiDoc の記法として解釈されます。文章に直すか、Esc で戻してソース表示で編集してください。");
-            }
+            var next = await ValidateVisualAsync(edits, trackReplacement);
             buffer.AcceptVisual(next);
             CloseGuard.IsDirty = buffer.IsDirty;
             return true;
@@ -221,6 +206,37 @@ public partial class FilePreview : IAsyncDisposable
         finally { busy = false; }
         await ResumeVisualAsync();
         return false;
+    }
+
+    private async Task<string> ValidateVisualAsync(VisualTextEdit[] edits,
+        Action<string, VisualTextEdit, int, int, string>? trackReplacement = null)
+    {
+        if (visual is null) throw new InvalidOperationException();
+        var tablePlacements = new List<PlacedTableCheck>();
+        var next = syntaxMode ? ElementSyntax.ApplyLive(visualSource, visual, edits, tablePlacements, trackReplacement) : VisualTextEdits.Apply(visualSource, visual.Slots, edits);
+        if (syntaxMode && TableVerification.For(next, visual.Slots, edits, tablePlacements) is { } tables)
+        {
+            await using var module = await JS.InvokeAsync<IJSObjectReference>("import", "./js/file-preview.js");
+            if (!await module.InvokeAsync<bool>("verifyTableRanges", tables))
+                throw new InvalidDataException("表の構造・セル・参照属性を確認してください。取り消すか、AsciiDoc構文を編集してください。属性変更は先に保存して開き直してください。");
+        }
+        var literals = syntaxMode ? edits.Where(e => e.Operation is null).ToArray() : edits;
+        if (literals.Length > 0)
+        {
+            await using var module = await JS.InvokeAsync<IJSObjectReference>("import", "./js/file-preview.js");
+            var literalSource = syntaxMode ? VisualTextEdits.Apply(visualSource, visual.Slots, literals) : next;
+            if (!await module.InvokeAsync<bool>("verifyVisual", VisualVerification.For(literalSource, visual.Slots, literals)))
+                throw new InvalidDataException("この入力は AsciiDoc の記法として解釈されます。入力を直すか、Ctrl+Z で戻してソース表示で編集してください。");
+            var tags = ListStructure.ChangedTags(visual.Slots, literals);
+            if (tags.Count > 0)
+            {
+                var before = await module.InvokeAsync<VisualSlot[]>("listTagSites", visualSource.TrimStart('\uFEFF'), tags);
+                var after = await module.InvokeAsync<VisualSlot[]>("listTagSites", literalSource.TrimStart('\uFEFF'), tags);
+                if (!ListStructure.KeepsNeighbors(before, after, tags))
+                    throw new InvalidDataException("この記号に変えると別の項目の所属が変わります。階層をまとめて変更するには Tab または Shift+Tab を使ってください。");
+            }
+        }
+        return next;
     }
 
     private async Task LeaveVisualAsync(bool preserveListHistory = false)

@@ -6,7 +6,7 @@ namespace AsciiBlazor.Components.Pages;
 
 public partial class FilePreview
 {
-    private sealed record ListHistoryStep(string Before, string After, ListFocus BeforeFocus, ListFocus AfterFocus, string BeforeFrameSource, JsonElement BeforeFrame, JsonElement? AfterRedo = null);
+    private sealed record ListHistoryStep(string Before, string After, ListFocus BeforeFocus, ListFocus AfterFocus, string BeforeFrameSource, JsonElement? BeforeFrame, JsonElement? AfterRedo = null);
     private readonly Stack<ListHistoryStep> listUndo = new(), listRedo = new();
     private ListFocus? pendingListFocus;
     private JsonElement? pendingTextRedo, pendingBeforeFrame;
@@ -47,14 +47,7 @@ public partial class FilePreview
                 if (!ListStructure.Verify(changed, proof))
                     throw new InvalidDataException("変更すると別の項目の階層が変わります。元の内容を保持しました。");
                 await RemountListAsync(changed.Source, changed.Focus);
-                if (listUndo.Count >= 160)
-                {
-                    var recent = listUndo.Take(159).Reverse().ToArray();
-                    listUndo.Clear();
-                    foreach (var prior in recent) listUndo.Push(prior);
-                }
-                listUndo.Push(new(before, changed.Source, new(rebased, start), changed.Focus, beforeVisual, beforeFrame));
-                listRedo.Clear();
+                RememberListStep(new(before, changed.Source, new(rebased, start), changed.Focus, beforeVisual, beforeFrame));
                 accepted = true;
             }
             catch (InvalidDataException ex) { notice = ex.Message; }
@@ -65,6 +58,58 @@ public partial class FilePreview
                 busy = false;
                 StateHasChanged();
             }
+        });
+        return accepted;
+    }
+
+    private sealed record TagHistoryState(VisualTextEdit[] Edits, ListFocus Focus);
+
+    /// <summary>タグの変更を含む編集履歴を正しい構造で再描画します。</summary>
+    [JSInvokable]
+    public async Task<bool> RenderLiveListTag(int session, int line, int part, JsonElement timeline, JsonElement beforeFrame, JsonElement restoreFocus)
+    {
+        var accepted = false;
+        await InvokeAsync(async () =>
+        {
+            if (session != visualSession || busy || confirmOpen || !syntaxMode || buffer is null || visual is null ||
+                !visual.Slots.Any(s => s.Line == line && s.Part == part && s.Kind == "list-text" &&
+                    (s.ListMarker is not null || s.TermDelimiter is not null))) return;
+            var frameSource = visualSource;
+            try
+            {
+                var states = timeline.Deserialize<TagHistoryState[]>(JsonSerializerOptions.Web);
+                var focus = restoreFocus.Deserialize<ListFocus>(JsonSerializerOptions.Web);
+                if (states is not { Length: > 0 } || focus is null) return;
+                busy = true;
+                var history = new List<(string Source, ListFocus Focus)>();
+                foreach (var state in states)
+                {
+                    try
+                    {
+                        var position = state.Focus;
+                        var source = await ValidateVisualAsync(state.Edits, (before, _, from, to, text) =>
+                            position = position with { Line = ListStructure.RebaseLine(position.Line, before, from, to, text) });
+                        if (history.Count == 0 || history[^1].Source != source) history.Add((source, position));
+                    }
+                    catch (InvalidDataException) when (history.Count > 0) { /* Intermediate incomplete syntax is not a rendered state. */ }
+                }
+                busy = false;
+                if (history.Count == 0 || !await ReadVisualAsync((before, _, from, to, text) =>
+                    focus = focus with { Line = ListStructure.RebaseLine(focus.Line, before, from, to, text) })) return;
+                busy = true;
+                var after = buffer.Current;
+                await RemountListAsync(after, focus);
+                for (var i = 0; i < history.Count; i++)
+                {
+                    var next = i + 1 < history.Count ? history[i + 1] : (Source: after, Focus: focus);
+                    if (history[i].Source == next.Source) continue;
+                    RememberListStep(new(history[i].Source, next.Source, history[i].Focus, next.Focus,
+                        i == 0 ? frameSource : history[i].Source, i == 0 ? beforeFrame : null));
+                }
+                accepted = true;
+            }
+            catch (Exception) { notice = "タグの変更を表示できませんでした。入力内容を確認してください。"; }
+            finally { busy = false; StateHasChanged(); }
         });
         return accepted;
     }
@@ -102,6 +147,18 @@ public partial class FilePreview
             }
         });
         return accepted;
+    }
+
+    private void RememberListStep(ListHistoryStep step)
+    {
+        if (listUndo.Count >= 160)
+        {
+            var recent = listUndo.Take(159).Reverse().ToArray();
+            listUndo.Clear();
+            foreach (var prior in recent) listUndo.Push(prior);
+        }
+        listUndo.Push(step);
+        listRedo.Clear();
     }
 
     private async Task RemountListAsync(string source, ListFocus focus)
