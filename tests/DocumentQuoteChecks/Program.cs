@@ -117,6 +117,30 @@ ExpectElement(regionSource.Replace("本文B","本文乙").Replace("\r\n\n// 倍"
 try {ElementSyntax.ApplyLive(regionSource.Replace("本文A","別の値"),regionView,[new(4,"変更",Operation:"range")]);throw new Exception("Stale source span accepted.");}
 catch(InvalidDataException){}
 const string inlineTable = "[cols=\"1,1\"]\n|===\n|甲 |乙\n|丙 |丁\n|===";
+var physicalTable = "\uFEFF= Test\r\n\n[cols=\"1,1\",options=\"header\"]\r\n|===\n|Same|Value\r\n|Same|Same\n|===\r\n\n|===\n|Same|Same\r\n|===";
+var tableRaw = "[cols=\"1,1\",options=\"header\"]\n|===\n|Same|Value\n|Same|Same\n|===";
+var ownedView = new VisualDocument("", [new(2,"",tableRaw,Kind:"range",Count:5,TableRange:true)], 0,2);
+var gridUpdate=tableRaw.Replace("1,1","1,1,1").Replace("|Same|Value","|Same||Value\n|||").Replace("|Same|Same","|Same||Same");
+var ownedEdit=new VisualTextEdit(2,gridUpdate,Operation:"range",LineMap:[0,1,2,-1,3,4]);
+var expectedGrid=physicalTable.Replace("1,1","1,1,1").Replace("|Same|Value\r\n","|Same||Value\r\n|||\r\n").Replace("|Same|Same\n|===","|Same||Same\n|===");
+var tablePath=Path.GetTempFileName();
+try
+{
+    var encoding=new System.Text.UTF8Encoding(false,true);
+    await File.WriteAllBytesAsync(tablePath,encoding.GetBytes(physicalTable));
+    var gridBuffer=new DocumentEditBuffer(physicalTable);
+    gridBuffer.AcceptVisual(ElementSyntax.ApplyLive(physicalTable,ownedView,[ownedEdit]));
+    await gridBuffer.SaveAsync(tablePath);
+    if (!(await File.ReadAllBytesAsync(tablePath)).SequenceEqual(encoding.GetBytes(expectedGrid)))
+        throw new Exception("Empty row/column save changed unaffected bytes or another table.");
+    var reopenedGrid=new DocumentEditBuffer(encoding.GetString(await File.ReadAllBytesAsync(tablePath)));
+    if(reopenedGrid.Current!=expectedGrid||reopenedGrid.IsDirty)throw new Exception("Reopened grid differs.");
+    try {ElementSyntax.ApplyLive(physicalTable,ownedView,[ownedEdit with{LineMap=[0,1,2,-1,2,4]}]);throw new Exception("Duplicate source row accepted.");}
+    catch(InvalidDataException) {}
+}
+finally { File.Delete(tablePath); }
+Console.WriteLine("PASS: local rectangular table structural edit, empty cells, BOM, mixed endings, independent neighbor and exact save/reopen.");
+
 var tableEdit=ElementSyntax.ApplyLive(syntaxSource,liveView,[new(2,"同\n\n"+inlineTable+"\n\nじ",Operation:"replace")]);
 ExpectElement(syntaxSource.Replace("同じ\n\n",("同\n\n"+inlineTable+"\n\nじ").ReplaceLineEndings("\r\n")+"\n\n"),tableEdit);
 try {ElementSyntax.ApplyLive(syntaxSource,liveView,[new(0,"= 題名\n\n= 重複",Operation:"replace")]);throw new Exception("Second title accepted.");}
@@ -201,3 +225,65 @@ VerifyLiveList("== Section\n\nAlpha\n\nBeta","* Section\n\nAXta",new VisualTextE
 VerifyLiveList("* Section\n\nAlpha\n\nBeta","Section\n\nAXta",new VisualTextEdit(0,"Section",Operation:"replace"),new VisualTextEdit(2,"AXta",Operation:"replace"),new VisualTextEdit(4,"",Operation:"join"));
 Console.WriteLine("PASS: fourteen adjacent list and selection operations produce independent source blocks.");
 Console.WriteLine("PASS: heading-to-paragraph/list replacement preserves adjacent body and mixed newlines.");
+
+// Opening a read handle before the append begins is a real sharing conflict on
+// Windows. The test driver must wait for the app's completion before reading.
+if (OperatingSystem.IsWindows())
+{
+    var appendPath = Path.Combine(Path.GetTempPath(), $"ascii-append-share-{Guid.NewGuid():N}.adoc");
+    const string originalAppend = "= 選択画面による引用\n";
+    const string suffixAppend = "\n\n[source]\n----\ninclude::Example.cs[lines=7]\n----\n";
+    try
+    {
+        await File.WriteAllTextAsync(appendPath, originalAppend);
+        using (var reader = new FileStream(appendPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            try
+            {
+                await DocumentAppend.SaveAsync(appendPath, originalAppend, suffixAppend);
+                throw new InvalidOperationException("Exclusive append unexpectedly passed an open reader.");
+            }
+            catch (IOException ex) when ((ex.HResult & 0xffff) is 32 or 33) { }
+        }
+        if (File.ReadAllText(appendPath) != originalAppend) throw new InvalidOperationException("Blocked append changed the file.");
+        await DocumentAppend.SaveAsync(appendPath, originalAppend, suffixAppend);
+        if (File.ReadAllText(appendPath) != originalAppend + suffixAppend) throw new InvalidOperationException("Append after the read handle closed failed.");
+        Console.WriteLine("PASS: Windows append sharing conflict preserves original; app append after read handle closes is exact.");
+    }
+    finally { File.Delete(appendPath); }
+}
+
+// Placement records are derived from the actual C# replacements. Identical
+// authored table strings are never associated with a different table.
+{
+    const string table = "|===\n|Left|Right\n|Other|Same\n|===";
+    const string changed = "|===\n|After|Right\n|Other|Same\n|===";
+    var placeholder = System.Text.Json.JsonDocument.Parse("[]").RootElement.Clone();
+    var proof = new TableCheck(changed, placeholder);
+    var source = "= T\r\n:project: Mercury\n\n" + table + "\r\n\n:project: Venus\n\n" + table;
+    var placementSlots = new VisualSlot[] {
+        new(1,"",":project: Mercury",Kind:"range"),
+        new(3,"",table,Kind:"range",Count:4,TableRange:true),
+        new(10,"",table,Kind:"range",Count:4,TableRange:true)
+    };
+    var edits = new VisualTextEdit[] {
+        new(1,":project: Mercury\n:unused: Other",Operation:"range"),
+        new(3,changed,Operation:"range",TableChecks:[proof]),
+        new(10,changed,Operation:"range",TableChecks:[proof])
+    };
+    var placed = new List<PlacedTableCheck>();
+    var actual = ElementSyntax.ApplyLive(source,new VisualDocument("",placementSlots,0,3),edits,placed);
+    var placementLines = actual.ReplaceLineEndings("\n").Split('\n');
+    if (!placed.Select(p=>p.Line).Order().SequenceEqual(new[]{4,11}) ||
+        placed.Any(p=>string.Join("\n",placementLines.Skip(p.Line).Take(4))!=changed))
+        throw new InvalidOperationException("Repeated table placements did not retain exact final line identity");
+
+    // Two equal new tables within one replacement: only the second has a proof.
+    var inserted = "Before\n\n"+changed+"\n\n"+changed+"\n\nAfter";
+    placed.Clear();
+    actual=ElementSyntax.ApplyLive("Before",new VisualDocument("",[new(0,"","Before")],null,0),
+        [new(0,inserted,Operation:"replace",TableChecks:[proof with { RelativeLine=7 }])],placed);
+    if (placed.Count!=1||placed[0].Line!=7||actual.ReplaceLineEndings("\n")!=inserted)
+        throw new InvalidOperationException("Repeated inserted tables within one replacement lost location");
+    Console.WriteLine("PASS: exact table proof placement after preceding edits and duplicate tables in one replacement.");
+}

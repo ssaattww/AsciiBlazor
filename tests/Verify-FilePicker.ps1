@@ -533,15 +533,15 @@ try {
     if ([IO.File]::ReadAllText($pickedDoc) -cne $baseText) { throw 'Selection preview changed the original document.' }
     Use-PickerItem '文書末尾に引用を保存'
     $fixed = "include::https://raw.githubusercontent.com/ssaattww/AsciiBlazor/$known/src/AsciiBlazor/MainPage.xaml.cs[lines=7]"
-    $null = Wait-Until -Description 'Picker saved the selected fixed reference' -Condition {
-        try { ([IO.File]::ReadAllText($pickedDoc)).Contains($fixed) }
-        catch {
-            # The app may still own its exclusive append stream after UIA clicks Save.
-            $cause = $_.Exception.GetBaseException()
-            if ($cause -isnot [IO.IOException] -or ($cause.HResult -band 0xffff) -notin 32, 33) { throw }
-            return $false
-        }
+    # The app opens an exclusive append stream. Wait for its actual completion
+    # notification before reading, so this test does not contend on that file.
+    $result=Wait-Until -Description 'Picker append result' -Condition {
+        if (Find-VisibleName '文書に追記できません。ファイルの場所と書き込み権限を確認してください。') { return 'failure' }
+        if (Find-VisibleName '固定した引用を文書末尾に保存しました。') { return 'success' }
     }
+    if ($result -ne 'success') { throw 'Picker append reported a file write failure.' }
+    $expected=$baseText+[string]::Join([char]10,[string[]]@('','','[source]','----',$fixed,'----',''))
+    if ([IO.File]::ReadAllText($pickedDoc) -cne $expected) { throw 'Picker saved the wrong source or fixed reference.' }
     Use-FilePicker $second
     Assert-PreviewText @('二件目の段落。') @('public MainPage()')
     Use-FilePicker $pickedDoc
@@ -1042,6 +1042,205 @@ try {
     }
     Assert-PaintedImage 'Revised' 24 12
     Write-Host 'PASS: Windows app edited local image, inserted table at a caret, saved exact source and opened it again.'
+
+    # Exercise one small document in the native owner window (the Edge fixture
+    # additionally covers first/middle/last boundaries, headers and complex tables).
+    $gridPath=Join-Path $fixtures.FullName 'grid-edit.adoc'
+    $gridBefore="= GRID`r`n`n[cols=`"1,1`",options=`"header`"]`r`n|===`n|Name|Value`r`n|Left|Right`n|===`r`n`nNeighbor"
+    [IO.File]::WriteAllText($gridPath,$gridBefore,$withBom)
+    Use-FilePicker $gridPath
+    function Get-GridCell([string]$Value) {
+        Wait-Until -Description "Visible cell $Value in owned preview" -Condition {
+            Find-RevealedName $Value ([System.Windows.Automation.ControlType]::DataItem) $true
+        }
+    }
+    function Assert-GridBytes([string]$Expected) {
+        $bytes=[Convert]::ToBase64String([byte[]]($withBom.GetPreamble()+$withBom.GetBytes($Expected)))
+        $null=Wait-Until -Description 'Only intended table bytes changed' -Condition {
+            [Convert]::ToBase64String([IO.File]::ReadAllBytes($gridPath)) -ceq $bytes
+        }
+    }
+    function Move-GridPointer($point,$area,$ownedPids) {
+        [uint32]$pidAtPoint=0
+        $null=[AppSmokeInput]::GetWindowThreadProcessId([AppSmokeInput]::WindowFromPoint($point),[ref]$pidAtPoint)
+        if ($pidAtPoint -notin $ownedPids -or [AppSmokeInput]::GetForegroundWindow() -ne $AppHandle -or
+            !$area.Contains([System.Windows.Point]::new($point.X,$point.Y))) { throw 'Grid input is outside the owned visible preview.' }
+        # Unlike simply moving the cursor position, inject an actual native mouse-move input.
+        $virtual=[Windows.Forms.SystemInformation]::VirtualScreen
+        $x=[uint32][Math]::Round(($point.X-$virtual.Left)*65535.0/($virtual.Width-1))
+        $y=[uint32][Math]::Round(($point.Y-$virtual.Top)*65535.0/($virtual.Height-1))
+        [AppSmokeInput]::mouse_event(0xC001,$x,$y,0,[UIntPtr]::Zero)
+        Start-Sleep -Milliseconds 150
+        $actual=[AppSmokeInput+POINT]::new()
+        if (![AppSmokeInput]::GetCursorPos([ref]$actual) -or [Math]::Abs($actual.X-$point.X) -gt 1 -or [Math]::Abs($actual.Y-$point.Y) -gt 1) {
+            throw "Injected mouse move did not reach the expected coordinate: $($point.X),$($point.Y) / $($actual.X),$($actual.Y)"
+        }
+        Write-Host "Native mouse move: requested=$($point.X),$($point.Y) actual=$($actual.X),$($actual.Y)"
+    }
+    function Capture-GridPreview($area,[string]$Name) {
+        if ([AppSmokeInput]::GetForegroundWindow() -ne $AppHandle) { throw 'Grid screenshot lost foreground.' }
+        $bitmap=[Drawing.Bitmap]::new([int]$area.Width,[int]$area.Height)
+        $graphics=[Drawing.Graphics]::FromImage($bitmap)
+        try {
+            $graphics.CopyFromScreen([int]$area.Left,[int]$area.Top,0,0,$bitmap.Size)
+            if ([AppSmokeInput]::GetForegroundWindow() -ne $AppHandle) { throw 'Grid screenshot lost foreground during capture.' }
+            if ($ExportEvidencePath) {
+                $dir=[IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($ExportEvidencePath))
+                $null=[IO.Directory]::CreateDirectory($dir)
+                $bitmap.Save((Join-Path $dir "$Name.png"),[Drawing.Imaging.ImageFormat]::Png)
+            }
+            return $bitmap
+        } catch { $bitmap.Dispose();throw } finally {$graphics.Dispose()}
+    }
+    function Find-GridRasterButton($before,$after,$area,$edge,[double]$Scale) {
+        # The CSS handle is a 1.35rem (21.6 CSS-pixel) circle with a light face,
+        # dark border and dark plus glyph. Require a changed, centred, correctly
+        # sized square around the exact edge; a text caret or unrelated repaint
+        # is not a valid mouse target.
+        $radius=[int][Math]::Ceiling(20*$Scale)
+        $cx=[int]($edge.X-$area.Left);$cy=[int]($edge.Y-$area.Top)
+        $minX=$after.Width;$minY=$after.Height;$maxX=-1;$maxY=-1;$count=0;$face=0;$darkCenter=0
+        for($y=[Math]::Max(0,$cy-$radius);$y -le [Math]::Min($after.Height-1,$cy+$radius);$y++){
+            for($x=[Math]::Max(0,$cx-$radius);$x -le [Math]::Min($after.Width-1,$cx+$radius);$x++){
+                $old=$before.GetPixel($x,$y);$new=$after.GetPixel($x,$y)
+                if($old.ToArgb() -eq $new.ToArgb()){continue}
+                $count++;$minX=[Math]::Min($minX,$x);$maxX=[Math]::Max($maxX,$x);$minY=[Math]::Min($minY,$y);$maxY=[Math]::Max($maxY,$y)
+                if([Math]::Abs([int]$new.R-[int]$new.G) -le 12 -and [Math]::Abs([int]$new.G-[int]$new.B) -le 12 -and
+                    $new.R -ge 180 -and $new.R -le 250){$face++}
+                if([Math]::Abs($x-$cx) -le 6*$Scale -and [Math]::Abs($y-$cy) -le 6*$Scale -and
+                    $new.R -lt 100 -and $new.G -lt 100 -and $new.B -lt 100){$darkCenter++}
+            }
+        }
+        $w=$maxX-$minX+1;$h=$maxY-$minY+1
+        Write-Host "Boundary raster diff: changed=$count face=$face darkCentre=$darkCenter bounds=$minX,$minY,$w,$h centre=$cx,$cy"
+        $localMatches=$count -ge 45*$Scale*$Scale -and $face -ge 20*$Scale*$Scale -and $darkCenter -ge 3 -and
+            $w -ge 17*$Scale -and $w -le 27*$Scale -and $h -ge 17*$Scale -and $h -le 27*$Scale -and
+            [Math]::Abs($w-$h) -le 4*$Scale -and [Math]::Abs(($minX+$maxX)/2-$cx) -le 5*$Scale -and
+            [Math]::Abs(($minY+$maxY)/2-$cy) -le 5*$Scale
+        # Sample the rest of the preview: a scroll, resize or broader repaint
+        # invalidates the local raster comparison. Log its extent even when
+        # no local handle was visible; the full images remain in the artifact.
+        $outside=0;$ox=$after.Width;$oy=$after.Height;$ex=-1;$ey=-1
+        for($y=0;$y -lt $after.Height;$y+=6){
+            for($x=0;$x -lt $after.Width;$x+=6){
+                if([Math]::Abs($x-$cx) -le $radius -and [Math]::Abs($y-$cy) -le $radius){continue}
+                if($before.GetPixel($x,$y).ToArgb() -ne $after.GetPixel($x,$y).ToArgb()) {
+                    $outside++;$ox=[Math]::Min($ox,$x);$oy=[Math]::Min($oy,$y);$ex=[Math]::Max($ex,$x);$ey=[Math]::Max($ey,$y)
+                }
+            }
+        }
+        Write-Host "Boundary sampled outside changes: count=$outside bounds=$ox,$oy,$ex,$ey"
+        if(!$localMatches -or $outside -gt 0){return}
+        $point=[AppSmokeInput+POINT]::new()
+        $point.X=[int]($area.Left+($minX+$maxX)/2);$point.Y=[int]($area.Top+($minY+$maxY)/2)
+        return $point
+    }
+    function Invoke-GridBoundary([string]$Cell,[string]$Neighbor,[string]$Label,[switch]$Top) {
+        Add-Type -AssemblyName System.Drawing
+        $client=[AppSmokeInput+RECT]::new();$origin=[AppSmokeInput+POINT]::new()
+        if (![AppSmokeInput]::GetClientRect($AppHandle,[ref]$client) -or ![AppSmokeInput]::ClientToScreen($AppHandle,[ref]$origin)) {throw 'Could not measure the app client area.'}
+        $area=[System.Windows.Rect]::new($origin.X,$origin.Y,$client.Right-$client.Left,$client.Bottom-$client.Top)
+        $work=[Windows.Forms.Screen]::FromHandle($AppHandle).WorkingArea
+        $area.Intersect([System.Windows.Rect]::new($work.Left,$work.Top,$work.Width,$work.Height))
+        $area.Intersect((Find-VisibleName '文書のプレビュー').Current.BoundingRectangle)
+        $ownedPids=@($process.Id)+@(Get-CimInstance Win32_Process -Filter "Name = 'msedgewebview2.exe'" | Where-Object { $_.CommandLine -like "*$userData*" } | ForEach-Object { $_.ProcessId })
+        $scale=[AppSmokeInput]::GetDpiForWindow($AppHandle)/96.0
+        $cellItem=Get-GridCell $Cell;$otherItem=Get-GridCell $Neighbor
+        $cellRect=$cellItem.Current.BoundingRectangle;$otherRect=$otherItem.Current.BoundingRectangle
+        Write-Host "Grid boundary $Label : $Cell=$cellRect, $Neighbor=$otherRect, visible=$area scale=$scale"
+        $axis=if($Top){'row'}else{'column'}
+        foreach ($side in 0,1) {
+            $item=if ($side -eq 0) {$cellItem} else {$otherItem}
+            $rect=$item.Current.BoundingRectangle
+            if ($rect.IsEmpty -or !$area.Contains($rect) -or $item.Current.IsOffscreen) { throw 'Boundary cell is not fully visible.' }
+            # Preserve the already examined 1..5 px boundary range; change only the input and evidence.
+            foreach ($offset in 1,2,3,4,5) {
+                $center=[AppSmokeInput+POINT]::new()
+                $center.X=[int]($rect.Left+$rect.Width/2);$center.Y=[int]($rect.Top+$rect.Height/2)
+                $point=[AppSmokeInput+POINT]::new();$point.X=$center.X;$point.Y=$center.Y
+                $edge=[AppSmokeInput+POINT]::new();$edge.X=$center.X;$edge.Y=$center.Y
+                if ($Top) {
+                    $edge.Y=if ($side -eq 0) {[int]$rect.Top} else {[int]$rect.Bottom}
+                    $point.Y=$edge.Y+$(if($side -eq 0){$offset}else{-$offset})
+                } else {
+                    $edge.X=if ($side -eq 0) {[int]$rect.Right} else {[int]$rect.Left}
+                    $point.X=$edge.X+$(if($side -eq 0){-$offset}else{$offset})
+                }
+                if($item.Current.BoundingRectangle -ne $rect){throw 'Boundary cell moved before native input.'}
+                Move-GridPointer $center $area $ownedPids
+                $before=Capture-GridPreview $area "grid-$axis-$side-$offset-centre"
+                try{
+                    Move-GridPointer $point $area $ownedPids
+                    $hit=[System.Windows.Automation.AutomationElement]::FromPoint([System.Windows.Point]::new($point.X,$point.Y))
+                    Write-Host "Hover $Label : point=$($point.X),$($point.Y) hit=$($hit.Current.Name)/$($hit.Current.ControlType.ProgrammaticName)"
+                    $until=[DateTime]::UtcNow.AddMilliseconds(900);$button=$null
+                    do{
+                        $candidate=Find-VisibleName $Label
+                        if($candidate -and $candidate.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button -and
+                            $candidate.Current.IsEnabled -and $area.Contains($candidate.Current.BoundingRectangle)){$button=$candidate;break}
+                        Start-Sleep -Milliseconds 100
+                    }while([DateTime]::UtcNow -lt $until)
+                    $after=Capture-GridPreview $area "grid-$axis-$side-$offset-hover"
+                    try{
+                        if($button){
+                            Write-Host "Boundary button visible via UIA: $($button.Current.BoundingRectangle)"
+                            Click-VisibleButton $button -Pointer;return
+                        }
+                        $target=Find-GridRasterButton $before $after $area $edge $scale
+                        if($null -ne $target){
+                            Write-Host "Boundary button visible in raster, absent from UIA: $($target.X),$($target.Y)"
+                            Move-GridPointer $target $area $ownedPids
+                            [AppSmokeInput]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
+                            [AppSmokeInput]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
+                            return
+                        }
+                    }finally{$after.Dispose()}
+                }finally{$before.Dispose()}
+            }
+        }
+        throw "Native hover exposed neither an accessible nor a visually proven $Label on either adjoining cell."
+    }
+    Invoke-GridBoundary 'Left' 'Right' '2 列目に空列を挿入'
+    $null=Get-GridCell '空のセル (2 行 2 列)'
+    Invoke-GridBoundary 'Left' 'Name' '2 行目に空行を挿入' -Top
+    $null=Get-GridCell '空のセル (2 行 1 列)'
+    Open-MenuCommand 'ファイル' '文書を保存'
+    $gridEmpty=$gridBefore.Replace('cols="1,1"','cols="1,1,1"').Replace('|Name|Value','|Name||Value').Replace('|Left|Right',"|||`r`n|Left||Right")
+    Assert-GridBytes $gridEmpty
+    Use-FilePicker $gridPath
+    $emptyCell=Get-GridCell '空のセル (2 行 2 列)'
+    Click-VisibleButton $emptyCell -Pointer
+    $null=Wait-Until -Description 'Empty center opens its own editor, not the adjacent plus' -Condition {
+        $edit=Get-PickerItem '2 行 2 列のセル' $true
+        $edit -and $edit.Current.HasKeyboardFocus -and $edit.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -ceq ''
+    }
+    Send-OwnedMenuKey 'New'
+    $null=Wait-Until -Description 'Real typing persisted in that empty cell' -Condition {
+        $edit=Get-PickerItem '2 行 2 列のセル' $true
+        $edit -and $edit.Current.HasKeyboardFocus -and $edit.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -ceq 'New'
+    }
+    # Distinct header/body text proves the exact cell still owns input after an empty column reopens.
+    $item=Get-GridCell 'Right'
+    Click-VisibleButton $item -Pointer
+    $null=Wait-Until -Description 'Click opened the original neighboring cell' -Condition {
+        $edit=Get-PickerItem '3 行 3 列のセル' $true
+        $edit -and $edit.Current.HasKeyboardFocus -and $edit.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -ceq 'Right'
+    }
+    Send-OwnedMenuKey '{END}X'
+    $null=Wait-Until -Description 'Real keyboard input reached row 3 column 3' -Condition {
+        $edit=Get-PickerItem '3 行 3 列のセル' $true
+        $edit -and $edit.Current.HasKeyboardFocus -and $edit.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -ceq 'RightX'
+    }
+    Send-OwnedMenuKey '+{F10}'
+    Click-VisibleButton (Wait-Until -Description 'Edit only the selected table source' -Condition {Get-PickerItem 'AsciiDoc構文を編集'}) -Pointer
+    $raw=Wait-Until -Description 'Local source contains the selected table' -Condition {Get-PickerItem '要素の AsciiDoc 構文' $true}
+    $rawValue=$raw.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
+    if ($rawValue -notmatch [regex]::Escape('|Left||RightX') -or $rawValue.Contains('Neighbor')) { throw 'Raw action opened the wrong source extent.' }
+    Open-MenuCommand 'ファイル' '文書を保存'
+    Assert-GridBytes ($gridEmpty.Replace('Right','RightX').Replace('|||','||New|'))
+    Use-FilePicker $gridPath
+    $null=Get-GridCell 'RightX'
+    Write-Host 'PASS: native table boundary +, empty-column save/reopen, direct cell input, keyboard context/local source and exact bytes.'
 
     # A hidden attribute and duplicate comments are physical source in the same editor.
     $sourceEdit=Join-Path $fixtures.FullName 'catalog-local-source.adoc'

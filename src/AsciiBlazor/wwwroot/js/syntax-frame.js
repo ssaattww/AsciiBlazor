@@ -1,5 +1,5 @@
 // Runs inside the opaque preview frame. Only parser-issued source anchors become editable.
-export function syntaxFrame({headerLine, empty}) {
+export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, tableSignature) {
     const groups = [], undo = [], redo = [], listRegions = [];
     let port, active, helper, lastCaret, composing = false, pointerTransfer = false, nextId = 0, revision = 0;
     const pending = new Map();
@@ -7,9 +7,19 @@ export function syntaxFrame({headerLine, empty}) {
     const insertions = {table:'表',image:'画像',heading:'見出し',ulist:'箇条書き',olist:'番号付きリスト',code:'コードブロック',quote:'引用'};
     const parts = value => value.match(/^(={1,6} |\* |\. )?(.*)$/su);
     const groupValue = g => g.blocks.filter(b=>b.raw.length && b.raw!==b.placeholder).map(b=>b.raw).join('\n\n');
+    function tableChecks(g){
+        const checks=[];let line=0;
+        for(const b of g.blocks.filter(b=>b.raw.length&&b.raw!==b.placeholder)){
+            if(b.tableExpected)checks.push({raw:b.raw,expected:b.tableExpected,context:g.tableContext,relativeLine:line});
+            line+=b.raw.split('\n').length+1;
+        }
+        return checks;
+    }
     function changes() {
         return groups.filter(g => groupValue(g)!==g.original).map(g => ({
             line:g.line, part:g.part, text:groupValue(g),
+            ...(g.tableRange&&g.blocks[0]?.lineMap?{lineMap:g.blocks[0].lineMap}:{}),
+            ...(g.blocks.some(b=>b.tableExpected)?{tableChecks:tableChecks(g)}:{}),
             operation:g.tail ? 'end' : !g.blocks.length ? 'join' : g.kind==='code' ? 'code' : g.kind==='image'?(g.blocks.length>1?'image-blocks':'image'):g.kind==='range'?'range':g.literal ? null : 'replace'
         }));
     }
@@ -19,21 +29,35 @@ export function syntaxFrame({headerLine, empty}) {
         b.revision=token;
         if (!port || !b.raw || b.group.literal&&b.group.kind!=='range' || b.raw===b.group.original) return;
         pending.set(b.id,{b,raw:b.raw});
-        port.postMessage({type:'render-block', id:b.id, revision:token, raw:b.raw,imagesDir:b.group.imagesDir});
+        port.postMessage({type:'render-block', id:b.id, revision:token, raw:b.raw,imagesDir:b.group.imagesDir,tableExpected:b.tableExpected,tableContext:b.tableExpected||b.group.tableRange||/^\[cols=.*\]\n\|===/.test(b.raw)?b.group.tableContext:null});
     }
     const off = () => { if (helper) { helper.remove(); helper=null; } };
     function label(b) {
         const g=b.group;
         return g.tail ? '文書末尾の入力位置' : (names[g.kind]||'本文')+' '+(g.line+1)+' 行目'+(g.part?' '+g.part+' 番目':'');
     }
+    const cellName=(cell,value)=>value||'空のセル ('+(cell.parentElement.rowIndex+1)+' 行 '+(cell.cellIndex+1)+' 列)';
     function paint(b) {
         paintContent(b);
+        const table=localTable(b);
+        if(table){
+            for(const row of table.rows)for(const cell of row.cells){
+                cell.tabIndex=0;cell.setAttribute('aria-label',cellName(cell,cell.textContent.trim()));
+            }
+        }
         if(b.el.parentElement?.tagName==='LI')b.el.parentElement.setAttribute('aria-label',b.el.textContent);
     }
     function paintContent(b) {
         const g=b.group, host=b.el;
         if(g.cell)g.cell.setAttribute('aria-label',b.raw);
         host.replaceChildren();
+        if(b.invalidTable===b.raw&&b.tableExpected){
+            const warning=document.createElement('small');warning.setAttribute('role','status');
+            warning.textContent='入力した記法は表のセルや構造を変更します。取り消すか、AsciiDoc構文を編集してください。';
+            const button=document.createElement('button');button.type='button';button.textContent='AsciiDoc構文を編集';
+            button.onclick=e=>{e.stopPropagation();edit(b,0);};
+            const draft=document.createElement('pre');draft.textContent=b.raw;host.append(warning,button,draft);return;
+        }
         if (g.kind==='range'&&g.sourceOnly){
             const hint=document.createElement('small');hint.textContent=g.regionLabel+'：'+(b.raw.split('\n')[0]||'空行').slice(0,64);host.append(hint);return;
         }
@@ -74,39 +98,54 @@ export function syntaxFrame({headerLine, empty}) {
     }
     // Before the first save, a newly inserted table belongs to a single document
     // edit. Resolve a plain cell by row/column, and change only its authored text.
-    function editInsertedCell(b,cell){
-        if(!cell||!/^\[cols="1(?:,1)*"(?:,options="header")?\]\n\|===\n/.test(b.raw)||!b.raw.endsWith('\n|==='))return false;
-        const table=cell.closest('table'), rows=b.raw.split('\n');
-        if(!table||table.rows.length!==rows.length-3)return false;
-        const ri=cell.parentElement.rowIndex, ci=cell.cellIndex, row=rows[ri+2];
-        if(!row?.startsWith('|')||row.includes('\\'))return false;
-        const pieces=row.slice(1).split('|');
-        if(pieces.length!==table.rows[ri].cells.length)return false;
-        const part=pieces[ci], value=part?.trim();
-        if(!value||cell.textContent.trim()!==value)return false;
-        const start=rows.slice(0,ri+2).reduce((n,line)=>n+line.length+1,0)+1+
-            pieces.slice(0,ci).reduce((n,p)=>n+p.length+1,0)+part.length-part.trimStart().length;
-        if(b.raw.slice(start,start+value.length)!==value)return false;
+    function localTable(b) {
+        // A locally inserted template has no parser anchor until the first save.
+        if(!b.group.tableRange&&(b.group.literal||!/^\[cols="1(?:,1)*"\]\n\|===\n/.test(b.raw)))return null;
+        return b.el.querySelector('table');
+    }
+    function editInsertedCell(b,cell,caret=null){
+        if(!cell)return false;
+        const table=cell.closest('table');
+        if(table!==localTable(b))return false;
+        const ri=cell.parentElement.rowIndex,ci=cell.cellIndex;
+        const found=tableGrid(b.raw,table)?.cellAt(ri,ci);
+        if(!found)return false;
+        const {start,value}=found;
         finish(active?.block===b&&active.cellStart!==undefined);
+        if(!cell.isConnected)return false;
+        const expected=b.tableExpected??tableSignature(table);
         const input=document.createElement('textarea');input.className='live-input';input.rows=1;
         input.setAttribute('aria-label',(ri+1)+' 行 '+(ci+1)+' 列のセル');input.value=value;
         const prefix=b.raw.slice(0,start), suffix=b.raw.slice(start+value.length), original=b.raw;
-        cell.replaceChildren(input);active={block:b,input,initial:original,cellStart:start};
-        const save=()=>{const old=snapshot(b.group);b.raw=prefix+input.value+suffix;
-            if(!composing)record(b.group,old,snapshot(b.group),b.group.blocks.indexOf(b),start);dirty();};
-        input.addEventListener('beforeinput',e=>{if(e.inputType==='insertParagraph'||e.inputType==='insertLineBreak'||/[|\r\n]/.test(e.data||''))e.preventDefault();});
-        input.addEventListener('paste',e=>{if(/[|\r\n]/.test(e.clipboardData?.getData('text/plain')||''))e.preventDefault();});
+        const warning=document.createElement('small');warning.setAttribute('role','status');warning.hidden=true;
+        cell.replaceChildren(input,warning);active={block:b,input,initial:original,cellStart:start,cellWarning:warning};
+        let accepted=value;
+        const unsafe=text=>/[\\|\r\n]/.test(text||'');
+        const explain=()=>{warning.textContent='区切りやバックスラッシュは「AsciiDoc構文を編集」で入力してください。';warning.hidden=false;};
+        const save=()=>{
+            if(unsafe(input.value)){
+                if(!composing){const caret=input.selectionStart;input.value=accepted;input.setSelectionRange(caret,caret);explain();}
+                return;
+            }
+            accepted=input.value;warning.hidden=true;
+            const old=snapshot(b.group);b.raw=prefix+accepted+suffix;
+            b.tableExpected=expected.map((row,r)=>r!==ri?row:{...row,cells:row.cells.map((cell,c)=>c!==ci?cell:{...cell,text:accepted.trim()})});
+            if(!composing)record(b.group,old,snapshot(b.group),b.group.blocks.indexOf(b),start);dirty();
+        };
+        input.addEventListener('beforeinput',e=>{if(!e.isComposing&&(e.inputType==='insertParagraph'||e.inputType==='insertLineBreak'||unsafe(e.data))){e.preventDefault();explain();}});
+        input.addEventListener('paste',e=>{if(unsafe(e.clipboardData?.getData('text/plain'))){e.preventDefault();explain();}});
         input.addEventListener('input',save);
         let composition;
         input.addEventListener('compositionstart',()=>{composing=true;composition=snapshot(b.group);});
-        input.addEventListener('compositionend',()=>{composing=false;if(composition)record(b.group,composition,snapshot(b.group),b.group.blocks.indexOf(b),start);composition=null;finishUnfocused();});
+        input.addEventListener('compositionend',()=>{save();composing=false;if(unsafe(input.value))save();if(composition)record(b.group,composition,snapshot(b.group),b.group.blocks.indexOf(b),start);composition=null;finishUnfocused();});
         input.addEventListener('blur',()=>queueMicrotask(finishUnfocused));
         input.addEventListener('keydown',e=>{
             if(composing||e.isComposing)return;
+            if(e.key==='ContextMenu'||e.shiftKey&&e.key==='F10'){e.preventDefault();tableMenu(b,cell);return;}
             if(e.key==='Escape'){e.preventDefault();input.value=value;save();finish();b.el.focus();}
             else if(e.key==='Enter'){e.preventDefault();finish();b.el.focus();}
         });
-        input.focus();input.select();return true;
+        input.focus({preventScroll:true});if(caret===null)input.select();else input.setSelectionRange(caret,caret);return true;
     }
 
     const inlineMarkers={STRONG:'*',EM:'_',CODE:String.fromCharCode(96)};
@@ -171,11 +210,73 @@ export function syntaxFrame({headerLine, empty}) {
         sel.addEventListener('blur',()=>queueMicrotask(()=>{if(helper===sel){off();finishUnfocused();}}));
     }
 
-    function add(g,raw,at) {
+    let boundary;
+    function clearBoundary(){boundary?.button.remove();boundary=null;}
+    function tableChange(b,table,axis,index,remove){
+        const grid=tableGrid(b.raw,table),next=grid?.change(axis,index,remove);
+        if(next==null)return;
+        finish(active?.block===b);off();clearBoundary();
+        const old=snapshot(b.group);
+        const expected=structuredClone(b.tableExpected??tableSignature(table));
+        const blank=tag=>({tag,colSpan:1,rowSpan:1,text:'',shape:''});
+        if(axis==='row')expected.splice(index,Number(remove),...(remove?[]:[{section:'TBODY',cells:Array(grid.cols).fill(null).map(()=>blank('TD'))}]));
+        else for(const row of expected)row.cells.splice(index,Number(remove),...(remove?[]:[blank(row.cells[0].tag)]));
+        b.tableExpected=expected;
+        if(b.lineMap)b.lineMap=next.lineMap.map(i=>i<0?-1:b.lineMap[i]);
+        b.raw=next.raw;
+        record(b.group,old,snapshot(b.group),b.group.blocks.indexOf(b),0);
+        paint(b);dirty();b.el.focus({preventScroll:true});
+    }
+    function hoverBoundary(b,e){
+        if(boundary?.button.contains(e.target))return;
+        if(helper||composing||e.buttons){clearBoundary();return;}
+        const cell=e.target.closest('th,td'),table=cell?.closest('table');
+        if(!cell||table!==localTable(b)){clearBoundary();return;}
+        const rect=cell.getBoundingClientRect(),ri=cell.parentElement.rowIndex,ci=cell.cellIndex;
+        const tops=[[Math.abs(e.clientY-rect.top),'row',ri,rect.top],[Math.abs(e.clientY-rect.bottom),'row',ri+1,rect.bottom],
+            [Math.abs(e.clientX-rect.left),'column',ci,rect.left],[Math.abs(e.clientX-rect.right),'column',ci+1,rect.right]];
+        const [dist,axis,at,edge]=tops.sort((a,z)=>a[0]-z[0])[0];
+        if(dist>Math.min(6,(axis==='row'?rect.height:rect.width)/4)){clearBoundary();return;}
+        if(boundary?.block===b&&boundary.cell===cell&&boundary.axis===axis&&boundary.at===at)return;
+        clearBoundary();if(!tableGrid(b.raw,table)?.can(axis,at,false))return;
+        const box=b.el.getBoundingClientRect(),button=document.createElement('button');
+        button.type='button';button.className='table-boundary';button.textContent='＋';
+        button.setAttribute('aria-label',(at+1)+(axis==='row'?' 行目に空行を挿入':' 列目に空列を挿入'));
+        button.style.left=(axis==='column'?edge:e.clientX)-box.left+'px';
+        button.style.top=(axis==='row'?edge:e.clientY)-box.top+'px';
+        button.addEventListener('click',event=>{event.stopPropagation();tableChange(b,table,axis,at,false);});
+        b.el.append(button);boundary={block:b,button,cell,axis,at};
+    }
+    function tableMenu(b,cell,table=cell?.closest('table')){
+        if(!table||table!==localTable(b))return;
+        const ri=cell?.parentElement.rowIndex,ci=cell?.cellIndex;
+        finish(active?.block===b);off();clearBoundary();
+        // Keep the selected table visible while the menu owns focus.
+        const menu=document.createElement('div');menu.className='table-cell-menu';menu.setAttribute('role','group');
+        menu.setAttribute('aria-label','表の操作');helper=menu;
+        const grid=tableGrid(b.raw,table), anchor=cell||table;
+        const box=b.el.getBoundingClientRect(), rect=anchor.getBoundingClientRect();
+        menu.style.left=Math.max(0,rect.left-box.left)+'px';menu.style.top=(rect.bottom-box.top)+'px';
+        const action=(name,run,enabled=true)=>{
+            const btn=document.createElement('button');btn.type='button';btn.textContent=name;btn.disabled=!enabled;
+            btn.addEventListener('click',event=>{event.stopPropagation();run();});menu.append(btn);
+        };
+        action('AsciiDoc構文を編集',()=>{off();edit(b,0);});
+        if(grid?.layout&&cell){
+            action(ri===0&&grid.head?'見出し行を保持':(ri+1)+' 行目を削除',
+                ()=>tableChange(b,table,'row',ri,true),grid.can('row',ri,true));
+            action((ci+1)+' 列目を削除',()=>tableChange(b,table,'column',ci,true),grid.can('column',ci,true));
+        }
+        menu.addEventListener('keydown',event=>{if(event.key==='Escape'){event.preventDefault();off();anchor.focus();}});
+        menu.addEventListener('focusout',()=>queueMicrotask(()=>{if(helper===menu&&!pointerTransfer&&!menu.contains(document.activeElement))off();}));
+        b.el.append(menu);menu.firstElementChild.focus({preventScroll:true});
+    }
+
+    function add(g,raw,at,state=null) {
         const el=document.createElement(g.literal&&g.kind!=='range'?'span':'div');
         el.className='live-block'; el.tabIndex=0;
         el.dataset.liveLine=String(g.line);
-        const b={group:g,el,raw,id:++nextId};
+        const b={group:g,el,raw,id:++nextId,lineMap:g.tableRange&&g.original===raw?raw.split('\n').map((_,i)=>i):null,...state};
         el.dataset.liveId=String(b.id);
         el.setAttribute('role','group');el.setAttribute('aria-label',label(b));
         if (g.blocks[at]) g.blocks[at].el.before(el);
@@ -185,7 +286,15 @@ export function syntaxFrame({headerLine, empty}) {
         el.addEventListener('click',event=>{
             if(helper?.contains(event.target)||active?.block===b&&(active.inline?active.inline.holder.contains(event.target):active.cellStart===undefined||event.target===active.input))return;
             if (!getSelection().isCollapsed) return;
-            if(editInsertedCell(b,event.target.closest('td,th')))return;
+            const cell=event.target.closest('td,th');
+            if(cell){
+                if(cell.closest('table')!==localTable(b))return;
+                const caret=document.caretRangeFromPoint?.(event.clientX,event.clientY);
+                let at=null;if(caret&&cell.contains(caret.startContainer)){
+                    const r=document.createRange();r.selectNodeContents(cell);r.setEnd(caret.startContainer,caret.startOffset);at=r.toString().length;
+                }
+                if(editInsertedCell(b,cell,at))return;
+            }
             const point=document.caretRangeFromPoint?.(event.clientX,event.clientY);
             let offset=0;
             if (point && el.contains(point.startContainer)) {
@@ -209,23 +318,33 @@ export function syntaxFrame({headerLine, empty}) {
             edit(b,idx!==null?parsed[idx].index:image?null:offset,idx);
         });
         el.addEventListener('keydown',event=>{
+            const cell=event.target.closest('td,th');
+            if(cell&&event.target===cell){
+                if(cell.closest('table')!==localTable(b))return;
+                if(event.key==='ContextMenu'||event.shiftKey&&event.key==='F10'){event.preventDefault();tableMenu(b,cell);return;}
+                if(event.key==='Enter'||event.key==='F2'){event.preventDefault();if(!editInsertedCell(b,cell,0))edit(b,0);return;}
+            }
             if (event.target!==el) return;
             if (event.key==='Enter'||event.key==='F2') {event.preventDefault();edit(b,0);}
         });
         el.addEventListener('contextmenu',event=>{
             event.preventDefault();
+            const cell=event.target.closest('td,th'),table=event.target.closest('table');
+            if(table){if(table===localTable(b))tableMenu(b,cell,table);return;}
             if (active?.block!==b) {
                 const p=document.caretRangeFromPoint?.(event.clientX,event.clientY);
                 edit(b,p&&el.contains(p.startContainer)?(point(p.startContainer,p.startOffset)?.pos??null):0);
             }
             showHelper();
         });
+        el.addEventListener('pointermove',event=>hoverBoundary(b,event));
+        el.addEventListener('pointerleave',()=>{if(boundary?.block===b)clearBoundary();});
         return b;
     }
     function register(target,tail=false) {
         const original=tail?'':(target.dataset.liveRaw ?? target.dataset.syntaxPrefix+target.textContent);
         const g={line:tail?-1:Number(target.dataset.editLine),part:Number(target.dataset.editPart||0),
-            original,kind:target.dataset.editKind,beforeMetadata:target.dataset.beforeMetadata==='true',sourceOnly:target.dataset.sourceOnly==='true',regionLabel:target.getAttribute('aria-label')||'',imagesDir:target.dataset.imagesDir||'',tail,joinBefore:target.dataset.joinBefore==='true',blocks:[],anchor:document.createComment('source')};
+            original,tableRange:target.dataset.tableRange==='true',kind:target.dataset.editKind,beforeMetadata:target.dataset.beforeMetadata==='true',sourceOnly:target.dataset.sourceOnly==='true',regionLabel:target.getAttribute('aria-label')||'',tableContext:tail?tailTableContext:(target.dataset.tableContext?JSON.parse(target.dataset.tableContext):null),imagesDir:target.dataset.imagesDir||'',tail,joinBefore:target.dataset.joinBefore==='true',blocks:[],anchor:document.createComment('source')};
         g.literal=['cell','quote','code','range','list-text'].includes(g.kind);
         if(g.kind==='cell'){
             // Keep native table rows/cells and their value-based accessible names.
@@ -267,15 +386,16 @@ export function syntaxFrame({headerLine, empty}) {
     }
     function finish(keepTable=false) {
         if (!active) return;
-        const {block,input,cellStart,inline}=active;
-        if(cellStart===undefined&&!inline)block.raw=input.value;
+        const {block,input,cellStart,inline,cellWarning}=active;
+        cellWarning?.remove();
+        if(cellStart===undefined&&!inline)setRaw(block,input.value);
         lastCaret={block,start:(inline?.start??cellStart??0)+input.selectionStart,end:(inline?.start??cellStart??0)+input.selectionEnd,needsPosition:input.readOnly};
         const selection=getSelection();
         const anchor=selection&&!selection.isCollapsed ? point(selection.anchorNode,selection.anchorOffset) : null;
         const focus=anchor ? point(selection.focusNode,selection.focusOffset) : null;
         active=null; off();
         if(keepTable&&inline)inline.holder.replaceWith(document.createTextNode(input.value));
-        else if(keepTable&&cellStart!==undefined)input.replaceWith(document.createTextNode(input.value));else paint(block);
+        else if(keepTable&&cellStart!==undefined){const cell=input.closest('td,th');input.replaceWith(document.createTextNode(input.value));if(cell)cell.setAttribute('aria-label',cellName(cell,input.value));}else paint(block);
         // An empty, newly split paragraph is only a caret position until the user types.
         if ((!block.raw || block.raw===block.placeholder) && block.group.blocks.length>1) {
             block.group.blocks.splice(block.group.blocks.indexOf(block),1);block.el.remove();
@@ -291,15 +411,46 @@ export function syntaxFrame({headerLine, empty}) {
     function finishUnfocused(){
         if(active&&!composing&&!pointerTransfer&&!active.block.el.contains(document.activeElement))finish();
     }
-    function snapshot(g) {return g.blocks.map(b=>b.raw);}
+    function blockState(b){
+        return {raw:b.raw,lineMap:b.lineMap,tableExpected:b.tableExpected,invalidTable:b.invalidTable};
+    }
+    function sameState(a,b){
+        return a.raw===b.raw&&a.lineMap===b.lineMap&&a.tableExpected===b.tableExpected&&a.invalidTable===b.invalidTable;
+    }
+    function restoreBlockState(b,state){
+        if(sameState(b,state))return;
+        Object.assign(b,state);
+        pending.delete(b.id);b.revision=++revision;b.html=undefined;b.rendered=undefined;
+    }
+    function snapshot(g) {
+        const values=g.blocks.map(b=>b.raw);
+        values.states=g.blocks.map(blockState);
+        return values;
+    }
+    // A raw edit may change physical lines. Preserve origins of unchanged prefix
+    // and suffix lines; changed lines retain their position if the count is stable.
+    function setRaw(b,raw){
+        if(active?.block===b&&active.initialState?.raw===raw){restoreBlockState(b,active.initialState);return;}
+        if(raw!==b.raw){b.tableExpected=null;b.invalidTable=null;}
+        if(b.lineMap&&raw!==b.raw){
+            const old=b.raw.split('\n'),next=raw.split('\n');
+            if(old.length!==next.length){
+                let i=0,j=0;
+                while(i<old.length&&i<next.length&&old[i]===next[i])i++;
+                while(j<old.length-i&&j<next.length-i&&old.at(-1-j)===next.at(-1-j))j++;
+                b.lineMap=[...b.lineMap.slice(0,i),...Array(next.length-i-j).fill(-1),...b.lineMap.slice(old.length-j)];
+            }
+        }
+        b.raw=raw;
+    }
     function remember(changes,index,caret) {
-        if (changes.every(({before,after})=>before.length===after.length && before.every((v,i)=>v===after[i])))return;
+        if (changes.every(({before,after})=>before.length===after.length && before.every((v,i)=>v===after[i]&&sameState(before.states[i],after.states[i]))))return;
         undo.push({changes,index,caret});if(undo.length>160)undo.shift();redo.length=0;
     }
     function record(g,before,after,index,caret){remember([{g,before,after}],index,caret);}
     function rebuild(g,values){
         for(const b of g.blocks){pending.delete(b.id);b.el.remove();}
-        g.blocks=[];values.forEach((v,i)=>add(g,v,i));
+        g.blocks=[];values.forEach((v,i)=>add(g,v,i,values.states?.[i]));
     }
     function history(reverse) {
         const from=reverse?redo:undo,to=reverse?undo:redo,step=from.pop();
@@ -321,12 +472,15 @@ export function syntaxFrame({headerLine, empty}) {
         const span=between(left,right);if(!span)return false;
         const i=left.group.blocks.indexOf(left),j=right.group.blocks.indexOf(right);
         if(i<0||j<0||(left.group===right.group&&i>j))return false;
+        if(span.some((g,k)=>g.blocks.slice(k===0?i:0,k===span.length-1?j+1:undefined).some(b=>b.tableExpected)))return false;
         const changes=span.map(g=>({g,before:snapshot(g)}));
         const head=changes[0].before.slice(0,i);
         const suffix=changes.at(-1).before.slice(j+1);
         const raw=left.raw.slice(0,start)+text+right.raw.slice(end);
         active=null;off();
-        rebuild(left.group,[...head,raw,...suffix]);
+        const values=[...head,raw,...suffix];
+        values.states=[...changes[0].before.states.slice(0,i),null,...changes.at(-1).before.states.slice(j+1)];
+        rebuild(left.group,values);
         for(const g of span.slice(1))rebuild(g,[]);
         for(const change of changes)change.after=snapshot(change.g);
         remember(changes,i,start);
@@ -397,7 +551,7 @@ export function syntaxFrame({headerLine, empty}) {
     function setText(value,start,end=start) {
         if(!active)return;
         const {block:b,input}=active, g=b.group, old=snapshot(g);
-        input.value=value;b.raw=active.inline?active.inline.prefix+value+active.inline.suffix:value;
+        input.value=value;setRaw(b,active.inline?active.inline.prefix+value+active.inline.suffix:value);
         input.setSelectionRange(start,end);
         record(g,old,snapshot(g),g.blocks.indexOf(b),(active.inline?.start||0)+start);grow(input);dirty();
     }
@@ -417,17 +571,17 @@ export function syntaxFrame({headerLine, empty}) {
             const choose=e=>{if(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home','End'].includes(e.key)||((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='a'))unlock();};
             input.addEventListener('pointerdown',unlock);input.addEventListener('keydown',choose,true);offset=0;
         }
-        active={block:b,input,initial:b.raw};
+        active={block:b,input,initial:b.raw,initialState:b.group.tableRange||b.tableExpected||b.lineMap?blockState(b):null};
         let compositionStart;
         input.addEventListener('compositionstart',()=>{composing=true;compositionStart=snapshot(b.group);});
         input.addEventListener('compositionend',()=>{
-            composing=false;b.raw=input.value;
+            composing=false;setRaw(b,input.value);
             if(compositionStart)record(b.group,compositionStart,snapshot(b.group),b.group.blocks.indexOf(b),input.selectionStart);
             compositionStart=null;dirty();
             finishUnfocused();
         });
         input.addEventListener('input',()=>{
-            const old=snapshot(b.group); b.raw=input.value;
+            const old=snapshot(b.group);setRaw(b,input.value);
             if(!composing)record(b.group,old,snapshot(b.group),b.group.blocks.indexOf(b),input.selectionStart);
             grow(input);dirty();
         });
@@ -544,6 +698,9 @@ export function syntaxFrame({headerLine, empty}) {
         }
         const start=Math.min(position?.block===b ? position.start : b.raw.length,b.raw.length);
         const end=Math.min(position?.block===b ? position.end : start,b.raw.length);
+        if(b.tableExpected&&(start!==end||start!==0&&start!==b.raw.length)){
+            off();const hint=document.createElement('small');hint.setAttribute('role','status');hint.textContent='表の構造は「AsciiDoc構文を編集」で変更できます。';b.el.append(hint);return;
+        }
         if(group.kind==='image'&&b.raw.startsWith('image::')&&(start!==end||start!==0&&start!==b.raw.length||start===0&&group.beforeMetadata)){
             off();const hint=document.createElement('small');hint.setAttribute('role','status');
             hint.textContent=group.beforeMetadata?'この画像は題名・属性を保持するため、末尾で次の要素を挿入できます。':'画像の先頭か末尾にカーソルを置いて挿入してください。';
@@ -559,10 +716,12 @@ export function syntaxFrame({headerLine, empty}) {
             active=null;off();
             // Retain the two exact text fragments on opposite sides of the new block.
             const values=[...before.slice(0,index),...(left?[left]:[]),raw,...(right?[right]:[]),...before.slice(index+1)];
+            values.states=[...before.states.slice(0,index),...(left?[left===b.raw?before.states[index]:null]:[]),null,
+                ...(right?[right===b.raw?before.states[index]:null]:[]),...before.states.slice(index+1)];
             rebuild(group,values);layoutLists();
             const inserted=group.blocks[index+Number(!!left)];
             lastCaret={block:inserted,start:0,end:0};inserted.el.focus();
-            record(group,before,values,index,start);dirty();
+            record(group,before,snapshot(group),index,start);dirty();
         };
         if(kind==='table'){
             const form=document.createElement('fieldset');helper=form;form.className='insert-table';
@@ -729,7 +888,7 @@ export function syntaxFrame({headerLine, empty}) {
     document.addEventListener('pointerdown',e=>{
         // Focusing a second control inside the same block also blurs the first.
         // Keep its form alive until pointer activation has reached the destination.
-        pointerTransfer=active&&document.activeElement!==e.target?{}:false;
+        pointerTransfer=(active||helper?.classList.contains('table-cell-menu')&&helper.contains(e.target))&&document.activeElement!==e.target?{}:false;
     },true);
     function releasePointer(){
         pointerTransfer=false;
@@ -753,6 +912,11 @@ export function syntaxFrame({headerLine, empty}) {
         window.removeEventListener('message',connect);port=e.ports[0];
         port.onmessage=({data,ports})=>{
             if(data?.type==='insert-element'){insertAtCaret(data.kind);return;}
+            if(data?.type==='table-invalid'){
+                const item=pending.get(data.id),b=item?.b;
+                if(b&&b.revision===data.revision&&item.raw===b.raw){pending.delete(b.id);b.invalidTable=b.raw;if(active?.block!==b&&b.el.isConnected)paint(b);}
+                return;
+            }
             if(data?.type==='block-html'){
                 const item=pending.get(data.id), b=item?.b;
                 if(b && b.revision===data.revision && item.raw===b.raw){
