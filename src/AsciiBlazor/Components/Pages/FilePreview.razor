@@ -28,6 +28,10 @@
     <div class="menu-group">
         <button class="menu-title" type="button" disabled="@(busy || confirmOpen)" aria-expanded="false">挿入</button>
         <div class="menu-dropdown">
+            @foreach (var (key, label) in InsertableElements)
+            {
+                <button type="button" @onclick="() => InsertElementAsync(key)" disabled="@(busy || !syntaxMode || visual is null)">@label</button>
+            }
             <button type="button" @onclick="BeginQuoteAsync" disabled="@(busy || buffer is null || editing || visual is not null && !syntaxMode || Dirty)">コード引用</button>
         </div>
     </div>

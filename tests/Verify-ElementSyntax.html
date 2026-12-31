@@ -25,6 +25,24 @@ async function fixture(source){
     return {d,ctrl,at,key,input,type,focus,read,slots,f,calls};
 }
 try {
+    for(const route of ['menu','context']){
+        const x=await fixture('= Title\n\nLeftRight\n\nNeighbor');
+        x.focus(2);x.input().setSelectionRange(4,4);
+        if(route==='context'){
+            x.key('ContextMenu');const sel=x.d.querySelector('select');sel.value='insert:table';sel.dispatchEvent(new Event('change'));
+        }else{
+            x.input().blur();await wait(0);await x.ctrl.insertElement('table');
+        }
+        await until(()=>x.d.querySelector('fieldset.insert-table'),'table dimensions '+route);
+        const form=x.d.querySelector('fieldset.insert-table'),[rows,cols]=form.querySelectorAll('input');
+        rows.value='2';cols.value='3';form.querySelector('button').click();
+        const table='[cols="1,1,1"]\n|===\n|セル1・1 |セル1・2 |セル1・3\n|セル2・1 |セル2・2 |セル2・3\n|===';
+        const actual=await x.read();check(actual[0]?.text==='Left\n\n'+table+'\n\nRight','table missed caret: '+route+' '+JSON.stringify(actual));
+        await until(()=>x.at(2,1)?.querySelectorAll('td,th').length===6,'table preview '+route);
+        x.key('z',{ctrlKey:true});check((await x.read()).length===0,'table undo '+route);
+        x.key('y',{ctrlKey:true});check((await x.read())[0]?.text.includes(table),'table redo '+route);
+        x.ctrl.close();x.f.remove();
+    }
     const x=await fixture('= Heading\r\n\r\nSame word\n\nSame word\n\n* One\n* Two\n\ninclude::X.cs[lines=1]');
     const {d,at,key,input,type,focus,read}=x;
     check(!d.querySelector('button,textarea,select'),'persistent edit form');

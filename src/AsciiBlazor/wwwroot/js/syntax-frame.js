@@ -1,9 +1,10 @@
 // Runs inside the opaque preview frame. Only parser-issued source anchors become editable.
 export function syntaxFrame({headerLine, empty}) {
     const groups = [], undo = [], redo = [], listRegions = [];
-    let port, active, helper, composing = false, pointerTransfer = false, nextId = 0, revision = 0;
+    let port, active, helper, lastCaret, composing = false, pointerTransfer = false, nextId = 0, revision = 0;
     const pending = new Map();
     const names = {heading:'見出し', paragraph:'段落', cell:'表のセル', quote:'引用本文', item:'項目', code:'コード'};
+    const insertions = {table:'表',image:'画像',heading:'見出し',ulist:'箇条書き',olist:'番号付きリスト',code:'コードブロック',quote:'引用'};
     const parts = value => value.match(/^(={1,6} |\* |\. )?(.*)$/su);
     const groupValue = g => g.blocks.filter(b=>b.raw.length && b.raw!==b.placeholder).map(b=>b.raw).join('\n\n');
     function changes() {
@@ -81,7 +82,12 @@ export function syntaxFrame({headerLine, empty}) {
             if (event.key==='Enter'||event.key==='F2') {event.preventDefault();edit(b,0);}
         });
         el.addEventListener('contextmenu',event=>{
-            event.preventDefault(); if (active?.block!==b) edit(b,0); showHelper();
+            event.preventDefault();
+            if (active?.block!==b) {
+                const p=document.caretRangeFromPoint?.(event.clientX,event.clientY);
+                edit(b,p&&el.contains(p.startContainer)?(point(p.startContainer,p.startOffset)?.pos||0):0);
+            }
+            showHelper();
         });
         return b;
     }
@@ -131,6 +137,7 @@ export function syntaxFrame({headerLine, empty}) {
     function finish() {
         if (!active) return;
         const {block,input}=active; block.raw=input.value;
+        lastCaret={block,start:input.selectionStart,end:input.selectionEnd};
         const selection=getSelection();
         const anchor=selection&&!selection.isCollapsed ? point(selection.anchorNode,selection.anchorOffset) : null;
         const focus=anchor ? point(selection.focusNode,selection.focusOffset) : null;
@@ -328,15 +335,71 @@ export function syntaxFrame({headerLine, empty}) {
         const match=parts(input.value), old=(match[1]||'').length;
         setText(prefix+match[2],Math.max(prefix.length,input.selectionStart-old+prefix.length));off();input.focus();
     }
+    function insertAtCaret(kind) {
+        if (!Object.hasOwn(insertions,kind) || composing) return;
+        const position=active?{block:active.block,start:active.input.selectionStart,end:active.input.selectionEnd}:lastCaret;
+        let b=position?.block;
+        if (!b || !b.el.isConnected) b=groups.at(-1)?.blocks.at(-1);
+        if (!b) return;
+        const group=b.group;
+        if (group.literal || group.line===headerLine) {
+            // A block inside a title or table cell would change the meaning of nearby source.
+            off();
+            const hint=document.createElement('span');hint.setAttribute('role','status');
+            hint.textContent='本文の段落または文書末尾にカーソルを置いて挿入してください。';
+            b.el.append(hint);return;
+        }
+        const start=Math.min(position?.block===b ? position.start : b.raw.length,b.raw.length);
+        const end=Math.min(position?.block===b ? position.end : start,b.raw.length);
+        if(!active)edit(b,start);
+        const input=active.input;
+        off();
+        const submit=raw=>{
+            const index=group.blocks.indexOf(b);
+            if(index<0)return;
+            const before=snapshot(group), left=b.raw.slice(0,start), right=b.raw.slice(end);
+            active=null;off();
+            // Retain the two exact text fragments on opposite sides of the new block.
+            const values=[...before.slice(0,index),...(left?[left]:[]),raw,...(right?[right]:[]),...before.slice(index+1)];
+            rebuild(group,values);layoutLists();
+            const inserted=group.blocks[index+Number(!!left)];
+            lastCaret={block:inserted,start:0,end:0};inserted.el.focus();
+            record(group,before,values,index,start);dirty();
+        };
+        if(kind==='table'){
+            const form=document.createElement('fieldset');helper=form;form.className='insert-table';
+            const fields=[];
+            for(const caption of ['行数','列数']){
+                const label=document.createElement('label');label.textContent=caption;
+                const field=document.createElement('input');field.type='number';field.required=true;field.min='1';field.max='32';field.value='2';
+                label.append(field);form.append(label);fields.push(field);
+            }
+            const ok=document.createElement('button');ok.type='button';ok.textContent='表を挿入';form.append(ok);
+            ok.addEventListener('click',e=>{
+                e.preventDefault();const [rows,cols]=fields.map(f=>f.valueAsNumber);
+                if(![rows,cols].every(v=>Number.isSafeInteger(v)&&v>0&&v<=32))return;
+                const lines=Array.from({length:rows},(_,i)=>Array.from({length:cols},(_,k)=>'|セル'+(i+1)+'・'+(k+1)).join(' '));
+                submit('[cols="'+Array(cols).fill('1').join(',')+'"]\n|===\n'+lines.join('\n')+'\n|===');
+            });
+            form.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target!==ok){e.preventDefault();ok.click();}if(e.key==='Escape'){e.preventDefault();off();input.focus();}});
+            form.addEventListener('focusout',()=>queueMicrotask(()=>{if(helper===form&&!form.contains(document.activeElement)){off();finishUnfocused();}}));
+            b.el.append(form);fields[0].focus();fields[0].select();return;
+        }
+        const examples={image:'image::image.png[画像の説明]',heading:'== 見出し',ulist:'* 項目',olist:'. 項目',code:'[source]\n----\nコード\n----',quote:'____\n引用文\n____'};
+        submit(examples[kind]);
+    }
     function showHelper(){
         if(!active||active.block.group.literal)return;
         off();
         const sel=document.createElement('select');helper=sel;sel.setAttribute('aria-label','要素の種類');
         for(const [p,n] of [['','段落'],['= ','文書の題名'],['== ','見出し 1'],['=== ','見出し 2'],['==== ','見出し 3'],['===== ','見出し 4'],['====== ','見出し 5'],['* ','箇条書き'],['. ','番号付きリスト']])
             if(p!=='= '||canTitle(active.block))sel.add(new Option(n,p));
+        const inserts=document.createElement('optgroup');inserts.label='カーソル位置に挿入';
+        for(const [key,label] of Object.entries(insertions))inserts.append(new Option(label+'を挿入','insert:'+key));
+        sel.append(inserts);
         sel.value=parts(active.input.value)[1]||'';sel.size=sel.options.length;
         active.block.el.append(sel);sel.focus();
-        sel.addEventListener('change',()=>changeKind(sel.value));
+        sel.addEventListener('change',()=>sel.value.startsWith('insert:')?insertAtCaret(sel.value.slice(7)):changeKind(sel.value));
         sel.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();active.input.focus();off();}});
         sel.addEventListener('blur',()=>queueMicrotask(()=>{if(helper!==sel)return;off();finishUnfocused();}));
     }
@@ -441,6 +504,7 @@ export function syntaxFrame({headerLine, empty}) {
         if(e.source!==parent||e.data!=='ascii-visual-connect'||!e.ports[0])return;
         window.removeEventListener('message',connect);port=e.ports[0];
         port.onmessage=({data,ports})=>{
+            if(data?.type==='insert-element'){insertAtCaret(data.kind);return;}
             if(data?.type==='block-html'){
                 const item=pending.get(data.id), b=item?.b;
                 if(b && b.revision===data.revision && item.raw===b.raw){

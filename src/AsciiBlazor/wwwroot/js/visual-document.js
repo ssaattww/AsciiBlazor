@@ -273,6 +273,7 @@ export function mountVisual(frame, html, dotnet, generation) {
                 ready.then(() => { if (!expired) port1.postMessage(null, [query.port2]); });
             });
         },
+        insertElement(kind) { return ready.then(()=>port1.postMessage({type:'insert-element',kind})); },
         resume() { port1.postMessage('resume'); },
         close() {
             window.removeEventListener('message', connect);
