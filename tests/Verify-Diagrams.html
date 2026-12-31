@@ -3,6 +3,7 @@
 <output>RUNNING</output>
 <script type="module">
 import {prepareDocument} from './PreviewFixture.js';
+import {mountVisual} from '../src/AsciiBlazor/wwwroot/js/visual-document.js';
 const output=document.querySelector('output');
 try {
     const {source,result}=await (await fetch('../artifacts/verification/diagram-result.json')).json();
@@ -26,6 +27,39 @@ try {
     const disabled=await prepareDocument(block(source));
     const fallback=parse(await disabled.render([],[],false,[],['作図プラグインを有効にしてください。']));
     if(fallback.querySelector('img')||!fallback.body.textContent.includes(source)||!fallback.body.textContent.includes('作図プラグインを有効にしてください。'))throw Error('無効時の原文');
+    // The managed host separately proves whole-source placement and limits;
+    // verify frame refreshes use that batch result even for identical drawings.
+    const repeated=await prepareDocument(Array.from({length:17},()=>block(source)).join('\n\n'),true,true);
+    const warning='作図数が上限（16件）を超えています。';
+    await repeated.render([],[],false,[],[...Array(16).fill(result),warning]);
+    const frame=document.createElement('iframe');frame.width='800';frame.height='500';
+    frame.sandbox.add('allow-scripts','allow-same-origin');frame.allow='focus-without-user-activation *';document.body.append(frame);
+    let batches=0;
+    const control=mountVisual(frame,repeated.editable(true).html,{invokeMethodAsync:async(method,generation,edits,sites)=>{
+        if(method==='LocateLiveDiagrams'){
+            batches++;
+            const removed=edits.some(e=>e.line===0&&e.text==='Removed.');
+            return sites.map(site=>({id:site.id,index:site.index,text:site.blockRaw,value:removed||site.line!==16*(block(source).split('\n').length+1)?result:warning}));
+        }
+        if(method==='RenderLiveDiagrams')throw Error('fragment drawing bypassed whole-document limit');
+        return [];
+    }},1);
+    const until=async f=>{for(let i=0;i<300;i++){if(f())return;await new Promise(r=>setTimeout(r,20));}throw Error('live diagram update timed out');};
+    await control.read();control.resume();
+    await until(()=>!frame.contentDocument.body.inert&&batches>0);
+    const d=frame.contentDocument, images=()=>d.querySelectorAll('img[alt="Mermaid フローチャート"]'), last=d.querySelectorAll('[data-diagram-line]')[16].closest('.live-block');
+    const key=(element,k,options={})=>element.dispatchEvent(new KeyboardEvent('keydown',{key:k,bubbles:true,cancelable:true,...options}));
+    function edit(target,value){
+        target.focus();key(target,'Enter');const field=target.querySelector('textarea');
+        if(!field)throw Error('diagram raw editing is unavailable');
+        field.value=value;field.dispatchEvent(new InputEvent('input',{bubbles:true}));field.blur();
+    }
+    edit(last,block(source.replace('受付','申請')));
+    await until(()=>images().length===16&&d.body.innerText.includes('申請')&&d.body.innerText.includes(warning));
+    const first=images()[0].closest('.live-block');
+    edit(first,'Removed.');
+    await until(()=>images().length===16&&!d.body.innerText.includes(warning));
+    control.close();frame.remove();
     output.textContent='PASS';
 }catch(e){output.textContent='FAIL: '+e.message;}
 </script>

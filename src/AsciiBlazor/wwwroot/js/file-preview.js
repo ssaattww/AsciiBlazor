@@ -149,7 +149,7 @@ export async function prepareDocument(source, visual = false, live = false, imag
                 const local=!node.sourceLocation?.file && close>open;
                 const supported=local && lines[open-1]==='[mermaid]' && fence==='----';
                 const text=local?lines.slice(open+1,close).join('\n'):'';
-                const id=inputs.push({text,supported})-1;
+                const id=inputs.push({text,supported,line:local?open-1:null})-1;
                 const tpl=document.createElement('template');tpl.innerHTML=html;
                 const root=tpl.content.firstElementChild, pre=root?.querySelector('pre');
                 if(!root||!pre)return html;
@@ -214,9 +214,13 @@ export async function prepareDocument(source, visual = false, live = false, imag
                 if(typeof html==='string'||format.highlight)mapping?.rememberCode(node,format);
             }
             let diagramIndex=0;
-            for(const [node] of diagrams){
+            for(const [node,input] of diagrams){
                 const value=drawn[diagramIndex++], pre=node.querySelector('pre');
                 if(!pre)continue;
+                const holder=document.createElement('div');holder.className='diagram-preview';
+                pre.replaceWith(holder);holder.append(pre);
+                mapping?.rememberDiagram(holder,input.line);
+                if(editFragment && input.line!==null)holder.dataset.diagramLine=String(input.line);
                 if(localImageData.test(value)){
                     try{
                         const image=await decodeImage(value);
@@ -227,7 +231,7 @@ export async function prepareDocument(source, visual = false, live = false, imag
                     }catch{}
                 }
                 const notice=document.createElement('p');
-                notice.textContent=localImageData.test(value)?'作図画像を表示できません。':value||'作図プラグインを有効にしてください。';
+                notice.textContent=localImageData.test(value)?'作図画像を表示できません。':value||(editFragment?'作図を更新中…':'作図プラグインを有効にしてください。');
                 pre.before(notice);
             }
             let body=clean.innerHTML;

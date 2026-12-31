@@ -5,6 +5,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
     let port, active, helper, lastCaret, listRequestFocus, composing = false, pointerTransfer = false, listPending = false, nextId = 0, revision = 0;
     const pending = new Map();
     let deferredLayout, quoteRefreshQueued = false;
+    let diagramRevision=0, diagramTimer, diagramSignature;
     const names = {heading:'見出し', paragraph:'段落', cell:'表のセル', quote:'引用本文', item:'項目','list-text':'項目本文','block-text':'ブロック本文', code:'コード',image:'画像',range:'原文'};
     const insertions = {table:'表',image:'画像',heading:'見出し',ulist:'箇条書き',olist:'番号付きリスト',code:'コードブロック',quote:'引用'};
     const parts = value => value.match(/^(={1,6} |\* |\. )?(.*)$/su);
@@ -25,7 +26,46 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
             operation:g.tail ? 'end' : !g.blocks.length ? 'join' : g.kind==='code' ? 'code' : g.kind==='image'?(g.blocks.length>1?'image-blocks':'image'):g.kind==='range'?'range':g.literal ? null : 'replace'
         }));
     }
-    function dirty() { port?.postMessage(changes().length!==0); }
+    function dirty() { port?.postMessage(changes().length!==0); if(!active)refreshDiagrams(); }
+    function diagramSites(){
+        const sites=[];
+        for(const g of groups){
+            let relativeLine=0;
+            for(const b of g.blocks){
+                if(!b.raw||b.raw===b.placeholder)continue;
+                for(const [index,node] of [...b.el.querySelectorAll('[data-diagram-line]')].entries()){
+                    sites.push({node,b,site:{id:b.id,index,line:g.line,part:g.part,blockRaw:b.raw,relativeLine,diagramLine:Number(node.dataset.diagramLine)}});
+                }
+                relativeLine+=b.raw.split('\n').length+1;
+            }
+        }
+        return sites;
+    }
+    function refreshDiagrams(){
+        if(!port)return;
+        const sites=diagramSites();
+        if(!sites.length && diagramSignature===undefined)return;
+        if(!sites.length){diagramSignature=undefined;++diagramRevision;clearTimeout(diagramTimer);return;}
+        const edits=changes();
+        const signature=JSON.stringify([edits,sites.map(x=>x.site)]);
+        if(signature===diagramSignature)return;
+        diagramSignature=signature;
+        const token=++diagramRevision;
+        clearTimeout(diagramTimer);
+        diagramTimer=setTimeout(()=>{
+            if(token!==diagramRevision)return;
+            port.postMessage({type:'refresh-diagrams',revision:token,edits,sites:sites.map(x=>x.site)});
+        },100);
+    }
+    function updateDiagram(node,text,value){
+        const pre=document.createElement('pre');pre.textContent=text;
+        const hint=document.createElement('p');hint.textContent=value;
+        if(typeof value==='string'&&/^data:image\/svg\+xml;base64,/.test(value)){
+            const image=document.createElement('img'); image.alt='Mermaid フローチャート';
+            image.addEventListener('error',()=>{if(image.parentElement===node){hint.textContent='作図画像を表示できません。';node.replaceChildren(hint,pre);}}, {once:true});
+            image.src=value;node.replaceChildren(image);
+        }else node.replaceChildren(hint,pre);
+    }
     function requestColor(b) {
         if (!port || !b.group.codeFormat) return;
         const input = active?.block===b ? active.input : null;
@@ -68,6 +108,10 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
     const cellName=(cell,value)=>value||'空のセル ('+(cell.parentElement.rowIndex+1)+' 行 '+(cell.cellIndex+1)+' 列)';
     function paint(b) {
         paintContent(b);
+        // A newly restored block must not reuse a picture allocated by an older document quota.
+        if(port)for(const node of b.el.querySelectorAll('[data-diagram-line]')){
+            if(node.querySelector('img'))updateDiagram(node,b.raw,'作図を更新中…');
+        }
         const table=localTable(b);
         b.el.classList.toggle('editable-table',!!table);
         if(table){
@@ -76,6 +120,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
             }
         }
         if(b.el.parentElement?.tagName==='LI')b.el.parentElement.setAttribute('aria-label',b.el.textContent);
+        if(port && b.el.querySelector('[data-diagram-line]')){diagramSignature=undefined;refreshDiagrams();}
     }
     // Map the rendered label to its parser-identified physical source segment.
     function listLabelParts(g,raw){
@@ -464,6 +509,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
         const g={sourceOwner:target.dataset.sourceOnly?undefined:target.closest('[data-source-owner]')?.dataset.sourceOwner,line:tail?-1:Number(target.dataset.editLine),part:Number(target.dataset.editPart||0),
             original,quoteRaw:original,quoteDirective:target.dataset.quoteDirective==='true',quoteFormat:target.dataset.quoteDirective&&target.querySelector('[data-code-format]')?JSON.parse(target.querySelector('[data-code-format]').dataset.codeFormat):null,termDelimiter:target.dataset.termDelimiter,callout:target.dataset.callout==='true',definition:target.dataset.definition==='true',codeFormat:target.dataset.codeFormat ? JSON.parse(target.dataset.codeFormat) : null,listPrefix:target.dataset.listPrefix||null,paragraphRange:target.dataset.paragraphRange==='true',tableRange:target.dataset.tableRange==='true',kind:target.dataset.editKind,beforeMetadata:target.dataset.beforeMetadata==='true',sourceOnly:target.dataset.sourceOnly==='true',regionLabel:target.getAttribute('aria-label')||'',tableContext:tail?tailTableContext:(target.dataset.tableContext?JSON.parse(target.dataset.tableContext):null),imagesDir:target.dataset.imagesDir||'',tail,joinBefore:target.dataset.joinBefore==='true',blocks:[],anchor:document.createComment('source')};
         g.literal=['cell','quote','code','range','list-text','block-text'].includes(g.kind);
+        for(const node of target.querySelectorAll('[data-diagram-line]'))node.dataset.diagramLine=String(Number(node.dataset.diagramLine)-g.line);
         if(g.kind==='cell'){
             // Keep native table rows/cells and their value-based accessible names.
             g.cell=target.closest('td,th');
@@ -1242,6 +1288,16 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
             if(data?.type==='table-invalid'){
                 const item=pending.get(data.id),b=item?.b;
                 if(b&&b.revision===data.revision&&item.raw===b.raw){pending.delete(b.id);b.invalidTable=b.raw;if(active?.block!==b&&b.el.isConnected)paint(b);}
+                return;
+            }
+            if(data?.type==='diagram-images'){
+                if(data.revision!==diagramRevision)return;
+                const sites=diagramSites();
+                for(const {site,node} of sites){
+                    const drawn=data.drawn.find(d=>d.id===site.id&&d.index===site.index);
+                    if(drawn?.text!==undefined)updateDiagram(node,drawn.text,drawn.value??'作図を表示できません。');
+                    else updateDiagram(node,site.blockRaw,'作図の位置を確認してください。');
+                }
                 return;
             }
             if(data?.type==='block-html'){

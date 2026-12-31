@@ -7,7 +7,56 @@ namespace AsciiBlazor.Preview;
 
 public static partial class DiagramRendering
 {
-    public sealed record Input(string Text, bool Supported);
+    public sealed record Input(string Text, bool Supported, int? Line = null);
+
+    public sealed record LiveSite(int Id, int Index, int Line, int Part, string BlockRaw, int RelativeLine, int DiagramLine);
+
+    internal static (string Source, int?[] Locations) Place(string original, VisualDocument view, VisualTextEdit[] edits, LiveSite[] sites)
+    {
+        var locations = sites.Select(site => edits.Any(e => e.Line == site.Line && e.Part == site.Part && e.Operation is not null)
+            ? (int?)null : site.Line + site.RelativeLine + site.DiagramLine).ToArray();
+        var source = ElementSyntax.ApplyLive(original, view, edits, trackReplacement: (before, edit, start, end, replacement) =>
+        {
+            var next = before[..start] + replacement + before[end..];
+            for (int i = 0; i < sites.Length; i++)
+            {
+                var site = sites[i];
+                if (site.Line == edit.Line && site.Part == edit.Part)
+                {
+                    try
+                    {
+                        var placed = ElementSyntax.PlacedOffset(edit.Text, replacement, site.BlockRaw, site.RelativeLine);
+                        locations[i] = ElementSyntax.PhysicalLine(next, start + placed) + site.DiagramLine;
+                    }
+                    catch (InvalidDataException) { locations[i] = null; }
+                }
+                else if (locations[i] is { } line)
+                {
+                    var offset = LineOffset(before, line);
+                    locations[i] = offset < 0 || offset >= start && offset < end ? null :
+                        ElementSyntax.PhysicalLine(next, offset >= end ? offset + replacement.Length - (end - start) : offset);
+                }
+            }
+        });
+        return (source, locations);
+    }
+
+    private static int LineOffset(string source, int line)
+    {
+        if (line < 0) return -1;
+        for (int offset = 0; offset <= source.Length; offset++)
+        {
+            if (line == 0) return offset;
+            if (offset == source.Length) break;
+            if (source[offset] == '\r')
+            {
+                if (offset + 1 < source.Length && source[offset + 1] == '\n') offset++;
+                line--;
+            }
+            else if (source[offset] == '\n') line--;
+        }
+        return -1;
+    }
 
     internal static string[] Render(Input[] diagrams, IReadOnlyList<IDiagramRenderer> renderers)
     {
