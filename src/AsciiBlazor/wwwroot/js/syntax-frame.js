@@ -38,9 +38,9 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
     function notify(b) {
         const token = ++revision;
         b.revision=token;
-        if (!port || !b.raw || b.group.literal&&b.group.kind!=='range' || b.raw===b.group.original) return;
+        if (!port || !b.raw || b.group.literal&&b.group.kind!=='range' || b.raw===b.group.original&&!b.group.quoteChanged) return;
         pending.set(b.id,{b,raw:b.raw});
-        port.postMessage({type:'render-block', id:b.id, revision:token, raw:b.raw,imagesDir:b.group.imagesDir,tableExpected:b.tableExpected,tableContext:b.group.paragraphRange||b.tableExpected||b.group.tableRange||/^\[cols=.*\]\n\|===/.test(b.raw)?b.group.tableContext:null});
+        port.postMessage({type:'render-block', id:b.id, revision:token, raw:b.raw,quoteLine:b.group.quoteDirective?b.group.line:null,quoteFormat:b.group.quoteFormat,imagesDir:b.group.imagesDir,tableExpected:b.tableExpected,tableContext:b.group.quoteDirective||b.group.paragraphRange||b.tableExpected||b.group.tableRange||/^\[cols=.*\]\n\|===/.test(b.raw)?b.group.tableContext:null});
     }
     const off = () => { if (helper) { helper.remove(); helper=null; } };
     function label(b) {
@@ -89,7 +89,8 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
         if (g.kind==='range'&&g.sourceOnly){
             const hint=document.createElement('small');hint.textContent=g.regionLabel+'：'+(b.raw.split('\n')[0]||'空行').slice(0,64);host.append(hint);return;
         }
-        if (b.raw===g.original && g.blocks.length===1 && g.originalNode) {
+        if (g.quoteDirective && b.raw!==g.original)g.quoteChanged=true;
+        if (!g.quoteChanged && b.raw===g.original && g.blocks.length===1 && g.originalNode) {
             host.append(g.originalNode.cloneNode(true)); return;
         }
         if (b.html!==undefined && b.rendered===b.raw) {
@@ -111,6 +112,10 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
             }
             if (g.region && /^[*.] /.test(b.raw) && tpl.content.querySelector('li>p:only-child')) host.append(tpl.content.querySelector('li>p'));
             else host.append(tpl.content); return;
+        }
+        if(g.quoteDirective && /^include::[^\r\n]+\[.*\]$/.test(b.raw)){
+            const status=document.createElement('small');status.setAttribute('role','status');status.textContent='引用を取得中…';
+            host.append(status);notify(b);return;
         }
         const [,prefix,body]=parts(b.raw);
         const tag=g.literal?'span':prefix?.startsWith('=')?'h'+(prefix.length-1):'p';
@@ -439,7 +444,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
     function register(target,tail=false) {
         const original=tail?'':(target.dataset.liveRaw ?? target.dataset.syntaxPrefix+target.textContent);
         const g={sourceOwner:target.dataset.sourceOnly?undefined:target.closest('[data-source-owner]')?.dataset.sourceOwner,line:tail?-1:Number(target.dataset.editLine),part:Number(target.dataset.editPart||0),
-            original,termDelimiter:target.dataset.termDelimiter,callout:target.dataset.callout==='true',definition:target.dataset.definition==='true',codeFormat:target.dataset.codeFormat ? JSON.parse(target.dataset.codeFormat) : null,listPrefix:target.dataset.listPrefix||null,paragraphRange:target.dataset.paragraphRange==='true',tableRange:target.dataset.tableRange==='true',kind:target.dataset.editKind,beforeMetadata:target.dataset.beforeMetadata==='true',sourceOnly:target.dataset.sourceOnly==='true',regionLabel:target.getAttribute('aria-label')||'',tableContext:tail?tailTableContext:(target.dataset.tableContext?JSON.parse(target.dataset.tableContext):null),imagesDir:target.dataset.imagesDir||'',tail,joinBefore:target.dataset.joinBefore==='true',blocks:[],anchor:document.createComment('source')};
+            original,quoteDirective:target.dataset.quoteDirective==='true',quoteFormat:target.dataset.quoteDirective&&target.querySelector('[data-code-format]')?JSON.parse(target.querySelector('[data-code-format]').dataset.codeFormat):null,termDelimiter:target.dataset.termDelimiter,callout:target.dataset.callout==='true',definition:target.dataset.definition==='true',codeFormat:target.dataset.codeFormat ? JSON.parse(target.dataset.codeFormat) : null,listPrefix:target.dataset.listPrefix||null,paragraphRange:target.dataset.paragraphRange==='true',tableRange:target.dataset.tableRange==='true',kind:target.dataset.editKind,beforeMetadata:target.dataset.beforeMetadata==='true',sourceOnly:target.dataset.sourceOnly==='true',regionLabel:target.getAttribute('aria-label')||'',tableContext:tail?tailTableContext:(target.dataset.tableContext?JSON.parse(target.dataset.tableContext):null),imagesDir:target.dataset.imagesDir||'',tail,joinBefore:target.dataset.joinBefore==='true',blocks:[],anchor:document.createComment('source')};
         g.literal=['cell','quote','code','range','list-text','block-text'].includes(g.kind);
         if(g.kind==='cell'){
             // Keep native table rows/cells and their value-based accessible names.

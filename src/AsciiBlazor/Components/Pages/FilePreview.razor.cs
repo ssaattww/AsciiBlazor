@@ -44,6 +44,25 @@ public partial class FilePreview : IAsyncDisposable
     public string? ColorLiveCode(int session, CodeListing listing, bool hasFailedQuote = false) =>
         session == visualSession && syntaxMode && visual is not null ? CodeColoring.Paint(listing, hasFailedQuote ? [] : Highlighters) : null;
 
+    private readonly Dictionary<int, long> quoteRevisions = [];
+
+    /// <summary>現在の文書の引用位置に、最新の編集で指定された範囲を返します。</summary>
+    [JSInvokable]
+    public async Task<object?> ReadLiveQuote(int session, int line, long revision, QuoteRequest request)
+    {
+        var view = visual;
+        if (session != visualSession || !syntaxMode || panel == Panel.Settings || view?.QuoteReads is not { } reads ||
+            request is not { Target.Length: > 0, Selector: not null, Value: not null }) return null;
+        var index = Array.IndexOf(view.QuoteLines, line);
+        if (index < 0 || Array.LastIndexOf(view.QuoteLines, line) != index ||
+            !view.Slots.Any(s => s.Line == line && s.Kind == "range" && s.Original.StartsWith("include::", StringComparison.Ordinal)) ||
+            revision <= quoteRevisions.GetValueOrDefault(line)) return null;
+        quoteRevisions[line] = revision;
+        bool Current() => session == visualSession && ReferenceEquals(view, visual) && panel != Panel.Settings &&
+            quoteRevisions.GetValueOrDefault(line) == revision;
+        return await reads.ReadAsync(index, request, Current);
+    }
+
     private bool syntaxMode;
     private Task EnterVisualAsync() => SwitchVisualAsync(false);
     private Task EnterSyntaxAsync() => SwitchVisualAsync(true);
@@ -251,6 +270,7 @@ public partial class FilePreview : IAsyncDisposable
         }
         CloseGuard.CheckVisualClose = null;
         visual = null;
+        quoteRevisions.Clear();
         mountFailed = false;
         visualSession++;
         visualDirty = false;
