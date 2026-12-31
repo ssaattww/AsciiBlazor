@@ -67,6 +67,47 @@ try{
     hover(t.rows[0].cells[0],'bottom').click();await expectTable(3,2);
     const implicit=(await x.read())[0].text;check(implicit==='|===\n|A |B\n\n||\n|C |D\n|===','implicit header gap moved');x.close();
     x=await fixture(implicit);check(first(x.d).tHead.rows[0].cells[1].textContent==='B','reopened implicit heading changed');x.close();
+    // Deleting either early row must not turn a former body row into an implicit heading.
+    for(const row of [0,1]){
+        const source='[cols="1,1"]\n|===\n|A|B\n|C|D\n\n\n|E|F\n\n|G|H\n|===';
+        x=await fixture(prefix+source+tail);t=first(x.d);check(!t.tHead,'original table unexpectedly headed');
+        const neighbor=tables(x.d)[1].outerHTML;
+        menu(t.rows[row].cells[0])[1].click();await expectTable(3,2);
+        check(!first(x.d).tHead&&first(x.d).tBodies[0].rows.length===3,'row deletion invented a heading');
+        const changed=source.replace(row===0?'|A|B\n':'|C|D\n','').replace('\n\n\n|E','\n|E');
+        const edit=(await x.read())[0];check(edit.text===changed,'unrelated gap changed on row deletion');
+        check(await verifyTableRanges([edit],x.v.slots),'row deletion rejected before save');
+        check(tables(x.d)[1].outerHTML===neighbor,'row deletion changed neighbor');
+        x.close();x=await fixture(prefix+changed+tail);
+        check(!first(x.d).tHead&&first(x.d).tBodies[0].rows.length===3,'reopening changed body into heading');x.close();
+    }
+    // A pasted/composed delimiter must never alter the shape or adjacent cells.
+    const plain='[cols="1,1"]\n|===\n|Left|Right\n|Other|Same\n|===';
+    x=await fixture(prefix+plain+tail);t=first(x.d);
+    let unsafe=set(t.rows[0].cells[0],'C:'+String.fromCharCode(92));
+    check(unsafe.value==='Left','unsafe single backslash accepted');
+    for(const value of ['C:'+String.fromCharCode(92).repeat(2),'Left|Extra']){
+        unsafe.value=value;unsafe.dispatchEvent(new InputEvent('input',{bubbles:true}));
+        check(unsafe.value==='Left','unsafe delimiter accepted');
+    }
+    unsafe.value='New';unsafe.dispatchEvent(new InputEvent('input',{bubbles:true}));unsafe.blur();
+    await until(()=>first(x.d).rows[0].cells[0].textContent.trim()==='New','valid cell edit failed');
+    const safe=(await x.read())[0];check(safe.text===plain.replace('Left','New'),'unsafe attempt changed source');
+    check(await verifyTableRanges([safe],x.v.slots),'safe replacement rejected');
+    check(first(x.d).rows.length===2&&first(x.d).rows[0].cells[1].textContent==='Right'&&first(x.d).rows[1].textContent.trim().replace(/\s/g,'')==='OtherSame','neighbor cells changed');x.close();
+    const weightedBody=bodyTable.replace('1,1','2,2');
+    x=await fixture(prefix+weightedBody+tail);t=first(x.d);
+    const weightedPlus=hover(t.rows[1].cells[0],'right');check(weightedPlus,'equal weights did not expose column insert');
+    weightedPlus.click();await expectTable(3,3);
+    check((await x.read())[0].text.startsWith('[cols="2,2,2",options="header"]'),'weight or header attribute lost');
+    menu(first(x.d).rows[1].cells[1])[2].click();await expectTable(3,2);
+    check((await x.read()).length===0,'column insert/remove did not restore original weight');
+    check(first(x.d).tHead.rows[0].cells[1].textContent==='Value','equal-weight header changed');
+    menu(first(x.d).rows[1].cells[1])[2].click();await expectTable(3,1);
+    check((await x.read())[0].text.startsWith('[cols="1",options="header"]'),'one column must declare column count, not relative weight');
+    check(first(x.d).tHead.rows[0].cells[0].textContent==='Same','single-column heading changed');
+    hover(first(x.d).rows[0].cells[0],'right').click();await expectTable(3,2);
+    check((await x.read())[0].text.startsWith('[cols="1,1",options="header"]')&&first(x.d).tHead.rows[0].cells[0].textContent==='Same','expanding one column changed existing cells');x.close();
     x=await fixture('[cols="2,1"]\n|===\n|*Bold* |Editable\n|===');t=first(x.d);
     check(!hover(t.rows[0].cells[1],'right'),'weighted columns expose a destructive layout change');
     set(t.rows[0].cells[1],'Changed');check((await x.read())[0].text.includes('|*Bold* |Changed'),'safe cell blocked by unrelated formatting');

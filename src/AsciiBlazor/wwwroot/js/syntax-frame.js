@@ -100,15 +100,26 @@ export function syntaxFrame({headerLine, empty}, tableGrid) {
         const input=document.createElement('textarea');input.className='live-input';input.rows=1;
         input.setAttribute('aria-label',(ri+1)+' 行 '+(ci+1)+' 列のセル');input.value=value;
         const prefix=b.raw.slice(0,start), suffix=b.raw.slice(start+value.length), original=b.raw;
-        cell.replaceChildren(input);active={block:b,input,initial:original,cellStart:start};
-        const save=()=>{const old=snapshot(b.group);b.raw=prefix+input.value+suffix;
-            if(!composing)record(b.group,old,snapshot(b.group),b.group.blocks.indexOf(b),start);dirty();};
-        input.addEventListener('beforeinput',e=>{if(e.inputType==='insertParagraph'||e.inputType==='insertLineBreak'||/[|\r\n]/.test(e.data||''))e.preventDefault();});
-        input.addEventListener('paste',e=>{if(/[|\r\n]/.test(e.clipboardData?.getData('text/plain')||''))e.preventDefault();});
+        const warning=document.createElement('small');warning.setAttribute('role','status');warning.hidden=true;
+        cell.replaceChildren(input,warning);active={block:b,input,initial:original,cellStart:start,cellWarning:warning};
+        let accepted=value;
+        const unsafe=text=>/[\\|\r\n]/.test(text||'');
+        const explain=()=>{warning.textContent='区切りやバックスラッシュは「AsciiDoc構文を編集」で入力してください。';warning.hidden=false;};
+        const save=()=>{
+            if(unsafe(input.value)){
+                if(!composing){const caret=input.selectionStart;input.value=accepted;input.setSelectionRange(caret,caret);explain();}
+                return;
+            }
+            accepted=input.value;warning.hidden=true;
+            const old=snapshot(b.group);b.raw=prefix+accepted+suffix;
+            if(!composing)record(b.group,old,snapshot(b.group),b.group.blocks.indexOf(b),start);dirty();
+        };
+        input.addEventListener('beforeinput',e=>{if(!e.isComposing&&(e.inputType==='insertParagraph'||e.inputType==='insertLineBreak'||unsafe(e.data))){e.preventDefault();explain();}});
+        input.addEventListener('paste',e=>{if(unsafe(e.clipboardData?.getData('text/plain'))){e.preventDefault();explain();}});
         input.addEventListener('input',save);
         let composition;
         input.addEventListener('compositionstart',()=>{composing=true;composition=snapshot(b.group);});
-        input.addEventListener('compositionend',()=>{composing=false;if(composition)record(b.group,composition,snapshot(b.group),b.group.blocks.indexOf(b),start);composition=null;finishUnfocused();});
+        input.addEventListener('compositionend',()=>{save();composing=false;if(unsafe(input.value))save();if(composition)record(b.group,composition,snapshot(b.group),b.group.blocks.indexOf(b),start);composition=null;finishUnfocused();});
         input.addEventListener('blur',()=>queueMicrotask(finishUnfocused));
         input.addEventListener('keydown',e=>{
             if(composing||e.isComposing)return;
@@ -188,10 +199,8 @@ export function syntaxFrame({headerLine, empty}, tableGrid) {
         if(next==null)return;
         finish(active?.block===b);off();clearBoundary();
         const old=snapshot(b.group);
-        if(b.lineMap&&axis==='row'){
-            const map=[...b.lineMap];map.splice(grid.rowLine(index),Number(remove),...(remove?[]:[-1]));b.lineMap=map;
-        }
-        b.raw=next;
+        if(b.lineMap)b.lineMap=next.lineMap.map(i=>i<0?-1:b.lineMap[i]);
+        b.raw=next.raw;
         record(b.group,old,snapshot(b.group),b.group.blocks.indexOf(b),0);
         paint(b);dirty();b.el.focus({preventScroll:true});
     }
@@ -354,7 +363,8 @@ export function syntaxFrame({headerLine, empty}, tableGrid) {
     }
     function finish(keepTable=false) {
         if (!active) return;
-        const {block,input,cellStart,inline}=active;
+        const {block,input,cellStart,inline,cellWarning}=active;
+        cellWarning?.remove();
         if(cellStart===undefined&&!inline)setRaw(block,input.value);
         lastCaret={block,start:(inline?.start??cellStart??0)+input.selectionStart,end:(inline?.start??cellStart??0)+input.selectionEnd,needsPosition:input.readOnly};
         const selection=getSelection();
@@ -834,7 +844,7 @@ export function syntaxFrame({headerLine, empty}, tableGrid) {
     document.addEventListener('pointerdown',e=>{
         // Focusing a second control inside the same block also blurs the first.
         // Keep its form alive until pointer activation has reached the destination.
-        pointerTransfer=active&&document.activeElement!==e.target?{}:false;
+        pointerTransfer=(active||helper?.classList.contains('table-cell-menu')&&helper.contains(e.target))&&document.activeElement!==e.target?{}:false;
     },true);
     function releasePointer(){
         pointerTransfer=false;

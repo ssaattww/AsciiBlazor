@@ -1060,26 +1060,63 @@ try {
             [Convert]::ToBase64String([IO.File]::ReadAllBytes($gridPath)) -ceq $bytes
         }
     }
-    function Hover-GridBoundary($cell,[switch]$Top) {
-        $rect=$cell.Current.BoundingRectangle
-        $point=[AppSmokeInput+POINT]::new()
-        if ($Top) { $point.X=[int]($rect.Left+$rect.Width/2); $point.Y=[int]$rect.Top+2 }
-        else { $point.X=[int]$rect.Right-2; $point.Y=[int]($rect.Top+$rect.Height/2) }
-        $frameBounds=(Find-VisibleName '文書のプレビュー').Current.BoundingRectangle
-        [uint32]$pidAtPoint=0
-        $null=[AppSmokeInput]::GetWindowThreadProcessId([AppSmokeInput]::WindowFromPoint($point),[ref]$pidAtPoint)
-        $ownedPids=@($process.Id)+@(Get-CimInstance Win32_Process -Filter "Name = 'msedgewebview2.exe'" | Where-Object { $_.CommandLine -like "*$userData*" } | ForEach-Object { $_.ProcessId })
-        if ($pidAtPoint -notin $ownedPids -or [AppSmokeInput]::GetForegroundWindow() -ne $AppHandle -or
-            !$frameBounds.Contains($rect) -or $cell.Current.IsOffscreen -or $cell.Current.BoundingRectangle -ne $rect) {
-            throw 'Table boundary is outside the owned visible preview.'
+    function Hover-GridBoundary([string]$Cell,[string]$Neighbor,[string]$Label,[switch]$Top) {
+        $client=[AppSmokeInput+RECT]::new();$origin=[AppSmokeInput+POINT]::new()
+        if (![AppSmokeInput]::GetClientRect($AppHandle,[ref]$client) -or ![AppSmokeInput]::ClientToScreen($AppHandle,[ref]$origin)) {
+            throw 'Could not measure the app client area.'
         }
-        if (![AppSmokeInput]::SetCursorPos($point.X,$point.Y)) { throw 'Cannot hover the owned table boundary.' }
+        $area=[System.Windows.Rect]::new($origin.X,$origin.Y,$client.Right-$client.Left,$client.Bottom-$client.Top)
+        $work=[Windows.Forms.Screen]::FromHandle($AppHandle).WorkingArea
+        $area.Intersect([System.Windows.Rect]::new($work.Left,$work.Top,$work.Width,$work.Height))
+        $area.Intersect((Find-VisibleName '文書のプレビュー').Current.BoundingRectangle)
+        $ownedPids=@($process.Id)+@(Get-CimInstance Win32_Process -Filter "Name = 'msedgewebview2.exe'" | Where-Object { $_.CommandLine -like "*$userData*" } | ForEach-Object { $_.ProcessId })
+        $cellItem=Get-GridCell $Cell
+        $otherItem=Get-GridCell $Neighbor
+        $cellRect=$cellItem.Current.BoundingRectangle
+        $otherRect=$otherItem.Current.BoundingRectangle
+        Write-Host "Grid boundary $Label : $Cell=$cellRect, $Neighbor=$otherRect, visible=$area"
+        # Try the two adjoining sides of exactly this boundary, starting just within each cell.
+        # UIA rectangles are physical pixels, while CSS's hover threshold is device-scaled.
+        foreach ($side in 0,1) {
+            $item=if ($side -eq 0) {$cellItem} else {$otherItem}
+            $rect=$item.Current.BoundingRectangle
+            if ($rect.IsEmpty -or !$area.Contains($rect) -or $item.Current.IsOffscreen) { throw 'Boundary cell is not fully visible.' }
+            foreach ($offset in 1,2,3,4,5) {
+                $center=[AppSmokeInput+POINT]::new()
+                $center.X=[int]($rect.Left+$rect.Width/2);$center.Y=[int]($rect.Top+$rect.Height/2)
+                $point=[AppSmokeInput+POINT]::new()
+                $point.X=$center.X;$point.Y=$center.Y
+                if ($Top) { $point.Y=if ($side -eq 0) {[int]$rect.Top+$offset} else {[int]$rect.Bottom-$offset} }
+                else { $point.X=if ($side -eq 0) {[int]$rect.Right-$offset} else {[int]$rect.Left+$offset} }
+                foreach ($p in @($center,$point)) {
+                    [uint32]$pidAtPoint=0
+                    $null=[AppSmokeInput]::GetWindowThreadProcessId([AppSmokeInput]::WindowFromPoint($p),[ref]$pidAtPoint)
+                    if ($pidAtPoint -notin $ownedPids -or [AppSmokeInput]::GetForegroundWindow() -ne $AppHandle -or
+                        !$area.Contains([System.Windows.Point]::new($p.X,$p.Y)) -or $item.Current.BoundingRectangle -ne $rect) {
+                        throw 'Table boundary is outside the owned visible preview.'
+                    }
+                    if (![AppSmokeInput]::SetCursorPos($p.X,$p.Y)) { throw 'Cannot hover the owned table boundary.' }
+                    Start-Sleep -Milliseconds 100
+                }
+                $hit=[System.Windows.Automation.AutomationElement]::FromPoint([System.Windows.Point]::new($point.X,$point.Y))
+                Write-Host "Hover $Label : point=$($point.X),$($point.Y) hit=$($hit.Current.Name)/$($hit.Current.ControlType.ProgrammaticName)"
+                $until=[DateTime]::UtcNow.AddMilliseconds(900)
+                do {
+                    $button=Find-VisibleName $Label
+                    if ($button -and $button.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button -and
+                        $button.Current.IsEnabled -and $area.Contains($button.Current.BoundingRectangle)) {
+                        Write-Host "Boundary button visible: $($button.Current.BoundingRectangle)"
+                        return $button
+                    }
+                    Start-Sleep -Milliseconds 100
+                } while ([DateTime]::UtcNow -lt $until)
+            }
+        }
+        throw "Native hover did not expose $Label on either adjoining cell."
     }
-    Hover-GridBoundary (Get-GridCell 'Left')
-    $add=Wait-Until -Description 'Column boundary plus appeared' -Condition {Get-PickerItem '2 列目に空列を挿入'}
+    $add=Hover-GridBoundary 'Left' 'Right' '2 列目に空列を挿入'
     Click-VisibleButton $add -Pointer
-    Hover-GridBoundary (Get-GridCell 'Left') -Top
-    $add=Wait-Until -Description 'Row boundary plus appeared' -Condition {Get-PickerItem '2 行目に空行を挿入'}
+    $add=Hover-GridBoundary 'Left' 'Name' '2 行目に空行を挿入' -Top
     Click-VisibleButton $add -Pointer
     Open-MenuCommand 'ファイル' '文書を保存'
     $gridEmpty=$gridBefore.Replace('cols="1,1"','cols="1,1,1"').Replace('|Name|Value','|Name||Value').Replace('|Left|Right',"|||`r`n|Left||Right")
@@ -1089,24 +1126,24 @@ try {
     Click-VisibleButton $emptyCell -Pointer
     $null=Wait-Until -Description 'Empty center opens its own editor, not the adjacent plus' -Condition {
         $edit=Get-PickerItem '2 行 2 列のセル' $true
-        $edit -and $edit.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -ceq ''
+        $edit -and $edit.Current.HasKeyboardFocus -and $edit.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -ceq ''
     }
     Send-OwnedMenuKey 'New'
     $null=Wait-Until -Description 'Real typing persisted in that empty cell' -Condition {
         $edit=Get-PickerItem '2 行 2 列のセル' $true
-        $edit -and $edit.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -ceq 'New'
+        $edit -and $edit.Current.HasKeyboardFocus -and $edit.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -ceq 'New'
     }
     # Distinct header/body text proves the exact cell still owns input after an empty column reopens.
-    $item=Wait-Until -Description 'Fully visible text inside the table' -Condition {Find-PaintedListText '原文 3 行目' 'Right'}
+    $item=Get-GridCell 'Right'
     Click-VisibleButton $item -Pointer
     $null=Wait-Until -Description 'Click opened the original neighboring cell' -Condition {
         $edit=Get-PickerItem '3 行 3 列のセル' $true
-        $edit -and $edit.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -ceq 'Right'
+        $edit -and $edit.Current.HasKeyboardFocus -and $edit.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -ceq 'Right'
     }
     Send-OwnedMenuKey '{END}X'
     $null=Wait-Until -Description 'Real keyboard input reached row 3 column 3' -Condition {
         $edit=Get-PickerItem '3 行 3 列のセル' $true
-        $edit -and $edit.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -ceq 'RightX'
+        $edit -and $edit.Current.HasKeyboardFocus -and $edit.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -ceq 'RightX'
     }
     Send-OwnedMenuKey '+{F10}'
     Click-VisibleButton (Wait-Until -Description 'Edit only the selected table source' -Condition {Get-PickerItem 'AsciiDoc構文を編集'}) -Pointer
