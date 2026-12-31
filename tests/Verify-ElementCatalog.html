@@ -133,6 +133,11 @@ try{
     if(!await verifyVisual(candidate,listEdits,again.slots))throw Error('保存直前の再解析が入れ子・用語・説明を拒否');
     if(await verifyVisual(candidate.replace('室温:: 摂氏で測る','室温 摂氏で測る'),listEdits,again.slots))throw Error('用語の区切り消失を受理');
     const editSource=new DOMParser().parseFromString(again.html,'text/html');
+    const bodies=[12,17,20,35,39,44,48,112,114,116,118,120,157,173,178,190,194,209,217,224,234,267,269,274,279];
+    for(const line of bodies){
+        const target=editSource.querySelector('[data-edit-line="'+(line-1)+'"]');
+        if(!target||target.dataset.sourceOnly==='true'||target.closest('[data-source-drawer]'))throw Error('本文・マクロが表示位置を使っていない: '+line);
+    }
     if([...editSource.querySelectorAll('[data-source-only]')].some(el=>!el.closest('details[data-source-drawer]')))throw Error('本文に独立した原文帯が残る');
     for(const [drawer,expected] of [['element',[14,23,34,43,74,79,105,122,129,134,139,146,147,149,151,164,167,169,175,176,181,222,223,226,231,236,273,277,278,281,286]],['document',[2,4,5,6,7,8,200,201,206,208,210,212,213,214,216,218,220]]]){
         for(const line of expected)if(!editSource.querySelector('details[data-source-drawer="'+drawer+'"] [data-edit-line="'+(line-1)+'"]'))throw Error('属性・非表示原文の入口違い: '+line);
