@@ -48,6 +48,24 @@ try {
         check(changed.find(e=>e.line===6)?.text==='手前 image:a.svg[左] と image:b.svg[右だけ] 奥','wrong inline image saved');
         x.ctrl.close();x.f.remove();
     }
+    {
+        const source='= Title\nJane Doe\n:station: North\n\n// Same\n\n____\nMany *lines*\nof text\n____\n\n// Same\n\nifdef::inactive[]\nSkipped\nendif::[]\n\nAfter';
+        const x=await fixture(source);
+        for(const [line,original,next] of [[1,'Jane Doe','Jane Kay'],[2,':station: North',':station: West'],[11,'// Same','// Later'],[14,'Skipped','Still hidden']]){
+            const s=x.slots.find(s=>s.line===line);check(s?.kind==='range'&&s.original===original,'wrong local source strip '+line);
+            x.focus(line);check(x.input().value===original,'wrong inline source '+line);
+            x.input().select();x.type(next);x.input().blur();await wait(0);
+        }
+        const q=x.slots.find(s=>s.line===6);check(q?.kind==='range'&&q.count===4,'no complete local quote');
+        x.focus(6);check(x.input().value===q.original,'wrong quote block');
+        x.input().select();x.type('____\nRevised quote\n____');x.input().blur();await wait(0);
+        let edits=await x.read();check(edits.length===5&&edits.every(e=>e.operation==='range'),'physical range changes '+JSON.stringify(edits));
+        const saved=source.split('\n');
+        for(const e of edits.toSorted((a,b)=>b.line-a.line)){const slot=x.slots.find(s=>s.line===e.line);saved.splice(e.line,slot.count,...e.text.split('\n'));}
+        const reopened=await fixture(saved.join('\n'));check(reopened.slots.some(s=>s.original==='// Same')&&reopened.slots.some(s=>s.original==='// Later'),'duplicate physical comment lost');
+        check(!reopened.d.querySelector('blockquote')?.textContent.includes('Many *lines*'),'quote not updated');
+        reopened.ctrl.close();reopened.f.remove();x.ctrl.close();x.f.remove();
+    }
     for(const route of ['menu','context']){
         const x=await fixture('= Title\n\nLeftRight\n\nNeighbor');
         x.focus(2);x.input().setSelectionRange(4,4);

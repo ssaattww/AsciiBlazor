@@ -3,21 +3,21 @@ export function syntaxFrame({headerLine, empty}) {
     const groups = [], undo = [], redo = [], listRegions = [];
     let port, active, helper, lastCaret, composing = false, pointerTransfer = false, nextId = 0, revision = 0;
     const pending = new Map();
-    const names = {heading:'見出し', paragraph:'段落', cell:'表のセル', quote:'引用本文', item:'項目', code:'コード',image:'画像'};
+    const names = {heading:'見出し', paragraph:'段落', cell:'表のセル', quote:'引用本文', item:'項目', code:'コード',image:'画像',range:'原文'};
     const insertions = {table:'表',image:'画像',heading:'見出し',ulist:'箇条書き',olist:'番号付きリスト',code:'コードブロック',quote:'引用'};
     const parts = value => value.match(/^(={1,6} |\* |\. )?(.*)$/su);
     const groupValue = g => g.blocks.filter(b=>b.raw.length && b.raw!==b.placeholder).map(b=>b.raw).join('\n\n');
     function changes() {
         return groups.filter(g => groupValue(g)!==g.original).map(g => ({
             line:g.line, part:g.part, text:groupValue(g),
-            operation:g.tail ? 'end' : !g.blocks.length ? 'join' : g.kind==='code' ? 'code' : g.kind==='image'?'image':g.literal ? null : 'replace'
+            operation:g.tail ? 'end' : !g.blocks.length ? 'join' : g.kind==='code' ? 'code' : g.kind==='image'?'image':g.kind==='range'?'range':g.literal ? null : 'replace'
         }));
     }
     function dirty() { port?.postMessage(changes().length!==0); }
     function notify(b) {
         const token = ++revision;
         b.revision=token;
-        if (!port || !b.raw || b.group.literal || b.raw===b.group.original) return;
+        if (!port || !b.raw || b.group.literal&&b.group.kind!=='range' || b.raw===b.group.original) return;
         pending.set(b.id,{b,raw:b.raw});
         port.postMessage({type:'render-block', id:b.id, revision:token, raw:b.raw,imagesDir:b.group.imagesDir});
     }
@@ -34,6 +34,9 @@ export function syntaxFrame({headerLine, empty}) {
         const g=b.group, host=b.el;
         if(g.cell)g.cell.setAttribute('aria-label',b.raw);
         host.replaceChildren();
+        if (g.kind==='range'&&g.sourceOnly){
+            const hint=document.createElement('small');hint.textContent=g.regionLabel+'：'+(b.raw.split('\n')[0]||'空行').slice(0,64);host.append(hint);return;
+        }
         if (b.raw===g.original && g.blocks.length===1 && g.originalNode) {
             host.append(g.originalNode.cloneNode(true)); return;
         }
@@ -60,7 +63,7 @@ export function syntaxFrame({headerLine, empty}) {
         notify(b);
     }
     function add(g,raw,at) {
-        const el=document.createElement(g.literal?'span':'div');
+        const el=document.createElement(g.literal&&g.kind!=='range'?'span':'div');
         el.className='live-block'; el.tabIndex=0;
         el.dataset.liveLine=String(g.line);
         const b={group:g,el,raw,id:++nextId};
@@ -99,8 +102,8 @@ export function syntaxFrame({headerLine, empty}) {
     function register(target,tail=false) {
         const original=tail?'':(target.dataset.liveRaw ?? target.dataset.syntaxPrefix+target.textContent);
         const g={line:tail?-1:Number(target.dataset.editLine),part:Number(target.dataset.editPart||0),
-            original,kind:target.dataset.editKind,imagesDir:target.dataset.imagesDir||'',tail,joinBefore:target.dataset.joinBefore==='true',blocks:[],anchor:document.createComment('source')};
-        g.literal=['cell','quote','code'].includes(g.kind);
+            original,kind:target.dataset.editKind,sourceOnly:target.dataset.sourceOnly==='true',regionLabel:target.getAttribute('aria-label')||'',imagesDir:target.dataset.imagesDir||'',tail,joinBefore:target.dataset.joinBefore==='true',blocks:[],anchor:document.createComment('source')};
+        g.literal=['cell','quote','code','range'].includes(g.kind);
         if(g.kind==='cell'){
             // Keep native table rows/cells and their value-based accessible names.
             g.cell=target.closest('td,th');
@@ -296,7 +299,7 @@ export function syntaxFrame({headerLine, empty}) {
             }
             const index=b.group.blocks.indexOf(b), start=input.selectionStart,end=input.selectionEnd;
             if(e.key==='Enter'&&!e.shiftKey&&!e.ctrlKey&&!e.metaKey){
-                if(b.group.kind==='code')return;
+                if(b.group.kind==='code'||b.group.kind==='range')return;
                 if(b.group.kind==='image'){e.preventDefault();finish();b.el.focus();return;}
                 e.preventDefault(); if(b.group.literal){finish();b.el.focus();return;}
                 const g=b.group, old=snapshot(g),value=input.value;

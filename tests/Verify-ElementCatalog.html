@@ -6,7 +6,8 @@ const out=document.querySelector('output');
 try{
     const dir='../samples/element-catalog/';
     const read=async file=>{const response=await fetch(dir+file);if(!response.ok&&response.status!==0)throw Error(file);return response.text()};
-    const doc=await prepareDocument(await read('element-catalog.adoc'),true,true);
+    const source=await read('element-catalog.adoc');
+    const doc=await prepareDocument(source,true,true);
     const images=doc.imageTargets();
     if(images.join('|')!=='assets/window.svg|assets/window.svg')throw Error('画像の参照先: '+images.join('|'));
     const targets=doc.quoteTargets();
@@ -21,7 +22,17 @@ try{
        preview.body.textContent.includes('引用範囲の外です。')||
        preview.body.textContent.includes(':mode!:')||!preview.body.textContent.includes('条件が真のときの段落です。')||preview.body.textContent.includes('条件が偽のときにだけ見える段落です。')||
        preview.querySelectorAll('table').length<5)throw Error('要素・ローカル素材の再現');
-    if(!doc.editable(true).slots.length)throw Error('編集モードに切替');
+    const lines=source.split(/\r\n|\r|\n/), coverage=new Set();
+    for(const s of doc.editable(true).slots){
+        if(s.kind==='range'&&lines.slice(s.line,s.line+s.count).join('\n')!==s.original)throw Error('原文範囲 '+s.line);
+        for(let i=0;i<(s.count||1);i++)coverage.add(s.line+i);
+    }
+    const missing=lines.map((line,i)=>line.trim()&&!coverage.has(i)?i+1:null).filter(Boolean);
+    if(missing.length)throw Error('サンプルで編集箇所がない行: '+missing.join(', '));
+    const again=doc.editable(true);
+    if(again.slots.length!==doc.editable(true).slots.length)throw Error('編集面の再生成で原文帯が重複');
+    const exported=await doc.render([],[]);
+    if(/data-(?:live-raw|edit-line|source-only)|条件が偽のときにだけ見える段落です。/.test(exported))throw Error('編集専用情報がHTML出力に混入');
     out.textContent='PASS';
 }catch(e){out.textContent='FAIL: '+e.message}
 </script></body></html>

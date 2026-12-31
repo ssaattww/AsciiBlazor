@@ -1,3 +1,4 @@
+import { attachSourceRegions } from './source-regions.js';
 import { syntaxFrame } from './syntax-frame.js';
 import { Html5Converter } from '../vendor/asciidoctor-4.4.0/index.js';
 
@@ -38,7 +39,8 @@ export function visualMapping(source, live = false) {
     const lines = source.split(/\r\n|\r|\n/);
     const structure = { headerLine: null, bodyStartLine: 0, empty: source.trim() === '' };
     const key = 'data-ab-' + crypto.randomUUID();
-    const slots = new Map();
+    const slots = new Map(), anchors = new Map(), anchorNodes = new Map();
+    const anchorKey=key+'-block';
     const allowed = /^[\p{L}\p{N}（「『(][\p{L}\p{M}\p{N} （）「」『』()、。！？・，．,.!?]*$/u;
     function local(node) {
         if (node.sourceLocation?.file || node.document.isNested()) return false;
@@ -56,16 +58,26 @@ export function visualMapping(source, live = false) {
         const quote = !heading && node.parent?.context === 'quote' &&
             lines[node.parent.sourceLocation?.lineno - 1] === '____';
         if (line === undefined || !(quote ? local(node.parent) && !node.sourceLocation?.file : local(node))) return html;
+        if(live && !heading && !quote && (node.lines?.length!==1 || node.lines[0]!==line))return html;
         const prefix = heading ? line.match(/^={1,6} +/)?.[0] : '';
         if (prefix === undefined || Boolean(prefix) !== heading) return html;
         const original = line.slice(prefix.length);
         if ((!live || quote) && !allowed.test(original) || !original || original.endsWith(' ') || /^\d+\. /.test(original)) return html;
         const id = register({ line: index, prefix, original, part: 0, offset: 0,
             kind: quote ? 'quote' : heading ? 'heading' : 'paragraph' });
+        if (live && !quote && (heading || node.lines?.length===1 && node.lines[0]===line && !/^include::/.test(line)))slots.get(id).localText=true;
         if (live && node.getAttribute) slots.get(id).imagesDir=node.document.getAttribute('imagesdir','');
         return html.replace(tag, match => match + ' ' + key + '="' + id + '"');
     }
     class MappedHtml extends Html5Converter {
+        convert(node,transform=null,options=null) {
+            const html=super.convert(node,transform,options);
+            if(!live||transform && transform!==node.nodeName||!local(node)||!node.sourceLocation
+                ||!['admonition','audio','colist','dlist','example','floating_title','image','listing','literal','stem','olist','open','paragraph','pass','quote','sidebar','table','thematic_break','ulist','verse','video','page_break'].includes(node.context))return html;
+            const id=anchors.size;
+            anchors.set(id,{line:node.sourceLocation.lineno-1,context:node.context});
+            return Promise.resolve(html).then(value=>value?.replace(/^<[a-z][a-z0-9]*\b/i,m=>m+' '+anchorKey+'="'+id+'"'));
+        }
         async convert_embedded(n) {
             if (n.hasHeader()) {
                 structure.headerLine = (n.header?.sourceLocation?.lineno ?? 1) - 1;
@@ -154,24 +166,36 @@ export function visualMapping(source, live = false) {
     return {
         converter: MappedHtml, structure,
         remember(input, output) {
+            if(input.hasAttribute(anchorKey)){
+                const loc=anchors.get(Number(input.getAttribute(anchorKey)));if(loc)anchorNodes.set(output,loc);
+            }
             if (!input.hasAttribute(key)) return;
             const slot = slots.get(Number(input.getAttribute(key)));
             if(live && slot?.kind==='image')nodes.set(output,slot);
-            else if(live && slot?.kind==='paragraph' && input.querySelector('img') && !/^include::/.test(slot.original))nodes.set(output,slot);
+            else if(live && slot?.localText)nodes.set(output,slot);
             else if (slot && input.childNodes.length === 1 && input.firstChild.nodeType === Node.TEXT_NODE &&
                 input.textContent === slot.original) nodes.set(output, slot);
             else if(live && slot && ['paragraph','heading'].includes(slot.kind) && input.childNodes.length &&
                 [...input.querySelectorAll('*')].every(n=>['STRONG','EM','CODE'].includes(n.tagName)) &&
                 slot.original.replace(/[*_`]/g,'')===input.textContent) nodes.set(output,slot);
         },
-        decorate() {
+        decorate(sourceTree) {
+            // Keep local-only source strips and private author metadata out of exports.
+            const clean=sourceTree.cloneNode(true), editableNodes=new Map(), editableAnchors=new Map();
+            const originalWalker=document.createTreeWalker(sourceTree,NodeFilter.SHOW_ELEMENT);
+            const cloneWalker=document.createTreeWalker(clean,NodeFilter.SHOW_ELEMENT);
+            while(originalWalker.nextNode()){
+                const original=originalWalker.currentNode, clone=cloneWalker.nextNode();
+                if(nodes.has(original))editableNodes.set(clone,nodes.get(original));
+                if(anchorNodes.has(original))editableAnchors.set(clone,anchorNodes.get(original));
+            }
             const used = new Set(), duplicate = new Set(), result = [];
-            for (const { line, part } of nodes.values()) {
+            for (const { line, part } of editableNodes.values()) {
                 const id = line + ':' + part;
                 if (used.has(id)) duplicate.add(id);
                 used.add(id);
             }
-            for (const [node, slot] of nodes) {
+            for (const [node, slot] of editableNodes) {
                 if (duplicate.has(slot.line + ':' + slot.part)) continue;
                 if(live) {node.dataset.liveRaw=slot.prefix+slot.original;if(slot.imagesDir)node.dataset.imagesDir=slot.imagesDir;}
                 node.dataset.editPart = String(slot.part);
@@ -182,13 +206,14 @@ export function visualMapping(source, live = false) {
             }
             if (live) {
                 const byLine=result.toSorted((a,b)=>a.line-b.line || a.part-b.part);
-                for (const [el,slot] of nodes) {
+                for (const [el,slot] of editableNodes) {
                     const i=byLine.indexOf(slot), prev=byLine[i-1];
                     if (!prev || !['heading','paragraph','item'].includes(prev.kind) || !['heading','paragraph','item'].includes(slot.kind))continue;
                     if (lines.slice(prev.line+1,slot.line).every(line=>!line.trim())) el.dataset.joinBefore='true';
                 }
             }
-            return result;
+            if(live)attachSourceRegions(clean,lines,editableNodes,result,editableAnchors);
+            return {clean,slots:result};
         }
     };
 }
@@ -231,8 +256,8 @@ function frameEditor() {
     parent.postMessage('ascii-visual-ready', '*');
 }
 
-export function editableDocument(clean, baseCss, policy, mapping, syntax = false) {
-    const slots = mapping.decorate();
+export function editableDocument(sourceTree, baseCss, policy, mapping, syntax = false) {
+    const {clean, slots} = mapping.decorate(sourceTree);
     const nonce = crypto.randomUUID().replaceAll('-', '');
     const html = '<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="' +
         policy + "; script-src 'nonce-" + nonce + "'; connect-src 'none'" + '"><style>' + baseCss +
