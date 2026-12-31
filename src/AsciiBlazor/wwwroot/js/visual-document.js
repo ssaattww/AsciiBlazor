@@ -121,7 +121,7 @@ export function visualMapping(source, live = false) {
         convert(node,transform=null,options=null) {
             const html=super.convert(node,transform,options);
             if(!live||transform && transform!==node.nodeName||!local(node)||!node.sourceLocation
-                ||!['admonition','audio','colist','dlist','example','floating_title','image','listing','literal','stem','olist','open','paragraph','pass','quote','sidebar','table','thematic_break','ulist','verse','video','page_break'].includes(node.context))return html;
+                ||!['admonition','audio','colist','dlist','example','floating_title','image','listing','literal','stem','toc','olist','open','paragraph','pass','quote','sidebar','table','thematic_break','ulist','verse','video','page_break'].includes(node.context))return html;
             const id=anchors.size;
             anchors.set(id,{line:node.sourceLocation.lineno-1,context:node.context});
             return Promise.resolve(html).then(value=>mapLiteralBody(value,node)?.replace(/^<[a-z][a-z0-9]*\b/i,m=>m+' '+anchorKey+'="'+id+'"'));
@@ -176,6 +176,19 @@ export function visualMapping(source, live = false) {
                     listHasContinuation:it.getBlocks().some(child=>!['ulist','olist'].includes(child.context))};
                 if (simple)label.setAttribute(key,register({line,prefix:m[0],original:it.text,kind:'item',part:0,offset:0,tableContext:context,...structure}));
                 else listLabel(label,line,1,m[0].length,authored,m[4]?(it.hasAttribute('checked')?'✓ ':'❏ '):'',structure);
+            });
+            return tpl.innerHTML;
+        }
+        async convert_colist(n) {
+            const html=await super.convert_colist(n);
+            if(!live||!local(n))return html;
+            const tpl=document.createElement('template');tpl.innerHTML=html;
+            const labels=tpl.content.querySelectorAll('ol > li > p'),items=n.getItems();
+            if(labels.length!==items.length)return html;
+            items.forEach((item,i)=>{
+                const line=item.sourceLocation?.lineno-1,raw=lines[line],prefix=raw?.match(/^<(?:[0-9]+|\.)>[ \t]+/)?.[0];
+                if(!item.sourceLocation?.file&&prefix&&raw===prefix+item.text)
+                    listLabel(labels[i],line,1,prefix.length,item.text);
             });
             return tpl.innerHTML;
         }
@@ -271,7 +284,13 @@ export function visualMapping(source, live = false) {
                 const tpl=document.createElement('template');tpl.innerHTML=html;
                 if(lines[line]===n.lines[0] && listLabel(tpl.content.querySelector('p'),line,1,0,lines[line]))return tpl.innerHTML;
             }
-            const line=n.sourceLocation?.lineno-1;
+            let line=n.sourceLocation?.lineno-1;
+            // A condition can leave the cursor on its closing directive. Accept
+            // the preceding body only if BOTH delimiters and ALL physical lines agree.
+            const bodyStart=line-(n.lines?.length??0);
+            if(live&&local(n)&&/^endif::[^[]*\[\]$/.test(lines[line]||'')&&
+                /^(?:ifdef|ifndef|ifeval)::/.test(lines[bodyStart-1]||'')&&n.lines?.length&&
+                n.lines.every((body,i)=>body===lines[bodyStart+i]))line=bodyStart;
             if(live && local(n) && !n.hasTitle() && n.lines?.length>1 &&
                 n.lines.every((value,i)=>lines[line+i]===value)){
                 // Asciidoctor supplies the block start and physical lines. Bind the entire

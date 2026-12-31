@@ -19,6 +19,11 @@ function physicalUnits(lines) {
     return units;
 }
 function structural(context,line){
+    if(context==='toc')return /^toc::\[.*\]$/.test(line);
+    if(context==='thematic_break')return /^(?:'{3,}|-{3}|\*{3})$/.test(line);
+    if(context==='page_break')return line==='<<<';
+    if(context==='audio'||context==='video')return line.startsWith(context+'::');
+    if(context==='ulist')return /^[*] +\[\[\[[^\]]+\]\]\]/.test(line);
     if(context==='table')return /^[|!,:]={3,}$/.test(line);
     if(context==='listing')return /^-{4,}$/.test(line);
     if(context==='literal')return /^\.{4,}$/.test(line);
@@ -50,6 +55,10 @@ export function attachSourceRegions(root,lines,nodes,slots,anchors){
             const original=lines.slice(start,end).join('\n'), line=start;
             const candidate=start===from&&end===to?places.find(a=>a.line===start&&structural(a.context,lines[start])&&!a.node.hasAttribute('data-edit-line')&&!a.node.querySelector('[data-edit-line]')):null;
             const node=candidate?.node||document.createElement('span');
+            if(candidate && ['toc','thematic_break','page_break','audio','video'].includes(candidate.context)){
+                node.dataset.definition='true';
+                if(candidate.context==='page_break'&&!node.textContent.trim())node.textContent='改ページ';
+            }
             if(!candidate){
                 node.dataset.sourceOnly='true';
                 node.setAttribute('aria-label',end===start+1?'原文 '+(line+1)+' 行目':'原文 '+(line+1)+'–'+end+' 行目');

@@ -81,8 +81,17 @@ try{
             const literal=await readEdits(), newSource=[...lines];
             newSource[line-1]=lines[line-1].slice(0,slot.offset)+slot.original+'追';
             if(literal.length!==1||literal[0].part!==1||literal[0].text!==slot.original+'追'||!await verifyVisual(newSource.join('\n'),literal,again.slots))
-                throw Error('ブロックの表示本文を編集・再解析できない: '+line);
-        }
+                throw Error('ブロックの表示本文を編集・再解析できない: '+line+' '+JSON.stringify(literal));
+            key(d.activeElement,'z',{ctrlKey:true});
+            if((await readEdits()).length)throw Error('ブロック本文の取消で原文が戻らない: '+line);
+        }else key(input,'Escape');
+    }
+    for(const line of [12,173,190,194,209,217,234,267,269]){
+        const host=d.querySelector('[data-live-line="'+(line-1)+'"]');
+        if(!host||!host.firstElementChild||host.textContent.startsWith('原文'))throw Error('生成元または本文が表示と別: '+line);
+        host.firstElementChild.click();
+        const input=host.querySelector('textarea'), slot=again.slots.find(s=>s.line===line-1);
+        if(input?.value!==slot.prefix+slot.original||input.readOnly)throw Error('表示と編集範囲の対応ずれ: '+line);
         key(input,'Escape');
     }
     const paragraph=d.querySelector('[data-live-line="38"]');
