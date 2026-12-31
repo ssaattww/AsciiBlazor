@@ -13,6 +13,7 @@
     <RazorComponent Include="../../src/AsciiBlazor/Components/Pages/HtmlExport.razor" Link="HtmlExport.razor" />
     <Compile Include="../../src/AsciiBlazor/Preview/DocumentExport.cs" />
     <Compile Include="../../src/AsciiBlazor.GitHub/GitHubQuotes.cs" />
+    <Compile Include="../../src/AsciiBlazor.GitHub/GitHubCredential.cs" />
     <Using Include="AsciiBlazor.Plugins.GitHub" />
     <Compile Include="../DocumentQuoteChecks/PrivateGitHubScenarios.cs" />
     <ProjectReference Include="../../src/AsciiBlazor.QuotePlugins/AsciiBlazor.QuotePlugins.csproj" />

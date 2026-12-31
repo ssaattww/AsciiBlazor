@@ -37,7 +37,7 @@
     </div>
     <div class="menu-group">
         <button class="menu-title" type="button" disabled="@(busy || confirmOpen)" aria-expanded="false">設定</button>
-        <div class="menu-dropdown"><button type="button" disabled="@busy" @onclick="() => ShowPanel(Panel.Settings)">引用元の設定</button></div>
+        <div class="menu-dropdown"><button type="button" disabled="@busy" @onclick="OpenQuoteSettingsAsync">引用元の設定</button></div>
     </div>
     <div class="menu-group">
         <button class="menu-title" type="button" disabled="@(busy || confirmOpen)" aria-expanded="false">ヘルプ</button>
@@ -172,6 +172,22 @@ else if (preview is not null)
     }
     private void ClosePanel() { if (!busy) ResetPanel(); }
     private void ResetPanel() { panel = Panel.None; draft = null; }
+    private async Task OpenQuoteSettingsAsync()
+    {
+        if (busy || confirmOpen) return;
+        // A plugin may change authorization here. Keep editable source, discard private rendered bytes.
+        if (requiresExportWarning && buffer is not null)
+        {
+            if (!await ReadVisualAsync()) return;
+            await LeaveVisualAsync();
+            editing = true;
+            (preview, draft, requiresExportWarning, openExportAfterRender) = (null, null, false, false);
+            documentGeneration++;
+            notice = "引用元の設定を開いたため、認証付きの引用は次のプレビューで取得します。";
+        }
+        ShowPanel(Panel.Settings);
+    }
+
     private async Task BeginQuoteAsync()
     {
         if (busy || confirmOpen || Dirty || !await ReadVisualAsync()) return;
