@@ -136,3 +136,16 @@ export async function verifyVisual(source, edits, previous) {
         return old && slot && slot.original === edit.text && slot.prefix === old.prefix && slot.kind === old.kind;
     });
 }
+
+// The local syntax editor owns one table, not a pair of loose delimiters that
+// could swallow the next table or paragraph. Parse without resolving any assets.
+export async function verifyTableRanges(edits,slots){
+    const starts=new Set(slots.filter(s=>s.tableRange).map(s=>s.line));
+    for(const edit of edits){
+        if(!starts.has(edit.line))continue;
+        const local=await prepareDocument(edit.text,true,true);
+        const owned=local.editable(true).slots;
+        if(owned.length!==1||!owned[0].tableRange||owned[0].line!==0||owned[0].original!==edit.text)return false;
+    }
+    return true;
+}

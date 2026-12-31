@@ -38,6 +38,24 @@ internal static class ElementSyntax
                 if (end < 0) end = source.Length;
                 var before = source[start..end];
                 if (before.ReplaceLineEndings("\n") != region.Original) throw new InvalidDataException("編集中に原文の範囲が変わりました。");
+                if (region.TableRange && edit.LineMap is { } map)
+                {
+                    var next = edit.Text.ReplaceLineEndings("\n").Split('\n');
+                    var endings = System.Text.RegularExpressions.Regex.Matches(before, @"\r\n|\r|\n");
+                    var last = -1;
+                    if (map.Length != next.Length || map.Any(i => i < -1 || i >= region.Count))
+                        throw new InvalidDataException("表の編集範囲を選び直してください。");
+                    var replacement = new System.Text.StringBuilder();
+                    for (var i = 0; i < map.Length; i++)
+                    {
+                        var prior = map[i];
+                        if (prior >= 0 && prior <= last) throw new InvalidDataException("表の行が重複しています。");
+                        if (prior >= 0) last = prior;
+                        replacement.Append(next[i]);
+                        if (i + 1 < map.Length) replacement.Append(prior >= 0 && prior < endings.Count ? endings[prior].Value : eol);
+                    }
+                    return source[..start] + replacement + source[end..];
+                }
                 var buffer = new DocumentEditBuffer(before);
                 buffer.Update(raw);
                 return source[..start] + buffer.Current + source[end..];

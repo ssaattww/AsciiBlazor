@@ -1,5 +1,5 @@
 // Runs inside the opaque preview frame. Only parser-issued source anchors become editable.
-export function syntaxFrame({headerLine, empty}) {
+export function syntaxFrame({headerLine, empty}, tableGrid) {
     const groups = [], undo = [], redo = [], listRegions = [];
     let port, active, helper, lastCaret, composing = false, pointerTransfer = false, nextId = 0, revision = 0;
     const pending = new Map();
@@ -10,6 +10,7 @@ export function syntaxFrame({headerLine, empty}) {
     function changes() {
         return groups.filter(g => groupValue(g)!==g.original).map(g => ({
             line:g.line, part:g.part, text:groupValue(g),
+            ...(g.tableRange&&g.blocks[0]?.lineMap?{lineMap:g.blocks[0].lineMap}:{}),
             operation:g.tail ? 'end' : !g.blocks.length ? 'join' : g.kind==='code' ? 'code' : g.kind==='image'?(g.blocks.length>1?'image-blocks':'image'):g.kind==='range'?'range':g.literal ? null : 'replace'
         }));
     }
@@ -28,6 +29,12 @@ export function syntaxFrame({headerLine, empty}) {
     }
     function paint(b) {
         paintContent(b);
+        const table=b.el.querySelector('table');
+        if(table&&b.el.querySelectorAll('table')[0]===table){
+            for(const row of table.rows)for(const cell of row.cells){
+                cell.tabIndex=0;cell.setAttribute('aria-label',cell.textContent.trim()||'空のセル');
+            }
+        }
         if(b.el.parentElement?.tagName==='LI')b.el.parentElement.setAttribute('aria-label',b.el.textContent);
     }
     function paintContent(b) {
@@ -74,20 +81,16 @@ export function syntaxFrame({headerLine, empty}) {
     }
     // Before the first save, a newly inserted table belongs to a single document
     // edit. Resolve a plain cell by row/column, and change only its authored text.
-    function editInsertedCell(b,cell){
-        if(!cell||!/^\[cols="1(?:,1)*"(?:,options="header")?\]\n\|===\n/.test(b.raw)||!b.raw.endsWith('\n|==='))return false;
-        const table=cell.closest('table'), rows=b.raw.split('\n');
-        if(!table||table.rows.length!==rows.length-3)return false;
-        const ri=cell.parentElement.rowIndex, ci=cell.cellIndex, row=rows[ri+2];
-        if(!row?.startsWith('|')||row.includes('\\'))return false;
-        const pieces=row.slice(1).split('|');
-        if(pieces.length!==table.rows[ri].cells.length)return false;
-        const part=pieces[ci], value=part?.trim();
-        if(!value||cell.textContent.trim()!==value)return false;
-        const start=rows.slice(0,ri+2).reduce((n,line)=>n+line.length+1,0)+1+
-            pieces.slice(0,ci).reduce((n,p)=>n+p.length+1,0)+part.length-part.trimStart().length;
-        if(b.raw.slice(start,start+value.length)!==value)return false;
+    function editInsertedCell(b,cell,caret=null){
+        if(!cell)return false;
+        const table=cell.closest('table');
+        if(table!==b.el.querySelector('table'))return false;
+        const ri=cell.parentElement.rowIndex,ci=cell.cellIndex;
+        const found=tableGrid(b.raw,table)?.cellAt(ri,ci);
+        if(!found)return false;
+        const {start,value}=found;
         finish(active?.block===b&&active.cellStart!==undefined);
+        if(!cell.isConnected)return false;
         const input=document.createElement('textarea');input.className='live-input';input.rows=1;
         input.setAttribute('aria-label',(ri+1)+' 行 '+(ci+1)+' 列のセル');input.value=value;
         const prefix=b.raw.slice(0,start), suffix=b.raw.slice(start+value.length), original=b.raw;
@@ -103,10 +106,11 @@ export function syntaxFrame({headerLine, empty}) {
         input.addEventListener('blur',()=>queueMicrotask(finishUnfocused));
         input.addEventListener('keydown',e=>{
             if(composing||e.isComposing)return;
+            if(e.key==='ContextMenu'||e.shiftKey&&e.key==='F10'){e.preventDefault();tableMenu(b,cell);return;}
             if(e.key==='Escape'){e.preventDefault();input.value=value;save();finish();b.el.focus();}
             else if(e.key==='Enter'){e.preventDefault();finish();b.el.focus();}
         });
-        input.focus();input.select();return true;
+        input.focus({preventScroll:true});if(caret===null)input.select();else input.setSelectionRange(caret,caret);return true;
     }
 
     const inlineMarkers={STRONG:'*',EM:'_',CODE:String.fromCharCode(96)};
@@ -171,11 +175,70 @@ export function syntaxFrame({headerLine, empty}) {
         sel.addEventListener('blur',()=>queueMicrotask(()=>{if(helper===sel){off();finishUnfocused();}}));
     }
 
+    let boundary;
+    function clearBoundary(){boundary?.button.remove();boundary=null;}
+    function tableChange(b,table,axis,index,remove){
+        const grid=tableGrid(b.raw,table),next=grid?.change(axis,index,remove);
+        if(next==null)return;
+        finish(active?.block===b);off();clearBoundary();
+        const old=snapshot(b.group);
+        if(b.lineMap&&axis==='row'){
+            const map=[...b.lineMap];map.splice(grid.rowLine(index),Number(remove),...(remove?[]:[-1]));b.lineMap=map;
+        }
+        b.raw=next;
+        record(b.group,old,snapshot(b.group),b.group.blocks.indexOf(b),0);
+        paint(b);dirty();b.el.focus({preventScroll:true});
+    }
+    function hoverBoundary(b,e){
+        if(boundary?.button.contains(e.target))return;
+        if(helper||composing||e.buttons){clearBoundary();return;}
+        const cell=e.target.closest('th,td'),table=cell?.closest('table');
+        if(!cell||table!==b.el.querySelector('table')){clearBoundary();return;}
+        const rect=cell.getBoundingClientRect(),ri=cell.parentElement.rowIndex,ci=cell.cellIndex;
+        const tops=[[Math.abs(e.clientY-rect.top),'row',ri,rect.top],[Math.abs(e.clientY-rect.bottom),'row',ri+1,rect.bottom],
+            [Math.abs(e.clientX-rect.left),'column',ci,rect.left],[Math.abs(e.clientX-rect.right),'column',ci+1,rect.right]];
+        const [dist,axis,at,edge]=tops.sort((a,z)=>a[0]-z[0])[0];
+        if(dist>6){clearBoundary();return;}
+        if(boundary?.block===b&&boundary.cell===cell&&boundary.axis===axis&&boundary.at===at)return;
+        clearBoundary();if(!tableGrid(b.raw,table)?.can(axis,at,false))return;
+        const box=b.el.getBoundingClientRect(),button=document.createElement('button');
+        button.type='button';button.className='table-boundary';button.textContent='＋';
+        button.setAttribute('aria-label',(at+1)+(axis==='row'?' 行目に空行を挿入':' 列目に空列を挿入'));
+        button.style.left=(axis==='column'?edge:e.clientX)-box.left+'px';
+        button.style.top=(axis==='row'?edge:e.clientY)-box.top+'px';
+        button.addEventListener('click',event=>{event.stopPropagation();tableChange(b,table,axis,at,false);});
+        b.el.append(button);boundary={block:b,button,cell,axis,at};
+    }
+    function tableMenu(b,cell,table=cell?.closest('table')){
+        if(!table||table!==b.el.querySelector('table'))return;
+        const ri=cell?.parentElement.rowIndex,ci=cell?.cellIndex;
+        finish(active?.block===b);off();clearBoundary();
+        // Keep the selected table visible while the menu owns focus.
+        const menu=document.createElement('div');menu.className='table-cell-menu';menu.setAttribute('role','group');
+        menu.setAttribute('aria-label','表の操作');helper=menu;
+        const grid=tableGrid(b.raw,table), anchor=cell||table;
+        const box=b.el.getBoundingClientRect(), rect=anchor.getBoundingClientRect();
+        menu.style.left=Math.max(0,rect.left-box.left)+'px';menu.style.top=(rect.bottom-box.top)+'px';
+        const action=(name,run,enabled=true)=>{
+            const btn=document.createElement('button');btn.type='button';btn.textContent=name;btn.disabled=!enabled;
+            btn.addEventListener('click',event=>{event.stopPropagation();run();});menu.append(btn);
+        };
+        action('AsciiDoc構文を編集',()=>{off();edit(b,0);});
+        if(grid&&cell){
+            action(ri===0&&grid.head?'見出し行を保持':(ri+1)+' 行目を削除',
+                ()=>tableChange(b,table,'row',ri,true),grid.can('row',ri,true));
+            action((ci+1)+' 列目を削除',()=>tableChange(b,table,'column',ci,true),grid.can('column',ci,true));
+        }
+        menu.addEventListener('keydown',event=>{if(event.key==='Escape'){event.preventDefault();off();anchor.focus();}});
+        menu.addEventListener('focusout',()=>queueMicrotask(()=>{if(helper===menu&&!pointerTransfer&&!menu.contains(document.activeElement))off();}));
+        b.el.append(menu);menu.firstElementChild.focus({preventScroll:true});
+    }
+
     function add(g,raw,at) {
         const el=document.createElement(g.literal&&g.kind!=='range'?'span':'div');
         el.className='live-block'; el.tabIndex=0;
         el.dataset.liveLine=String(g.line);
-        const b={group:g,el,raw,id:++nextId};
+        const b={group:g,el,raw,id:++nextId,lineMap:g.tableRange&&g.original===raw?raw.split('\n').map((_,i)=>i):null};
         el.dataset.liveId=String(b.id);
         el.setAttribute('role','group');el.setAttribute('aria-label',label(b));
         if (g.blocks[at]) g.blocks[at].el.before(el);
@@ -185,7 +248,14 @@ export function syntaxFrame({headerLine, empty}) {
         el.addEventListener('click',event=>{
             if(helper?.contains(event.target)||active?.block===b&&(active.inline?active.inline.holder.contains(event.target):active.cellStart===undefined||event.target===active.input))return;
             if (!getSelection().isCollapsed) return;
-            if(editInsertedCell(b,event.target.closest('td,th')))return;
+            const cell=event.target.closest('td,th');
+            if(cell){
+                const caret=document.caretRangeFromPoint?.(event.clientX,event.clientY);
+                let at=null;if(caret&&cell.contains(caret.startContainer)){
+                    const r=document.createRange();r.selectNodeContents(cell);r.setEnd(caret.startContainer,caret.startOffset);at=r.toString().length;
+                }
+                if(editInsertedCell(b,cell,at))return;
+            }
             const point=document.caretRangeFromPoint?.(event.clientX,event.clientY);
             let offset=0;
             if (point && el.contains(point.startContainer)) {
@@ -209,23 +279,32 @@ export function syntaxFrame({headerLine, empty}) {
             edit(b,idx!==null?parsed[idx].index:image?null:offset,idx);
         });
         el.addEventListener('keydown',event=>{
+            const cell=event.target.closest('td,th');
+            if(cell&&event.target===cell){
+                if(event.key==='ContextMenu'||event.shiftKey&&event.key==='F10'){event.preventDefault();tableMenu(b,cell);return;}
+                if(event.key==='Enter'||event.key==='F2'){event.preventDefault();if(!editInsertedCell(b,cell,0))edit(b,0);return;}
+            }
             if (event.target!==el) return;
             if (event.key==='Enter'||event.key==='F2') {event.preventDefault();edit(b,0);}
         });
         el.addEventListener('contextmenu',event=>{
             event.preventDefault();
+            const cell=event.target.closest('td,th'),table=event.target.closest('table');
+            if(table&&table===el.querySelector('table')){tableMenu(b,cell,table);return;}
             if (active?.block!==b) {
                 const p=document.caretRangeFromPoint?.(event.clientX,event.clientY);
                 edit(b,p&&el.contains(p.startContainer)?(point(p.startContainer,p.startOffset)?.pos??null):0);
             }
             showHelper();
         });
+        el.addEventListener('pointermove',event=>hoverBoundary(b,event));
+        el.addEventListener('pointerleave',()=>{if(boundary?.block===b)clearBoundary();});
         return b;
     }
     function register(target,tail=false) {
         const original=tail?'':(target.dataset.liveRaw ?? target.dataset.syntaxPrefix+target.textContent);
         const g={line:tail?-1:Number(target.dataset.editLine),part:Number(target.dataset.editPart||0),
-            original,kind:target.dataset.editKind,beforeMetadata:target.dataset.beforeMetadata==='true',sourceOnly:target.dataset.sourceOnly==='true',regionLabel:target.getAttribute('aria-label')||'',imagesDir:target.dataset.imagesDir||'',tail,joinBefore:target.dataset.joinBefore==='true',blocks:[],anchor:document.createComment('source')};
+            original,tableRange:target.dataset.tableRange==='true',kind:target.dataset.editKind,beforeMetadata:target.dataset.beforeMetadata==='true',sourceOnly:target.dataset.sourceOnly==='true',regionLabel:target.getAttribute('aria-label')||'',imagesDir:target.dataset.imagesDir||'',tail,joinBefore:target.dataset.joinBefore==='true',blocks:[],anchor:document.createComment('source')};
         g.literal=['cell','quote','code','range','list-text'].includes(g.kind);
         if(g.kind==='cell'){
             // Keep native table rows/cells and their value-based accessible names.
@@ -268,14 +347,14 @@ export function syntaxFrame({headerLine, empty}) {
     function finish(keepTable=false) {
         if (!active) return;
         const {block,input,cellStart,inline}=active;
-        if(cellStart===undefined&&!inline)block.raw=input.value;
+        if(cellStart===undefined&&!inline)setRaw(block,input.value);
         lastCaret={block,start:(inline?.start??cellStart??0)+input.selectionStart,end:(inline?.start??cellStart??0)+input.selectionEnd,needsPosition:input.readOnly};
         const selection=getSelection();
         const anchor=selection&&!selection.isCollapsed ? point(selection.anchorNode,selection.anchorOffset) : null;
         const focus=anchor ? point(selection.focusNode,selection.focusOffset) : null;
         active=null; off();
         if(keepTable&&inline)inline.holder.replaceWith(document.createTextNode(input.value));
-        else if(keepTable&&cellStart!==undefined)input.replaceWith(document.createTextNode(input.value));else paint(block);
+        else if(keepTable&&cellStart!==undefined){const cell=input.closest('td,th');input.replaceWith(document.createTextNode(input.value));cell?.setAttribute('aria-label',input.value||'空のセル');}else paint(block);
         // An empty, newly split paragraph is only a caret position until the user types.
         if ((!block.raw || block.raw===block.placeholder) && block.group.blocks.length>1) {
             block.group.blocks.splice(block.group.blocks.indexOf(block),1);block.el.remove();
@@ -291,7 +370,25 @@ export function syntaxFrame({headerLine, empty}) {
     function finishUnfocused(){
         if(active&&!composing&&!pointerTransfer&&!active.block.el.contains(document.activeElement))finish();
     }
-    function snapshot(g) {return g.blocks.map(b=>b.raw);}
+    function snapshot(g) {
+        const values=g.blocks.map(b=>b.raw);
+        if(g.tableRange)values.maps=g.blocks.map(b=>b.lineMap);
+        return values;
+    }
+    // A raw edit may change physical lines. Preserve origins of unchanged prefix
+    // and suffix lines; changed lines retain their position if the count is stable.
+    function setRaw(b,raw){
+        if(b.lineMap&&raw!==b.raw){
+            const old=b.raw.split('\n'),next=raw.split('\n');
+            if(old.length!==next.length){
+                let i=0,j=0;
+                while(i<old.length&&i<next.length&&old[i]===next[i])i++;
+                while(j<old.length-i&&j<next.length-i&&old.at(-1-j)===next.at(-1-j))j++;
+                b.lineMap=[...b.lineMap.slice(0,i),...Array(next.length-i-j).fill(-1),...b.lineMap.slice(old.length-j)];
+            }
+        }
+        b.raw=raw;
+    }
     function remember(changes,index,caret) {
         if (changes.every(({before,after})=>before.length===after.length && before.every((v,i)=>v===after[i])))return;
         undo.push({changes,index,caret});if(undo.length>160)undo.shift();redo.length=0;
@@ -299,7 +396,7 @@ export function syntaxFrame({headerLine, empty}) {
     function record(g,before,after,index,caret){remember([{g,before,after}],index,caret);}
     function rebuild(g,values){
         for(const b of g.blocks){pending.delete(b.id);b.el.remove();}
-        g.blocks=[];values.forEach((v,i)=>add(g,v,i));
+        g.blocks=[];values.forEach((v,i)=>{const b=add(g,v,i);if(values.maps)b.lineMap=values.maps[i];});
     }
     function history(reverse) {
         const from=reverse?redo:undo,to=reverse?undo:redo,step=from.pop();
@@ -397,7 +494,7 @@ export function syntaxFrame({headerLine, empty}) {
     function setText(value,start,end=start) {
         if(!active)return;
         const {block:b,input}=active, g=b.group, old=snapshot(g);
-        input.value=value;b.raw=active.inline?active.inline.prefix+value+active.inline.suffix:value;
+        input.value=value;setRaw(b,active.inline?active.inline.prefix+value+active.inline.suffix:value);
         input.setSelectionRange(start,end);
         record(g,old,snapshot(g),g.blocks.indexOf(b),(active.inline?.start||0)+start);grow(input);dirty();
     }
@@ -421,13 +518,13 @@ export function syntaxFrame({headerLine, empty}) {
         let compositionStart;
         input.addEventListener('compositionstart',()=>{composing=true;compositionStart=snapshot(b.group);});
         input.addEventListener('compositionend',()=>{
-            composing=false;b.raw=input.value;
+            composing=false;setRaw(b,input.value);
             if(compositionStart)record(b.group,compositionStart,snapshot(b.group),b.group.blocks.indexOf(b),input.selectionStart);
             compositionStart=null;dirty();
             finishUnfocused();
         });
         input.addEventListener('input',()=>{
-            const old=snapshot(b.group); b.raw=input.value;
+            const old=snapshot(b.group);setRaw(b,input.value);
             if(!composing)record(b.group,old,snapshot(b.group),b.group.blocks.indexOf(b),input.selectionStart);
             grow(input);dirty();
         });

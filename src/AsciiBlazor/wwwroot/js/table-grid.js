@@ -53,5 +53,5 @@ export function tableGrid(raw, table) {
             row.parts.slice(0,ci).reduce((n,s)=>n+s.length+1,0)+part.length-part.trimStart().length;
         return {start,value:part.trim()};
     }
-    return {rows:rows.length,cols,head,can,change,cellAt};
+    return {rows:rows.length,cols,head,can,change,cellAt,rowLine:at=>rows[at]?.line??lines.length-1};
 }
