@@ -273,7 +273,7 @@ export function visualMapping(source, live = false) {
             while(originalWalker.nextNode()){
                 const original=originalWalker.currentNode, clone=cloneWalker.nextNode();
                 if(nodes.has(original))editableNodes.set(clone,nodes.get(original));
-                if(codeLanguages.has(original))clone.dataset.highlightLanguage=codeLanguages.get(original);
+                if(codeLanguages.has(original))clone.dataset.codeFormat=JSON.stringify(codeLanguages.get(original));
                 if(resolvedImages.has(original))clone.dataset.editImageTarget=resolvedImages.get(original);
                 if(anchorNodes.has(original))editableAnchors.set(clone,anchorNodes.get(original));
             }
@@ -374,9 +374,9 @@ export function mountVisual(frame, html, dotnet, generation) {
     const ready = new Promise((resolve) => {
         port1.onmessage = e => {
             if (e.data?.type === 'color-code') {
-                const {id, revision, text, language}=e.data;
-                if (typeof text === 'string' && text.length <= 1048576 && typeof language === 'string')
-                    dotnet.invokeMethodAsync('ColorLiveCode',generation,{text,language,soleQuoteTarget:null})
+                const {id, revision, listing}=e.data;
+                if (typeof listing?.text === 'string' && listing.text.length <= 1048576)
+                    dotnet.invokeMethodAsync('ColorLiveCode',generation,listing)
                         .then(html=>port1.postMessage({type:'colored-code',id,revision,html})).catch(()=>{});
                 return;
             }

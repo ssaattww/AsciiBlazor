@@ -449,7 +449,7 @@ else if (preview is not null)
         for (var i = 0; i < requests.Length; i++)
             quoteResults.Add(addition is not null && i == requests.Length - 1
                 ? await quotes.ReadExternalAsync(requests[i]) : await quotes.ReadAsync(requests[i]));
-        var listingColors = Highlighters.Count == 0 ? [] : (await document.InvokeAsync<CodeListing[]>("codeListings", quoteResults))
+        var listingColors = (await document.InvokeAsync<CodeListing[]>("codeListings", quoteResults))
             .Select(listing => CodeColoring.Paint(listing, Highlighters)).ToArray();
         return (await document.InvokeAsync<string>("render", results, quoteResults, false, listingColors),
             addition is null ? null : quoteResults[^1], requests.Length, quotes.RequiresExportWarning,

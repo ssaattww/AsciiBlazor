@@ -25,13 +25,13 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
     }
     function dirty() { port?.postMessage(changes().length!==0); }
     function requestColor(b) {
-        if (!port || !b.group.language) return;
+        if (!port || !b.group.codeFormat) return;
         const input = active?.block===b ? active.input : null;
         input?.classList.remove('colored-input');
         b.el.querySelector('.code-mirror')?.remove();
         if (input && composing) return;
         b.colorRevision=++revision;
-        port.postMessage({type:'color-code',id:b.id,revision:b.colorRevision,text:b.raw,language:b.group.language});
+        port.postMessage({type:'color-code',id:b.id,revision:b.colorRevision,listing:{...b.group.codeFormat,text:b.raw,soleQuoteTarget:null}});
     }
     function notify(b) {
         const token = ++revision;
@@ -98,7 +98,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
         const node=document.createElement(g.kind==='code'?'code':tag);
         node.textContent=(g.literal?b.raw:body)||'\u200b';
         host.append(node);
-        if (g.language) { if (b.coloredRaw===b.raw && typeof b.coloredHtml==='string') node.innerHTML=b.coloredHtml; else requestColor(b); }
+        if (g.codeFormat) { if (b.coloredRaw===b.raw && typeof b.coloredHtml==='string') node.innerHTML=b.coloredHtml; else requestColor(b); }
         if ((g.kind==='cell'||g.kind==='quote') && (!/^[\p{L}\p{N}（「『(][\p{L}\p{M}\p{N} （）「」『』()、。！？・，．,.!?]*$/u.test(b.raw) || /^\d+\. | $/.test(b.raw))) {
             const warning=document.createElement('small');
             warning.setAttribute('role','status');warning.textContent='この欄には一行の通常の文章を入力してください。';
@@ -354,7 +354,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
     function register(target,tail=false) {
         const original=tail?'':(target.dataset.liveRaw ?? target.dataset.syntaxPrefix+target.textContent);
         const g={line:tail?-1:Number(target.dataset.editLine),part:Number(target.dataset.editPart||0),
-            original,language:target.dataset.highlightLanguage,tableRange:target.dataset.tableRange==='true',kind:target.dataset.editKind,beforeMetadata:target.dataset.beforeMetadata==='true',sourceOnly:target.dataset.sourceOnly==='true',regionLabel:target.getAttribute('aria-label')||'',tableContext:tail?tailTableContext:(target.dataset.tableContext?JSON.parse(target.dataset.tableContext):null),imagesDir:target.dataset.imagesDir||'',tail,joinBefore:target.dataset.joinBefore==='true',blocks:[],anchor:document.createComment('source')};
+            original,codeFormat:target.dataset.codeFormat ? JSON.parse(target.dataset.codeFormat) : null,tableRange:target.dataset.tableRange==='true',kind:target.dataset.editKind,beforeMetadata:target.dataset.beforeMetadata==='true',sourceOnly:target.dataset.sourceOnly==='true',regionLabel:target.getAttribute('aria-label')||'',tableContext:tail?tailTableContext:(target.dataset.tableContext?JSON.parse(target.dataset.tableContext):null),imagesDir:target.dataset.imagesDir||'',tail,joinBefore:target.dataset.joinBefore==='true',blocks:[],anchor:document.createComment('source')};
         g.literal=['cell','quote','code','range','list-text'].includes(g.kind);
         if(g.kind==='cell'){
             // Keep native table rows/cells and their value-based accessible names.
@@ -565,7 +565,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
         input.setSelectionRange(start,end);
         record(g,old,snapshot(g),g.blocks.indexOf(b),(active.inline?.start||0)+start);grow(input);dirty();
     }
-    function grow(input){if (active?.input===input && active.block.group.language) requestColor(active.block);input.style.height='auto';input.style.height=input.scrollHeight+'px';}
+    function grow(input){if (active?.input===input && active.block.group.codeFormat) requestColor(active.block);input.style.height='auto';input.style.height=input.scrollHeight+'px';}
     function edit(b,offset,imageIndex=null) {
         if(active?.block===b)return;
         finish();
