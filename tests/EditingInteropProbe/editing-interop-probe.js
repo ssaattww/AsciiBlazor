@@ -63,7 +63,11 @@ async function operation(dotnet,managed,trial){
         return {domMs,frameMs,raw,calls};
     }finally{ctrl.close();f.remove();}
 }
-const pct=(values,index)=>values.toSorted((a,b)=>a-b)[index];
+const median=values=>{
+    const sorted=values.toSorted((a,b)=>a-b);
+    return (sorted[Math.floor((sorted.length-1)/2)]+sorted[Math.floor(sorted.length/2)])/2;
+};
+const p95=values=>values.toSorted((a,b)=>a-b)[Math.ceil(values.length*.95)-1];
 export async function measure(dotnet){
     const result=[];
     for(const trial of cases){
@@ -75,8 +79,8 @@ export async function measure(dotnet){
         }
         result.push({name:trial.name,rawBytes:new TextEncoder().encode(expected).length,
             variants:a.map((samples,k)=>({managed:k===1,
-                domP50:pct(samples.map(v=>v.domMs),14),domP95:pct(samples.map(v=>v.domMs),28),
-                frameP50:pct(samples.map(v=>v.frameMs),14),frameP95:pct(samples.map(v=>v.frameMs),28),samples}))});
+                domP50:median(samples.map(v=>v.domMs)),domP95:p95(samples.map(v=>v.domMs)),
+                frameP50:median(samples.map(v=>v.frameMs)),frameP95:p95(samples.map(v=>v.frameMs)),samples}))});
     }
     return {environment:navigator.userAgent,iterations:30,result};
 }

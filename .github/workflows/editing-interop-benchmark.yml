@@ -1,10 +1,6 @@
 name: Editing interop benchmark
 on:
-  pull_request:
-    paths:
-      - 'tests/EditingInteropProbe/**'
-      - 'tests/Measure-EditingInterop.ps1'
-      - '.github/workflows/editing-interop-benchmark.yml'
+  workflow_dispatch:
 
 permissions:
   contents: read
