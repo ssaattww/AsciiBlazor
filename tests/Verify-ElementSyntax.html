@@ -25,7 +25,7 @@ async function fixture(source,assets={}){
     const key=(key,opts={})=>d.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true,...opts}));
     const input=()=>d.querySelector('textarea');
     const type=v=>{const i=input();i.setRangeText(v,i.selectionStart,i.selectionEnd,'end');i.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText',data:v}));};
-    const focus=(line,n=0)=>{const target=at(line,n), drawer=target.closest('details[data-source-drawer]');if(drawer&&!drawer.open)drawer.querySelector('summary').click();target.focus();key('Enter');};
+    const focus=(line,n=0)=>{const target=at(line,n), drawer=target.closest('details[data-source-drawer]');if(drawer&&!drawer.open){if(drawer.hidden)d.querySelector('.live-block[data-source-owner="'+drawer.dataset.sourcePanel+'"]')?.focus();drawer.querySelector('summary').click();}target.focus();key('Enter');};
     async function read(){const edits=await ctrl.read();ctrl.resume();await until(()=>!d.body.inert,'locked on read');return edits;}
     return {d,ctrl,at,key,input,type,focus,read,slots,f,calls};
 }

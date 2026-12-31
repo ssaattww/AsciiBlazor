@@ -350,6 +350,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
         el.dataset.liveLine=String(g.line);
         const b={group:g,el,raw,id:++nextId,lineMap:g.tableRange&&g.original===raw?raw.split('\n').map((_,i)=>i):null,...state};
         el.dataset.liveId=String(b.id);
+        if(g.sourceOwner!==undefined)el.dataset.sourceOwner=g.sourceOwner;
         el.setAttribute('role','group');el.setAttribute('aria-label',label(b));
         if (g.blocks[at]) g.blocks[at].el.before(el);
         else if (at) g.blocks[at-1].el.after(el);
@@ -425,7 +426,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
     }
     function register(target,tail=false) {
         const original=tail?'':(target.dataset.liveRaw ?? target.dataset.syntaxPrefix+target.textContent);
-        const g={line:tail?-1:Number(target.dataset.editLine),part:Number(target.dataset.editPart||0),
+        const g={sourceOwner:target.dataset.sourceOnly?undefined:target.closest('[data-source-owner]')?.dataset.sourceOwner,line:tail?-1:Number(target.dataset.editLine),part:Number(target.dataset.editPart||0),
             original,termDelimiter:target.dataset.termDelimiter,callout:target.dataset.callout==='true',definition:target.dataset.definition==='true',codeFormat:target.dataset.codeFormat ? JSON.parse(target.dataset.codeFormat) : null,listPrefix:target.dataset.listPrefix||null,paragraphRange:target.dataset.paragraphRange==='true',tableRange:target.dataset.tableRange==='true',kind:target.dataset.editKind,beforeMetadata:target.dataset.beforeMetadata==='true',sourceOnly:target.dataset.sourceOnly==='true',regionLabel:target.getAttribute('aria-label')||'',tableContext:tail?tailTableContext:(target.dataset.tableContext?JSON.parse(target.dataset.tableContext):null),imagesDir:target.dataset.imagesDir||'',tail,joinBefore:target.dataset.joinBefore==='true',blocks:[],anchor:document.createComment('source')};
         g.literal=['cell','quote','code','range','list-text','block-text'].includes(g.kind);
         if(g.kind==='cell'){
@@ -760,6 +761,9 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
     function edit(b,offset,imageIndex=null) {
         if(active?.block===b&&(active.cellStart===undefined||composing))return;
         finish();
+        // Undo/Redo may return to a source row after its owner lost focus.
+        const panel=b.el.closest('[data-source-panel]');
+        if(panel){selectSourceOwner(panel);panel.open=true;}
         const input=document.createElement('textarea');input.rows=1;input.spellcheck=false;
         input.className='live-input';
         const prior=b.el.firstElementChild;
@@ -1016,6 +1020,30 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
         sel.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();active.input.focus();off();}});
         sel.addEventListener('blur',()=>queueMicrotask(()=>{if(helper!==sel)return;off();finishUnfocused();}));
     }
+    // The parser has paired each source panel with its owner. Keep that
+    // identity through live-block replacement; rendered labels aren't unique.
+    const sourcePanels=new Map([...document.querySelectorAll('[data-source-panel]')].map(el=>[el.dataset.sourcePanel,el]));
+    let selectedPanel=null;
+    function selectSourceOwner(target){
+        const anchor=target?.closest?.('[data-source-panel],[data-source-owner]');
+        const panel=sourcePanels.get(anchor?.dataset.sourcePanel??anchor?.dataset.sourceOwner)??null;
+        if(panel===selectedPanel){
+            if(panel&&!panel.contains(target))panel.open=false;
+            return;
+        }
+        if(selectedPanel){selectedPanel.open=false;selectedPanel.hidden=true;}
+        selectedPanel=panel;
+        if(panel)panel.hidden=false;
+    }
+    document.addEventListener('focusin',e=>selectSourceOwner(e.target));
+    document.addEventListener('click',e=>selectSourceOwner(e.target.isConnected?e.target:document.activeElement));
+    window.addEventListener('blur',()=>selectSourceOwner(null));
+    document.addEventListener('keydown',e=>{
+        if(e.altKey&&e.key==='Enter'&&!e.isComposing&&!composing&&selectedPanel){
+            e.preventDefault();e.stopPropagation();
+            selectedPanel.open=true;selectedPanel.querySelector('summary').focus();
+        }
+    },true);
     const controls=[...document.querySelectorAll('[data-edit-line]')];
     // Asciidoctor wraps paragraphs and lists in separate anonymous divs. Flatten
     // only the wrappers proven to contain that block alone, never a section,

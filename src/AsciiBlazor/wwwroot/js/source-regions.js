@@ -57,9 +57,18 @@ export function attachSourceRegions(root,lines,nodes,slots,anchors,units){
         if(drawers.has(owner))return drawers.get(owner);
         const el=document.createElement('details'), label=document.createElement('summary');
         el.dataset.sourceDrawer=owner?'element':'document';
-        label.textContent=owner?'この要素の属性・区切り':'文書設定・非表示の原文';
+        if(!owner)label.textContent='文書設定・非表示の原文';
         el.append(label);
-        if(owner)owner.before(el);else root.append(el);
+        if(owner){
+            const key=String(drawers.size);
+            owner.dataset.sourceOwner=key;
+            // An outer owner can consist entirely of nested owners (e.g. Q&A).
+            if(!owner.hasAttribute('data-edit-line'))owner.tabIndex=0;
+            el.dataset.sourcePanel=key;
+            el.hidden=true;
+            label.textContent='属性・区切り';
+            owner.before(el);
+        }else root.append(el);
         drawers.set(owner,el);return el;
     }
     for(const [from,to] of units){
