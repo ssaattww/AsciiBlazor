@@ -29,6 +29,8 @@ dotnet run --project src/AsciiBlazor/AsciiBlazor.csproj -f net10.0-windows10.0.1
 
 URL が手元にない場合は、「挿入 → コード引用」→「GitHub からコードを引用」→「一覧から引用元を選ぶ」でリポジトリ、版、ファイル、引用範囲を選べます。たとえば `ssaattww/AsciiBlazor` → ブランチ `main` → `src/AsciiBlazor/MainPage.xaml.cs` → `lines=7` の順に選び、「選択した範囲をプレビュー」で内容を確かめてから保存します。非公開リポジトリは「設定 → 引用元の設定」の「GitHub 認証設定」に読み取り用トークンを登録し、所有者/リポジトリ名で検索します。
 
+GitHub 引用は既定で有効です。個別に入れ替えるときや、ほかの引用プラグインを追加するときは[引用プラグインの導入](docs/specification.md#引用プラグイン)を参照してください。
+
 ### 文書を編集する
 
 1. .adoc を開き、本文の書きたい文字間をクリックします。見出しなら、その場に `== 結果` のような AsciiDoc の原文が現れます。

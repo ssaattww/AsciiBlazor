@@ -3,7 +3,7 @@
 @using System.Text
 @using AsciiBlazor.Preview
 @inject IJSRuntime JS
-@inject IEnumerable<QuotePlugin> Plugins
+@inject IReadOnlyList<QuotePlugin> Plugins
 @inject DocumentCloseGuard CloseGuard
 
 <nav class="app-menu" aria-label="メニューバー">
