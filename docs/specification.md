@@ -196,7 +196,7 @@ Windows 配布物では、実行ファイルと同じ場所の `plugins/enabled.
 
 ### 引用プラグインの作成
 
-本体と同じ版の `AsciiBlazor.QuotePlugins.dll` を参照して .NET 10 の Razor クラスライブラリを作成する。アセンブリ名は半角英字で始め、続きは英数字・ハイフン・アンダースコア・ピリオドを使う。公開かつ引数なしで生成できる `IQuotePluginModule` 実装を1個用意し、`Register` で `QuotePlugin`（取得用 `IQuoteSource`、入力用の Blazor コンポーネント型、任意の設定画面型）を登録する。[実行可能な最小例](../tests/ExampleQuotePlugin/ExampleModule.cs)を参照。個別配布の単位はDLL1個。契約・共通ライブラリはホストから取得し、追加の外部依存ファイルや静的アセットを要するモジュールは後続範囲とする。
+本体と同じ版の `AsciiBlazor.QuotePlugins.dll` を参照して .NET 10 の Razor クラスライブラリを作成する。アセンブリ名は半角英字で始め、続きは英数字・ハイフン・アンダースコア・ピリオドを使う。公開かつ引数なしで生成できる `IQuotePluginModule` 実装を1個用意し、`Register` で `QuotePlugin`（取得用 `IQuoteSource`、入力用の Blazor コンポーネント型、任意の設定画面型）を非キー指定のシングルトンとして登録する。本体は利用時にモジュール単位で登録した機能を解決し、解決に失敗したモジュールを一覧から除外する。[実行可能な最小例](../tests/ExampleQuotePlugin/ExampleModule.cs)を参照。個別配布の単位はDLL1個。契約・共通ライブラリはホストから取得し、追加の外部依存ファイルや静的アセットを要するモジュールは後続範囲とする。
 
 ## HTML 出力
 

@@ -24,4 +24,5 @@ dotnet /tmp/quote-host-check/QuoteHostChecks.dll src/AsciiBlazor.GitHub/bin/Rele
 
 - 画像・フォルダ3群、文書・引用等14群が成功。認証付き取得はダミーの応答と資格情報を使用した。
 - 同じ発行ターゲットで `plugins/ExampleQuotePlugin.dll` が生成され、別DLLから引用画面・取得処理の登録、保存・再読込が成功した。GitHub DLLの追加・無効・欠落・破損・復元、設定と入力画面の表示、HTMLの共有確認も成功した。
+- 通常レビューで、登録の遅延解決時に依存不足があると正常な引用機能も表示できなくなる問題が見つかった。異常DLL単独と、正常GitHub DLLとの混在（両方の登録順）で、異常モジュールだけを除外し、正常な機能・ローカル引用の保存・再読込が成功した。
 - Windows 固有の検証はPRの [Windows app ワークフロー](../.github/workflows/windows-ci.yml) が対象。クラウドLinuxの結果は、Windows実アプリや実非公開アカウントでの検証とは区別する。新しい正式リリース、OS上のプラグイン隔離、プラグイン自動更新は対象外。

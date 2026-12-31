@@ -2,7 +2,7 @@
 @using AsciiBlazor.Preview
 @using Microsoft.AspNetCore.Components
 @using Microsoft.AspNetCore.Components.Web
-@inject IEnumerable<QuotePlugin> Plugins
+@inject IReadOnlyList<QuotePlugin> Plugins
 
 @if (!Plugins.Any(p => Context is not null || p.Settings is not null))
 {

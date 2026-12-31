@@ -27,8 +27,27 @@ internal static class InstalledPluginChecks
             await Check(false);
             File.Copy(realDll, installed, overwrite: true);
             await Check(true);
+            const string broken = "BrokenQuotePlugin";
+            File.Copy(Path.Combine(AppContext.BaseDirectory, "plugins", broken + ".dll"), Path.Combine(directory, broken + ".dll"));
+            using var trace = new StringWriter();
+            using var listener = new System.Diagnostics.TextWriterTraceListener(trace);
+            System.Diagnostics.Trace.Listeners.Add(listener);
+            try
+            {
+                File.WriteAllText(manifest, broken + "\n" + id);
+                await Check(true);
+                File.WriteAllText(manifest, id + "\n" + broken);
+                await Check(true);
+                File.WriteAllText(manifest, broken);
+                await Check(false);
+                listener.Flush();
+                if (trace.ToString().Split(broken + " を読み込めませんでした。").Length != 4)
+                    throw new Exception("Expected the incompatible DLL to fail resolution once per host.");
+            }
+            finally { System.Diagnostics.Trace.Listeners.Remove(listener); }
             File.WriteAllText(manifest, "");
             await Check(false);
+            Console.WriteLine("PASS: an enabled DLL with an unregistered dependency is isolated regardless of order; the healthy GitHub module and local document save/reopen remain usable.");
             Console.WriteLine("PASS: independent installed DLL adds actual GitHub settings/composer. Disabled, missing, invalid and path entries preserve local quotations; restored DLL works without rebuilding host.");
         }
         finally
@@ -46,13 +65,19 @@ internal static class InstalledPluginChecks
             services.AddSingleton<IPluginSecretStore, EmptySecrets>();
             InstalledQuotePlugins.Register(services, app.FullName);
             using var sp = services.BuildServiceProvider();
-            var plugins = sp.GetServices<QuotePlugin>().ToArray();
-            if (plugins.Length != (enabled ? 1 : 0)) throw new Exception("Unexpected number of installed plugins.");
+            var plugins = sp.GetRequiredService<IReadOnlyList<QuotePlugin>>();
+            if (plugins.Count != (enabled ? 1 : 0)) throw new Exception("Unexpected number of installed plugins.");
             if (enabled && plugins[0].Source.GetType().Assembly.Location != installed)
                 throw new Exception("Expected source from manually installed DLL.");
-            var local = new DocumentQuotes(Path.Combine(app.FullName, "doc.adoc"), plugins.Select(p => p.Source).ToArray());
+            var path = Path.Combine(app.FullName, "doc.adoc");
+            var local = new DocumentQuotes(path, plugins.Select(p => p.Source).ToArray());
             File.WriteAllText(Path.Combine(app.FullName, "local.cs"), "outside\nlocal excerpt\n");
-            if (await local.ReadAsync(new("local.cs", "lines", "2")) != "local excerpt")
+            var request = new QuoteRequest("local.cs", "lines", "2");
+            const string document = "= Document\n";
+            File.WriteAllText(path, document);
+            await DocumentAppend.SaveAsync(path, document, DocumentAppend.Block(request, document));
+            if (!(await File.ReadAllTextAsync(path)).Contains("include::local.cs[lines=2]") ||
+                await local.ReadAsync(request) != "local excerpt")
                 throw new Exception("Local file failed after plugin configuration change.");
             await using var renderer = new HtmlRenderer(sp, sp.GetRequiredService<ILoggerFactory>());
             await renderer.Dispatcher.InvokeAsync(async () =>

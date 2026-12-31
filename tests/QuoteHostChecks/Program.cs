@@ -24,7 +24,7 @@ foreach (bool register in new[] { false, true })
         var settings = await renderer.RenderComponentAsync<QuotePluginOutlet>();
         if (settings.ToHtmlString().Contains("Example settings") != register) throw new Exception("Settings registration mismatch.");
         string? content = null;
-        var providers = sp.GetServices<QuotePlugin>().Select(p => p.Source).ToArray();
+        var providers = sp.GetRequiredService<IReadOnlyList<QuotePlugin>>().Select(p => p.Source).ToArray();
         var ctx = new QuoteComposerContext(false, () => Task.CompletedTask, async resolve =>
         {
             var quote = await resolve();

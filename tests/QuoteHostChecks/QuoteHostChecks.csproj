@@ -8,6 +8,7 @@
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <ProjectReference Include="../ExampleQuotePlugin/ExampleQuotePlugin.csproj" ReferenceOutputAssembly="false" Private="false" OutputItemType="BundledQuotePlugin" />
+    <ProjectReference Include="../BrokenQuotePlugin/BrokenQuotePlugin.csproj" ReferenceOutputAssembly="false" Private="false" OutputItemType="BundledQuotePlugin" />
     <RazorComponent Include="../../src/AsciiBlazor/Components/Pages/QuotePluginOutlet.razor" Link="QuotePluginOutlet.razor" />
     <RazorComponent Include="../../src/AsciiBlazor/Components/Pages/HtmlExport.razor" Link="HtmlExport.razor" />
     <Compile Include="../../src/AsciiBlazor/Preview/DocumentExport.cs" />
