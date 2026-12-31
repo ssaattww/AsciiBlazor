@@ -1,0 +1,142 @@
+// Static-only distribution proof. Node's standard library and Chromium CDP are test tools, not runtime dependencies.
+import assert from 'node:assert/strict';
+import {spawn} from 'node:child_process';
+import {createServer} from 'node:http';
+import {readdir, readFile, writeFile, mkdir, mkdtemp, rm, stat} from 'node:fs/promises';
+import {join, resolve, sep, extname} from 'node:path';
+import {tmpdir} from 'node:os';
+import {setTimeout as pause} from 'node:timers/promises';
+
+const root = resolve(process.argv[2] ?? 'dist');
+const out = resolve(process.argv[3] ?? 'evidence');
+const browser = process.env.CHROMIUM ?? 'chromium';
+const work = await mkdtemp(join(tmpdir(), 'wasm-check-'));
+await mkdir(out, {recursive:true});
+const downloads = join(work,'downloads');
+await mkdir(downloads);
+const requests = [];
+const mime = {'.html':'text/html; charset=utf-8','.wasm':'application/wasm','.js':'text/javascript','.json':'application/json','.css':'text/css','.dat':'application/octet-stream','.webcil':'application/octet-stream','.mjs':'text/javascript','.txt':'text/plain'};
+const server = createServer(async (req, res) => {
+    const pathname = new URL(req.url,'http://localhost').pathname;
+    const file = resolve(root, '.' + (pathname === '/' ? '/index.html' : pathname));
+    try {
+        if (!file.startsWith(root+sep)) throw Error('outside root');
+        const data = await readFile(file);
+        const type = mime[extname(file)] ?? 'application/octet-stream';
+        requests.push({path:pathname, bytes:data.length, type});
+        res.writeHead(200, {'Content-Type':type, 'Content-Length':data.length, 'Cache-Control':'no-store'});
+        res.end(data);
+    } catch {
+        res.writeHead(404, {'Content-Type':'text/plain'});
+        res.end('Not found');
+    }
+});
+await new Promise(r=>server.listen(0,'127.0.0.1',r));
+const url = 'http://127.0.0.1:' + server.address().port;
+const child = spawn(browser,['--headless','--no-sandbox','--disable-dev-shm-usage','--no-first-run','--remote-debugging-port=0','--window-size=1280,900','--user-data-dir='+join(work,'profile'),'about:blank'],{stdio:['ignore','ignore','pipe']});
+let endpoint, stderr='';
+child.stderr.on('data', b => {stderr += b; endpoint ??= stderr.match(/DevTools listening on (ws:\/\/[^\s]+)/)?.[1]});
+const until = async (f, desc) => {
+    const deadline=Date.now()+90000;
+    do {const result = await f(); if(result) return result; await pause(100);} while(Date.now()<deadline);
+    throw Error('Timeout: '+desc);
+};
+let ws;
+const result = {checks:[]};
+try {
+    await until(()=>endpoint,'Chromium startup');
+    const tab = await (await fetch('http://'+new URL(endpoint).host+'/json/new?about:blank',{method:'PUT'})).json();
+    ws=new WebSocket(tab.webSocketDebuggerUrl);
+    await new Promise((r,j)=>{ws.addEventListener('open',r,{once:true});ws.addEventListener('error',j,{once:true});});
+    let id=0;
+    const pending=new Map();
+    const exceptions=[];
+    ws.addEventListener('message',e=>{
+        const msg=JSON.parse(e.data);
+        if(msg.method==='Runtime.exceptionThrown') exceptions.push(msg.params.exceptionDetails.text);
+        if(msg.id&&pending.has(msg.id)){const {r,j}=pending.get(msg.id);pending.delete(msg.id);msg.error?j(Error(JSON.stringify(msg.error))):r(msg.result);}
+    });
+    const call=(method,params={})=>new Promise((r,j)=>{const n=++id;pending.set(n,{r,j});ws.send(JSON.stringify({id:n,method,params}));});
+    const ev=async (expression,contextId)=> {
+        const response=await call('Runtime.evaluate',{expression,returnByValue:true,...(contextId&&{contextId})});
+        if(response.exceptionDetails)throw Error(JSON.stringify(response.exceptionDetails));
+        return response.result.value;
+    };
+    const click=async sel=>{
+        const xy=await ev("(()=>{const r=document.querySelector("+JSON.stringify(sel)+").getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()");
+        for(const type of ['mousePressed','mouseReleased'])await call('Input.dispatchMouseEvent',{type,...xy,button:'left',clickCount:1});
+    };
+    const waitText=text=>until(()=>ev("document.querySelector('#status')?.textContent.includes("+JSON.stringify(text)+")"),text);
+    const frame=async expression=>{
+        const tree=await call('Page.getFrameTree');
+        const id=tree.frameTree.childFrames?.[0]?.frame.id;
+        if(!id) return null;
+        const {executionContextId}=await call('Page.createIsolatedWorld',{frameId:id,worldName:'verification'});
+        return ev(expression,executionContextId);
+    };
+    const check=(name,ok)=>{assert.ok(ok,name);result.checks.push(name)};
+    const metrics=()=>({requests:requests.length,bodyBytes:requests.reduce((a,b)=>a+b.bytes,0)});
+    await call('Page.enable'); await call('Runtime.enable');
+    await call('Browser.setDownloadBehavior',{behavior:'allow',downloadPath:downloads});
+    await call('Page.navigate',{url});
+    await until(()=>ev("!!document.querySelector('#sample')"),'boot');
+    result.firstLoad=metrics();
+    check('boot via HTTP, no pre-rendered app',await ev("document.querySelector('#status').textContent.includes('文書を選んで')"));
+    await click('#sample');
+    await waitText('sample.html を表示');
+    await until(async()=>await frame("document.querySelector('h1')?.textContent==='ブラウザーでの表示確認'"),'sample rendered');
+    check('Japanese heading, bold, list, code via bundled converter',await frame("document.querySelector('strong').textContent==='太字' && document.querySelectorAll('li').length===2 && document.querySelector('code').textContent.includes('こんにちは')"));
+    result.afterSample=metrics();
+    await writeFile(join(out,'issue-41-wasm-preview.png'),Buffer.from((await call('Page.captureScreenshot',{format:'png'})).data,'base64'));
+    // This exercises browser FileInput change; the native OS chooser itself is not automated.
+    const open=async path=>{
+        const {root:{nodeId}}=await call('DOM.getDocument');
+        const {nodeId:input}=await call('DOM.querySelector',{nodeId,selector:'#file'});
+        await call('DOM.setFileInputFiles',{nodeId:input,files:[path]});
+    };
+    const sample=join(work,'試験.adoc');
+    await writeFile(sample,'\ufeff= ファイル入力確認\n\n* 内容を保持\n\n++++\n<script>window.untrustedExecuted=true</script>\n++++\n');
+    await open(sample); await waitText('試験.html を表示');
+    await until(async()=>await frame("document.querySelector('h1')?.textContent==='ファイル入力確認'"),'file rendered');
+    check('file UTF-8 BOM and untrusted script stripped',await frame("document.body.textContent.includes('内容を保持') && !document.querySelector('script') && !window.untrustedExecuted"));
+    check('iframe sandbox and CSP',await ev("document.querySelector('#preview').getAttribute('sandbox')==='' && document.querySelector('#preview').srcdoc.includes(\"default-src 'none'\")"));
+    await click('#export');
+    const exported=join(downloads,'試験.html');
+    await until(async()=>await stat(exported).then(s=>s.size>0).catch(()=>false),'download');
+    const saved=await readFile(exported,'utf8');
+    check('download exact displayed srcdoc',saved===await ev("document.querySelector('#preview').srcdoc"));
+    const bad=join(work,'bad.adoc');await writeFile(bad,Buffer.from([255,254,255]));
+    await open(bad);await waitText('UTF-8 の文書');
+    check('invalid UTF-8 preserves preview and download',await ev("document.querySelector('#preview').srcdoc.includes('ファイル入力確認') && document.querySelector('#export').download==='試験.html'"));
+    const oversize=join(work,'oversize.adoc');await writeFile(oversize,Buffer.alloc(1024*1024+1,65));
+    await open(oversize);await waitText('1 MiB 以下');
+    await until(()=>ev("!document.querySelector('#file').disabled"),'oversized file handled');
+    check('over 1 MiB file retains previous document',await ev("document.querySelector('#preview').srcdoc.includes('ファイル入力確認')"));
+    await call('Page.reload',{ignoreCache:true});
+    await until(()=>ev("document.querySelector('#status')?.textContent.includes('文書を選んで')"),'reload');
+    check('reload at root works; files are not persisted',await ev("!document.querySelector('#preview')"));
+    await call('Input.dispatchKeyEvent',{type:'keyDown',key:'Tab',code:'Tab',windowsVirtualKeyCode:9});
+    await call('Input.dispatchKeyEvent',{type:'keyUp',key:'Tab',code:'Tab',windowsVirtualKeyCode:9});
+    check('sample button is first keyboard focus',await ev("document.activeElement.id==='sample'"));
+    await call('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13});
+    await call('Input.dispatchKeyEvent',{type:'keyUp',key:'Enter',code:'Enter',windowsVirtualKeyCode:13});
+    await waitText('sample.html を表示');
+    check('keyboard activation renders',await ev("document.querySelector('#preview').srcdoc.includes('ブラウザーでの表示確認')"));
+    check('unknown route is HTTP 404 without SPA fallback',(await fetch(url+'/unknown')).status===404);
+    const wasm=requests.find(x=>x.path.endsWith('.wasm'));
+    check('WASM MIME',wasm?.type==='application/wasm');
+    check('Asciidoctor.js MIME and request',requests.some(x=>x.path==='/vendor/asciidoctor-4.4.0/index.js'&&x.type==='text/javascript'));
+    check('no unhandled JS exceptions',exceptions.length===0);
+    const files=await readdir(root,{recursive:true});
+    const sizes=await Promise.all(files.map(f=>stat(join(root,f))));
+    result.distribution={files:sizes.filter(s=>s.isFile()).length,bytes:sizes.filter(s=>s.isFile()).reduce((n,s)=>n+s.size,0)};
+    result.wasmRequests=requests.filter(x=>x.path.endsWith('.wasm')).map(x=>({path:x.path,type:x.type})).filter((x,i,a)=>a.findIndex(y=>y.path===x.path)===i);
+    result.downloadBytes=Buffer.byteLength(saved);
+    result.requestsThroughReload=metrics();
+    await writeFile(join(out,'issue-41-wasm-results.json'),JSON.stringify(result,null,2)+'\n');
+    console.log(JSON.stringify(result,null,2));
+} finally {
+    ws?.close();server.close();
+    if(child.exitCode===null){const exited=new Promise(r=>child.once('exit',r));child.kill('SIGTERM');await exited;}
+    await rm(work,{recursive:true,force:true});
+}
