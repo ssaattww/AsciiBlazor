@@ -64,7 +64,7 @@ try{
     set(t.rows[1].cells[1],'New');set(t.rows[2].cells[2],'Second');x.d.activeElement.blur();
     let changed=expected.replace('|||','||New|').replace('|Same ||Same','|Same ||Second');
     check((await x.read())[0].text===changed,'wrong duplicate or empty cell');
-    await until(()=>first(x.d)?.rows[2].cells[2].textContent.trim()==='Second','text not rendered');
+    await until(()=>first(x.d)?.rows[2]?.cells[2]?.textContent.trim()==='Second','text not rendered');
     let items=menu(first(x.d).rows[2].cells[1],true);
     check(items.map(b=>b.textContent).join('/')==='AsciiDoc構文を編集/3 行目を削除/2 列目を削除','context on logical cell');
     items[1].click();await expectTable(3,3);
