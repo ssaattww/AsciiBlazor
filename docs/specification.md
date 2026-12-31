@@ -224,11 +224,11 @@ Windows 配布物では、実行ファイルと同じ場所の `plugins/enabled.
 
 ## コードの色分けと注目行
 
-`[source,csharp]` の C# キーワード・文字列・コメント・数値・ディレクティブを色分けする。言語指定、文書属性 `:source-language:` の順で使い、どちらもなく引用がブロック全体を占めるときだけ、引用元の `.cs`／`.csx` を使う。対象はプレビュー、直接編集、書き出したHTML。色は表示用で、選択・コピー・保存には元のコードを使う。
+`[source,csharp]` の C#、`[source,python]` の Python など、TextMateSharp が提供する言語のキーワード・文字列・コメント・数値・ディレクティブを色分けする。言語指定、文書属性 `:source-language:` の順で使い、どちらもなく取得済みの単独引用がブロック全体を占めるときだけ、安全な拡張子を使う。対象はプレビュー、直接編集、書き出したHTML。色は表示用で、選択・コピー・保存には元のコードを使う。
 
 `[source,csharp,highlight="2,4..6"]` は2行目と4～6行目を背景色で示す。`include::Sample.cs[lines=10..20]` なら抽出後の2、4～6行目（元ファイルの11、13～15行目）が対象。`start=10` なら先頭行を10と数える。カンマ・セミコロンと両端を含む範囲を使用できる。空行も1行として数え、範囲外・不正な指定は読み飛ばす。注目行は未知の言語や色分けDLLを外した場合も表示する。
 
-`plugins/enabled.txt` の `AsciiBlazor.SyntaxHighlighting` で言語色分けを有効にする。独立した配布物は `AsciiBlazor.SyntaxHighlighting.zip`。他の言語は、同じDLL登録口から `ICodeHighlighter` を登録して拡張できる。プラグインが返すのは文字の位置・長さ・分類で、本体が元コードをエスケープして色を適用する。
+`plugins/enabled.txt` の `AsciiBlazor.SyntaxHighlighting` で言語色分けを有効にする。独立した配布物は `AsciiBlazor.SyntaxHighlighting.zip`。TextMateSharp 3.0.2 と同版の Grammars を使い、文法や字句解析はライブラリに任せる。依存DLLと通知文は `plugins/AsciiBlazor.SyntaxHighlighting/` に配置する。他の言語は、同じDLL登録口から `ICodeHighlighter` を登録して拡張できる。プラグインが返すのは文字の位置・長さ・分類で、本体が元コードをエスケープして色を適用する。
 
 ## HTML 出力
 

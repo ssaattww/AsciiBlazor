@@ -326,7 +326,16 @@ try {
                 $text.Current.Name
             }
         }
-        ($names -join "`n") + "`n" + ($names -join '')
+        # TextPattern gives the rendered document's actual text, including
+        # boundaries between paragraphs but without splitting a styled token run.
+        # Never concatenate unrelated accessibility elements (e.g. Left/Right).
+        $documentText = foreach ($preview in @(Get-PreviewRoots)) {
+            $pattern = $null
+            if ($preview.TryGetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern, [ref]$pattern)) {
+                $pattern.DocumentRange.GetText(-1)
+            }
+        }
+        ($names -join "`n") + "`n" + ($documentText -join "`n")
     }
     function Assert-PreviewText([string[]]$Present, [string[]]$Absent) {
         $actual = Wait-Until -Description ("Actual preview: " + ($Present -join ', ')) -Condition {
@@ -872,6 +881,14 @@ try {
     $syntaxOriginal = "= Heading`r`n`r`nLeftRight`n`nAfter"
     [IO.File]::WriteAllText($syntaxPath, $syntaxOriginal, $withBom)
     Use-FilePicker $syntaxPath
+    Assert-PreviewText @('Heading','LeftRight') @()
+    $detected=$false
+    try { Assert-PreviewText @('Heading','LeftRight') @('LeftRight') }
+    catch {
+        if ($_.Exception.Message -ne 'Unexpected quoted content in the app: LeftRight') { throw }
+        $detected=$true
+    }
+    if (!$detected) { throw 'The real contiguous LeftRight positive control was not rejected.' }
     # The Windows provider can mark partly clipped text visible. Compare the
     # full glyph box to the actual preview/client area before physical input.
     function Find-PaintedListText([string]$Label,[string]$Expected) {

@@ -1,7 +1,7 @@
 namespace AsciiBlazor.Preview;
 
 /// <summary>固定済みのコード引用または文書内のコード本体。明示言語には文書既定も含みます。</summary>
-public sealed record CodeListing(string Text, string? Language, string? SoleQuoteTarget, string? Highlight = null, string? Start = null);
+public sealed record CodeListing(string Text, string? Language, string? QuoteExtension, string? Highlight = null, string? Start = null);
 
 /// <summary>UTF-16で計った装飾対象。テキストの差し替えやマークアップを含みません。</summary>
 public readonly record struct CodeToken(int Start, int Length, CodeTokenKind Kind);

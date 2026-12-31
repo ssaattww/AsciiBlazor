@@ -7,6 +7,12 @@ namespace AsciiBlazor.Preview;
 /// <summary>プラグインの範囲を検証し、表示するコードだけから色と行マーカーのHTMLを組み立てます。</summary>
 internal static class CodeColoring
 {
+    internal sealed record RenderInput(string Text, string? Language, string? QuoteExtension, string? Highlight, string? Start, bool HasFailedQuote)
+    {
+        internal string? Paint(IReadOnlyList<ICodeHighlighter> highlighters) =>
+            CodeColoring.Paint(new(Text, Language, QuoteExtension, Highlight, Start), HasFailedQuote ? [] : highlighters);
+    }
+
     internal static string? Paint(CodeListing listing, IReadOnlyList<ICodeHighlighter> highlighters)
     {
         var text = listing.Text;

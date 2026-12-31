@@ -31,7 +31,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
         b.el.querySelector('.code-mirror')?.remove();
         if (input && composing) return;
         b.colorRevision=++revision;
-        port.postMessage({type:'color-code',id:b.id,revision:b.colorRevision,listing:{...b.group.codeFormat,text:b.raw,soleQuoteTarget:null}});
+        port.postMessage({type:'color-code',id:b.id,revision:b.colorRevision,listing:{...b.group.codeFormat,text:b.raw,quoteExtension:null}});
     }
     function notify(b) {
         const token = ++revision;

@@ -106,7 +106,7 @@ public partial class FilePreview
             {
                 "import" or "prepareDocument" => this,
                 "quoteTargets" => new QuoteRequest[] {new(FixtureTarget,"lines","1")},
-                "codeListings" => Array.Empty<CodeListing>(),
+                "codeListings" => Array.Empty<CodeColoring.RenderInput>(),
                 "imageTargets" => Array.Empty<string>(),
                 "render" => html = ((List<string>)args![1]!)[0],
                 "editable" => new VisualDocument(html, [], null, null),

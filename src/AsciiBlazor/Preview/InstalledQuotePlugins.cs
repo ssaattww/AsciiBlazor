@@ -31,7 +31,11 @@ internal static class InstalledQuotePlugins
             try
             {
                 if (!File.Exists(path) || IsLink(path) || AssemblyName.GetAssemblyName(path).Name != id) continue;
-                var assembly = AssemblyLoadContext.Default.LoadFromAssemblyPath(path);
+                var dependencyFolder = Path.Combine(directory,id);
+                if (Directory.Exists(dependencyFolder) && IsLink(dependencyFolder)) continue;
+                var assembly = Directory.Exists(dependencyFolder)
+                    ? new ModuleLoadContext(dependencyFolder).LoadFromAssemblyPath(path)
+                    : AssemblyLoadContext.Default.LoadFromAssemblyPath(path);
                 var contract = typeof(IQuotePluginModule).Assembly.GetName();
                 if (!assembly.GetReferencedAssemblies().Any(a => a.Name == contract.Name && a.Version == contract.Version)) continue;
                 var entry = assembly.GetExportedTypes().SingleOrDefault(t =>
@@ -77,6 +81,20 @@ internal static class InstalledQuotePlugins
             }
         }
         return plugins.AsReadOnly();
+    }
+
+    private sealed class ModuleLoadContext(string directory) : AssemblyLoadContext
+    {
+        protected override Assembly? Load(AssemblyName name)
+        {
+            // Contracts and host services are shared, private DLLs stay with the module.
+            if(name.Name is not { } id || id==typeof(IQuotePluginModule).Assembly.GetName().Name ||
+                id.StartsWith("Microsoft.Extensions.",StringComparison.Ordinal) || id.IndexOfAny(Path.GetInvalidFileNameChars())>=0)
+                return null;
+            var candidate=Path.Combine(directory,id+".dll");
+            return File.Exists(candidate) && !IsLink(directory) && !IsLink(candidate) &&
+                AssemblyName.GetAssemblyName(candidate).Name==id ? LoadFromAssemblyPath(candidate) : null;
+        }
     }
 
     private static void Warn(string id) => System.Diagnostics.Trace.TraceWarning("引用プラグイン {0} を読み込めませんでした。", id);

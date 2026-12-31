@@ -445,12 +445,13 @@ else if (preview is not null)
         var requests = await document.InvokeAsync<QuoteRequest[]>("quoteTargets");
         if (addition is not null && (requests.Length != quoteCount + 1 || requests[^1] != addition))
             throw new InvalidDataException("文書末尾で引用を表示できません。引用の件数と文書の構文を確認してください。");
-        var quoteResults = new List<string>();
+        var excerpts = new List<DocumentQuotes.PreviewResult>();
         for (var i = 0; i < requests.Length; i++)
-            quoteResults.Add(addition is not null && i == requests.Length - 1
-                ? await quotes.ReadExternalAsync(requests[i]) : await quotes.ReadAsync(requests[i]));
-        var listingColors = (await document.InvokeAsync<CodeListing[]>("codeListings", quoteResults))
-            .Select(listing => CodeColoring.Paint(listing, Highlighters)).ToArray();
+            excerpts.Add(await quotes.ReadPreviewAsync(requests[i], addition is not null && i == requests.Length - 1));
+        var quoteResults = excerpts.Select(excerpt => excerpt.Text).ToList();
+        var quoteHints = excerpts.Select(excerpt => excerpt.Succeeded ? excerpt.Extension ?? "" : null).ToArray();
+        var listingColors = (await document.InvokeAsync<CodeColoring.RenderInput[]>("codeListings", quoteResults, quoteHints))
+            .Select(input => input.Paint(Highlighters)).ToArray();
         return (await document.InvokeAsync<string>("render", results, quoteResults, false, listingColors),
             addition is null ? null : quoteResults[^1], requests.Length, quotes.RequiresExportWarning,
             visualEditing ? await document.InvokeAsync<VisualDocument>("editable", syntax) : null);

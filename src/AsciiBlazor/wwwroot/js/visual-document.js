@@ -376,7 +376,7 @@ export function mountVisual(frame, html, dotnet, generation) {
             if (e.data?.type === 'color-code') {
                 const {id, revision, listing}=e.data;
                 if (typeof listing?.text === 'string' && listing.text.length <= 1048576)
-                    dotnet.invokeMethodAsync('ColorLiveCode',generation,listing)
+                    dotnet.invokeMethodAsync('ColorLiveCode',generation,listing,false)
                         .then(html=>port1.postMessage({type:'colored-code',id,revision,html})).catch(()=>{});
                 return;
             }
@@ -388,7 +388,8 @@ export function mountVisual(frame, html, dotnet, generation) {
                     const prepared=await prepareDocument(raw,false,false,typeof e.data.imagesDir==='string'?e.data.imagesDir:'',e.data.tableContext);
                     const targets=prepared.imageTargets();
                     const images=targets.length?await dotnet.invokeMethodAsync('ReadLiveImages',generation,targets):[];
-                    const parsed=new DOMParser().parseFromString(await prepared.render(images,[],true),'text/html');
+                    const colors=await Promise.all(prepared.codeListings([]).map(listing=>dotnet.invokeMethodAsync('ColorLiveCode',generation,listing,listing.hasFailedQuote).catch(()=>null)));
+                    const parsed=new DOMParser().parseFromString(await prepared.render(images,[],true,colors),'text/html');
                     if(e.data.tableExpected&&!tableMatches(parsed,e.data.tableExpected)){
                         port1.postMessage({type:'table-invalid',id,revision});return;
                     }

@@ -77,6 +77,45 @@ function copyStructure(input, output, images, mapping, code) {
     }
 }
 
+// The managed markup contains only token/line spans. Project those spans onto
+// the existing text nodes so AsciiDoc callouts and other inline elements survive.
+function applyCodeColors(node, html) {
+    const tpl=document.createElement('template');tpl.innerHTML=html;
+    if(tpl.content.textContent!==node.textContent)return false;
+    if(!node.childElementCount){node.replaceChildren(tpl.content);return true;}
+    const leaves=[];
+    const walker=document.createTreeWalker(tpl.content,NodeFilter.SHOW_ELEMENT|NodeFilter.SHOW_TEXT);
+    while(walker.nextNode()){
+        const item=walker.currentNode;
+        if(item.nodeType===Node.TEXT_NODE || !item.childNodes.length)leaves.push(item);
+    }
+    const original=document.createTreeWalker(node,NodeFilter.SHOW_TEXT), replacements=[];
+    let i=0,offset=0;
+    function append(fragment,leaf,text){
+        let piece=leaf.nodeType===Node.TEXT_NODE?document.createTextNode(text):leaf.cloneNode(false);
+        for(let parent=leaf.parentNode;parent!==tpl.content;parent=parent.parentNode){
+            const wrapper=parent.cloneNode(false);wrapper.append(piece);piece=wrapper;
+        }
+        fragment.append(piece);
+    }
+    while(original.nextNode()){
+        const text=original.currentNode,fragment=document.createDocumentFragment();
+        let remaining=text.length;
+        while(i<leaves.length && (remaining>0 || !leaves[i].textContent.length)){
+            const leaf=leaves[i], value=leaf.textContent;
+            const size=Math.min(remaining,value.length-offset);
+            append(fragment,leaf,value.slice(offset,offset+size));
+            remaining-=size;offset+=size;
+            if(offset===value.length){i++;offset=0;}
+        }
+        if(remaining)return false;
+        replacements.push([text,fragment]);
+    }
+    if(i!==leaves.length)return false;
+    for(const [text,fragment] of replacements)text.replaceWith(fragment);
+    return true;
+}
+
 // Supply scalar substitutions actually referenced in this fragment. Never use
 // document attributes to override conversion mode, file/URI permissions or paths.
 function fragmentAttributes(source,context){
@@ -116,9 +155,9 @@ export async function prepareDocument(source, visual = false, live = false, imag
         editable: (syntax = false) => editableDocument(clean, css, policy, mapping, syntax),
         imageTargets: () => images.map(image => image.target),
         quoteTargets: () => quotes.requests,
-        codeListings(quoteResults) {
+        codeListings(quoteResults, quoteHints=[]) {
             quotes.fill(quoteResults);
-            return Array.from(code, ([node, format]) => ({ text:node.textContent, ...format, soleQuoteTarget:quotes.soleTarget(node) }));
+            return Array.from(code, ([node, format]) => ({ text:node.textContent, ...format, ...quotes.codeHint(node, quoteHints) }));
         },
         async render(results, quoteResults = [], editFragment = false, colored = []) {
             quotes.fill(quoteResults);
@@ -145,10 +184,8 @@ export async function prepareDocument(source, visual = false, live = false, imag
                 const html = colored[i++];
                 // The managed host escapes every source character and emits only its fixed token spans.
                 // Preserve AsciiDoc callouts and other authored inline structure.
-                if (!node.childElementCount && (typeof html === 'string' || format.highlight)) {
-                    if (typeof html === 'string') node.innerHTML = html;
-                    mapping?.rememberCode(node, format);
-                }
+                if(typeof html==='string')applyCodeColors(node,html);
+                if(typeof html==='string'||format.highlight)mapping?.rememberCode(node,format);
             }
             let body=clean.innerHTML;
             if(editFragment){

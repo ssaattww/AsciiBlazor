@@ -1,10 +1,18 @@
 <Project>
-  <Target Name="CopyBundledQuotePlugin" AfterTargets="CopyFilesToOutputDirectory">
-    <Copy SourceFiles="@(BundledQuotePlugin)" DestinationFolder="$(TargetDir)plugins" />
+  <Target Name="CollectSyntaxPluginDependencies" DependsOnTargets="ResolveProjectReferences">
+    <ItemGroup>
+      <_SyntaxPlugin Include="@(BundledQuotePlugin)" Condition="'%(BundledQuotePlugin.Filename)' == 'AsciiBlazor.SyntaxHighlighting'" />
+      <_SyntaxFiles Include="@(_SyntaxPlugin->'%(RootDir)%(Directory)TextMateSharp.dll');@(_SyntaxPlugin->'%(RootDir)%(Directory)TextMateSharp.Grammars.dll');@(_SyntaxPlugin->'%(RootDir)%(Directory)GregsEx.dll');@(_SyntaxPlugin->'%(RootDir)%(Directory)THIRD-PARTY-NOTICES.txt')" />
+    </ItemGroup>
   </Target>
-  <Target Name="PublishBundledQuotePlugin" BeforeTargets="ComputeFilesToPublish" DependsOnTargets="ResolveProjectReferences">
+  <Target Name="CopyBundledQuotePlugin" AfterTargets="CopyFilesToOutputDirectory" DependsOnTargets="CollectSyntaxPluginDependencies">
+    <Copy SourceFiles="@(BundledQuotePlugin)" DestinationFolder="$(TargetDir)plugins" />
+    <Copy SourceFiles="@(_SyntaxFiles)" DestinationFolder="$(TargetDir)plugins/AsciiBlazor.SyntaxHighlighting" />
+  </Target>
+  <Target Name="PublishBundledQuotePlugin" BeforeTargets="ComputeFilesToPublish" DependsOnTargets="CollectSyntaxPluginDependencies">
     <ItemGroup>
       <ResolvedFileToPublish Include="@(BundledQuotePlugin)" RelativePath="plugins/%(BundledQuotePlugin.Filename)%(BundledQuotePlugin.Extension)" CopyToPublishDirectory="PreserveNewest" />
+      <ResolvedFileToPublish Include="@(_SyntaxFiles)" RelativePath="plugins/AsciiBlazor.SyntaxHighlighting/%(_SyntaxFiles.Filename)%(_SyntaxFiles.Extension)" CopyToPublishDirectory="PreserveNewest" />
     </ItemGroup>
   </Target>
 </Project>

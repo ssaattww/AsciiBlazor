@@ -14,10 +14,11 @@ try{
         listing('source,text','include::local.cs[tag=sample]'),listing('source','include::local.cs[tag=sample]\nlocal text')].join('\n\n');
     const prepared=await prepareDocument(documentText,true,true);
     const excerpts=['public record Reading;','return 42;','public record Reading;','public record Reading;'];
-    const args=prepared.codeListings(excerpts), requests=prepared.quoteTargets();
+    const hints=['.cs','.cs','.cs','.cs'];
+    const args=prepared.codeListings(excerpts,hints), requests=prepared.quoteTargets();
     if(args.length!==5||args[0].text!==values.source||args[0].highlight!=='10,12..13'||String(args[0].start)!=='10'||
-       args[0].language!=='csharp'||args[1].soleQuoteTarget!=='local.cs'||args[2].soleQuoteTarget!==git||
-       args[3].language!=='text'||args[4].soleQuoteTarget!==null||requests[0].value!=='sample'||requests[1].value!=='7')throw Error('render inputs: '+JSON.stringify(args));
+       args[0].language!=='csharp'||args[1].quoteExtension!=='.cs'||args[2].quoteExtension!=='.cs'||
+       args[3].language!=='text'||args[4].quoteExtension!==null||args.some(x=>x.hasFailedQuote)||JSON.stringify(args).includes(git)||requests[0].value!=='sample'||requests[1].value!=='7')throw Error('render inputs: '+JSON.stringify(args));
     const def=await prepareDocument('= Demo\n:source-language: csharp\n\n'+listing('source','return 1;')+'\n\n'+listing('source,text','return 2;'));
     if(def.codeListings([]).map(a=>a.language).join()!=='csharp,text')throw Error('document default vs explicit language');
     const html=await prepared.render([],excerpts,false,[values.a,values.local,values.git,null,null]);
@@ -25,6 +26,33 @@ try{
     if(cells.some((c,i)=>c.textContent!==args[i].text)||cells[0].querySelectorAll('.code-mark').length!==3||
        cells[1].querySelector('.code-mark .tok-keyword')?.textContent!=='public'||cells[2].querySelector('.tok-keyword')?.textContent!=='return'||
        cells[3].querySelector('span')||cells[4].querySelector('span')||/data-code-format|<script|<tag>|raw\.githubusercontent/.test(html))throw Error('decorated export');
+    const calloutSource=listing('source,csharp,highlight=1','return 12;\nreturn 42; // <1>')+'\n\n<1> 診断';
+    const calloutDoc=await prepareDocument(calloutSource,true,true), sourceArgs=calloutDoc.codeListings([]);
+    const oldDoc=new DOMParser().parseFromString(await calloutDoc.render([]),'text/html'), oldCode=oldDoc.querySelector('pre code');
+    if(!oldCode.querySelector('b')||sourceArgs[0].text!==values.calloutText)throw Error('callout baseline: '+oldCode.outerHTML);
+    const decorated=new DOMParser().parseFromString(await calloutDoc.render([],[],false,[values.callout]),'text/html'), calloutCode=decorated.querySelector('pre code');
+    if(calloutCode.textContent!==oldCode.textContent||calloutCode.querySelector('b')?.textContent!=='(1)'||
+       calloutCode.querySelector('.code-mark .tok-keyword')?.textContent!=='return'||
+       calloutCode.querySelectorAll('.tok-keyword').length!==2||!calloutDoc.editable(true).html.includes('(1)'))
+        throw Error('lost callout or markers: '+calloutCode.outerHTML);
+    const copyFrame=document.createElement('iframe');document.body.append(copyFrame);
+    copyFrame.srcdoc=decorated.documentElement.outerHTML;
+    await until(()=>copyFrame.contentDocument?.querySelector('.code-mark'));
+    const copyDoc=copyFrame.contentDocument, range=copyDoc.createRange();
+    range.selectNodeContents(copyDoc.querySelector('pre code'));
+    copyDoc.getSelection().removeAllRanges();copyDoc.getSelection().addRange(range);
+    if(copyDoc.getSelection().toString()!==oldCode.textContent)throw Error('selected/copy text changed around callout');
+    copyFrame.remove();
+    const mismatch=await prepareDocument(calloutSource);
+    const uncolored=new DOMParser().parseFromString(await mismatch.render([],[],false,[values.a]),'text/html').querySelector('pre code');
+    if(uncolored.textContent!==oldCode.textContent||uncolored.querySelector('b')?.textContent!=='(1)'||uncolored.querySelector('.tok-keyword'))
+        throw Error('mismatched color result altered original markup');
+    const denied=await prepareDocument(listing('source,csharp,highlight=1','include::'+git+'?token=fixture_redaction_canary[lines=7]'));
+    const failed=denied.codeListings(['［外部引用: 取得失敗］'],[null])[0];
+    if(failed.quoteExtension!==null||!failed.hasFailedQuote||JSON.stringify(failed).includes('fixture_redaction_canary')||
+       JSON.stringify(failed).includes(git))throw Error('rejected URL crossed color boundary');
+    const failedMixed=await prepareDocument(listing('source,csharp','include::'+git+'[lines=7]\ninclude::local.cs[lines=1]'));
+    if(!failedMixed.codeListings(['return 42;','［取得失敗］'],['.cs',null])[0].hasFailedQuote)throw Error('mixed failure was overlooked');
     const view=prepared.editable(true), frame=document.createElement('iframe');
     frame.width='810';frame.height='420';frame.sandbox.add('allow-scripts','allow-same-origin');
     frame.allow='focus-without-user-activation *';document.body.append(frame);
@@ -51,7 +79,36 @@ try{
         const edits=await control.read();control.resume();
         if(edits.length!==1||edits[0].text!==values.changed||edits[0].operation!=='code')throw Error('redo/source mapping');
         const editedDoc=documentText.replace(values.source,values.changed),reopen=await prepareDocument(editedDoc,true,true);
-        if(reopen.codeListings(excerpts)[0].text!==values.changed)throw Error('reopen');
+        if(reopen.codeListings(excerpts,hints)[0].text!==values.changed)throw Error('reopen');
+        const insertionSource='= 追加の検証\n\nLeftRight';
+        const insertion=await prepareDocument(insertionSource,true,true);
+        await insertion.render([]);
+        const f=document.createElement('iframe');f.width='810';f.height='420';f.allow='focus-without-user-activation *';f.sandbox.add('allow-scripts','allow-same-origin');document.body.append(f);
+        let colored=0;
+        const c=mountVisual(f,insertion.editable(true).html,{invokeMethodAsync:async(method,...p)=>{
+            if(method!=='ColorLiveCode')return null;
+            if(p[1].text===values.source && p[1].language==='csharp' && p[1].highlight==='10,12..13'){colored++;return values.a;}
+            return null;
+        }},1);
+        await c.read();c.resume();const idoc=f.contentDocument;
+        await until(()=>!idoc.body.inert);
+        const paragraph=idoc.querySelector('[data-live-line="2"]');
+        paragraph.focus();key(paragraph,'Enter');
+        idoc.querySelector('textarea').setSelectionRange(4,4);
+        await c.insertElement('code');
+        await until(()=>idoc.querySelectorAll('[data-live-line="2"]').length===3);
+        const inserted=idoc.querySelectorAll('[data-live-line="2"]')[1];
+        inserted.focus();key(inserted,'Enter');
+        const raw=idoc.querySelector('textarea');
+        const newBlock=listing('source,csharp,start=10,highlight="10,12..13"',values.source);
+        raw.value=newBlock;raw.dispatchEvent(new InputEvent('input',{bubbles:true}));raw.blur();
+        await until(()=>inserted.querySelectorAll('.code-mark').length===3 && colored>0);
+        const localHtml=inserted.querySelector('pre code').innerHTML, pending=await c.read();c.resume();
+        if(pending.length!==1 || pending[0].text!=='Left\n\n'+newBlock+'\n\nRight')throw Error('inserted code edit did not preserve neighbors: '+JSON.stringify(pending));
+        const saved=await prepareDocument(insertionSource.replace('LeftRight',pending[0].text));
+        const savedCode=new DOMParser().parseFromString(await saved.render([],[],false,[values.a]),'text/html').querySelector('pre code');
+        if(savedCode.innerHTML!==localHtml)throw Error('new code color differs from saved/reopened display');
+        c.close();f.remove();
         status.textContent='PASS';
     }
 }catch(e){status.textContent='FAIL: '+e.message;}
