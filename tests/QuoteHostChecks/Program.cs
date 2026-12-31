@@ -6,6 +6,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
 await ExportActions.RunAsync();
+await FilePreview.CheckOwnerSettingsAsync();
 if (args.Length == 1) await InstalledPluginChecks.RunAsync(args[0]);
 
 foreach (bool register in new[] { false, true })

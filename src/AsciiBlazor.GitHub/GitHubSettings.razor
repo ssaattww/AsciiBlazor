@@ -4,9 +4,9 @@
 {
     <section aria-label="GitHub 認証設定">
         <p>個人またはOrganizationごとに Contents の読み取り権限を持つトークンを登録します。classic PATも指定したOwnerだけに使います。</p>
-        <label>Owner <input @bind="owner" @bind:event="oninput" @bind:after="ClearSecret" autocomplete="off" spellcheck="false" disabled="@busy" /></label>
+        <label>Owner <input aria-label="Owner" @bind="owner" @bind:event="oninput" @bind:after="ClearSecret" autocomplete="off" spellcheck="false" disabled="@busy" /></label>
         <label>新しいアクセストークン
-            <input @key="inputVersion" type="password" autocomplete="off" spellcheck="false" disabled="@busy"
+            <input aria-label="新しいアクセストークン" @key="inputVersion" type="password" autocomplete="off" spellcheck="false" disabled="@(busy || owner.Trim().Length == 0)"
                 @oninput="e => input = e.Value?.ToString() ?? string.Empty" />
         </label>
         <button type="button" @onclick="StoreAsync" disabled="@(busy || input.Length == 0 || owner.Trim().Length == 0)">トークンを保存</button>
@@ -25,12 +25,13 @@
 }
 
 @code {
+    [CascadingParameter(Name="ApplyQuoteSettings")] public Func<Func<Task>, Task>? ApplySettings { get; set; }
     private bool open, busy;
     private int inputVersion;
     private string input = "", owner = "", status = "";
     private string[] owners = [];
 
-    private void ClearSecret() { input = ""; inputVersion++; status = ""; }
+    private void ClearSecret() { if (input.Length != 0) inputVersion++; input = ""; status = ""; }
     private void Select(string name) { owner = name; ClearSecret(); }
     private async Task ToggleAsync()
     {
@@ -46,7 +47,9 @@
         {
             if (action is not null)
             {
-                await action();
+                if (ApplySettings is null) throw new InvalidDataException("引用元の設定画面を開き直してください。");
+                await ApplySettings(action);
+                owner = "";
                 ClearSecret();
             }
             owners = await Credential.OwnersAsync();

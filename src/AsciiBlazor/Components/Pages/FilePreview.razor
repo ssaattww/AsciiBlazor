@@ -1,3 +1,4 @@
+@namespace AsciiBlazor.Components.Pages
 @using Microsoft.Maui.Devices
 @using Microsoft.Maui.Storage
 @using System.Text
@@ -74,9 +75,9 @@
 }
 <div class="workspace-document">
 <div class="document-toolbar">
-    @if (!editing && (visual is null || syntaxMode) && preview is not null)
+    @if (panel != Panel.Settings && !editing && (visual is null || syntaxMode) && preview is not null)
     {
-        <HtmlExport @ref="export" @key="(documentGeneration, path)" DocumentPath="@path" Html="@preview" RequiresWarning="@requiresExportWarning" Disabled="@busy" ShowLauncher="false" />
+        <HtmlExport @ref="export" @key="(documentGeneration, path)" DocumentPath="@path" Html="@preview" RequiresWarning="@requiresExportWarning" Disabled="@busy" CanSave="@ExportGuard(documentGeneration)" ShowLauncher="false" />
     }
     @if (panel == Panel.Quote)
     {
@@ -84,7 +85,9 @@
     }
     @if (panel == Panel.Settings)
     {
-        <QuotePluginOutlet />
+        <CascadingValue Name="ApplyQuoteSettings" Value="@(new Func<Func<Task>, Task>(ApplyQuoteSettingsAsync))">
+            <QuotePluginOutlet />
+        </CascadingValue>
     }
     @if (panel == Panel.About)
     {
@@ -96,7 +99,7 @@
     }
     @if (panel != Panel.None)
     {
-        <button type="button" disabled="@busy" @onclick="ClosePanel">パネルを閉じる</button>
+        <button type="button" disabled="@CloseGuard.IsBusy" @onclick="ClosePanel">パネルを閉じる</button>
     }
     @if (draft is not null)
     {
@@ -128,19 +131,19 @@
 }
 else if (editing && buffer is not null)
 {
-    <article class="document-panel" aria-label="選択した文書">
+    <article class="document-panel" aria-label="選択した文書" inert="@(panel == Panel.Settings)">
         <textarea class="source-editor" aria-label="AsciiDoc ソース" spellcheck="false" value="@buffer.Text" @oninput="UpdateSource" disabled="@busy"></textarea>
     </article>
 }
 else if (visual is not null)
 {
-    <article class="document-panel" aria-label="選択した文書">
+    <article class="document-panel" aria-label="選択した文書" inert="@(panel == Panel.Settings)">
         <iframe @ref="visualFrame" class="document-frame" title="@(syntaxMode ? "文書のプレビュー" : "文書の直接編集")" sandbox="allow-scripts" referrerpolicy="no-referrer"></iframe>
     </article>
 }
 else if (preview is not null)
 {
-    <article class="document-panel" aria-label="選択した文書">
+    <article class="document-panel" aria-label="選択した文書" inert="@(panel == Panel.Settings)">
         <iframe class="document-frame" title="文書のプレビュー" sandbox="" referrerpolicy="no-referrer" srcdoc="@preview"></iframe>
     </article>
 }
@@ -153,7 +156,7 @@ else if (preview is not null)
     private Panel panel;
     private HtmlExport? export;
     private bool openExportAfterRender;
-    private bool busy { get => CloseGuard.IsBusy; set => CloseGuard.IsBusy = value; }
+    private bool busy { get => CloseGuard.IsBusy || panel == Panel.Settings; set => CloseGuard.IsBusy = value; }
     private bool requiresExportWarning, editing, confirmOpen;
     private bool Dirty => visual is null ? buffer?.IsDirty == true : visualDirty || visualSource != buffer?.Original;
     private DocumentEditBuffer? buffer;
@@ -170,22 +173,42 @@ else if (preview is not null)
         if (panel == target) ClosePanel();
         else { panel = target; draft = null; }
     }
-    private void ClosePanel() { if (!busy) ResetPanel(); }
+    private void ClosePanel() { if (!CloseGuard.IsBusy) ResetPanel(); }
     private void ResetPanel() { panel = Panel.None; draft = null; }
     private async Task OpenQuoteSettingsAsync()
     {
-        if (busy || confirmOpen) return;
-        // A plugin may change authorization here. Keep editable source, discard private rendered bytes.
-        if (requiresExportWarning && buffer is not null)
+        if (busy || confirmOpen || export?.IsSaving == true) return;
+        bool discard = requiresExportWarning && buffer is not null;
+        if (discard && !await ReadVisualAsync()) return;
+        busy = true;
+        try
         {
-            if (!await ReadVisualAsync()) return;
-            await LeaveVisualAsync();
-            editing = true;
-            (preview, draft, requiresExportWarning, openExportAfterRender) = (null, null, false, false);
+            if (discard)
+            {
+                await LeaveVisualAsync();
+                editing = true;
+                preview = null;
+                requiresExportWarning = false;
+                notice = "認証付きの引用は設定を閉じた後のプレビューで取得します。";
+            }
+            // Settings are exclusive until closed. No stale draft, export form or preview
+            // can restart a read while a credential is being changed.
+            draft = null;
+            export = null;
+            openExportAfterRender = false;
             documentGeneration++;
-            notice = "引用元の設定を開いたため、認証付きの引用は次のプレビューで取得します。";
+            panel = Panel.Settings;
         }
-        ShowPanel(Panel.Settings);
+        finally { busy = false; }
+    }
+
+    private async Task ApplyQuoteSettingsAsync(Func<Task> apply)
+    {
+        if (panel != Panel.Settings || CloseGuard.IsBusy)
+            throw new InvalidDataException("引用元の設定画面を開き直してください。");
+        CloseGuard.IsBusy = true;
+        try { await apply(); }
+        finally { CloseGuard.IsBusy = false; }
     }
 
     private async Task BeginQuoteAsync()
@@ -194,6 +217,8 @@ else if (preview is not null)
         try { if (buffer?.IsDirty == false) ShowPanel(Panel.Quote); }
         finally { await ResumeVisualAsync(); }
     }
+
+    private Func<bool> ExportGuard(int generation) => () => !busy && generation == documentGeneration;
 
     private async Task BeginExport()
     {
