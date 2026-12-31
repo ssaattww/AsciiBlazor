@@ -169,7 +169,8 @@ try {
     await call('Input.dispatchKeyEvent',{type:'keyDown',key:'Tab',code:'Tab',windowsVirtualKeyCode:9});
     await call('Input.dispatchKeyEvent',{type:'keyUp',key:'Tab',code:'Tab',windowsVirtualKeyCode:9});
     check('sample button is first keyboard focus',await ev("document.activeElement.id==='sample'"));
-    await call('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13});
+    // CDP keyDown needs the Enter character to generate keypress and native button activation.
+    await call('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13,nativeVirtualKeyCode:13,text:'\r',unmodifiedText:'\r'});
     await call('Input.dispatchKeyEvent',{type:'keyUp',key:'Enter',code:'Enter',windowsVirtualKeyCode:13});
     await waitText('sample.html を表示');
     await until(async()=>await frame("document.querySelector('h1')?.textContent==='ブラウザーでの表示確認'"),'keyboard sample rendered');

@@ -22,10 +22,11 @@ Node.js 24 と Chromium が試験用に必要。本番配布物に Node.js サ�
 | --- | --- |
 | クラウド .NET 10.0.405 の公式 NuGet 復元 | 成功（21.65 秒、固定依存解決） |
 | Razor/C# コンパイル | `dotnet msbuild WasmFeasibility.csproj -t:Compile -p:Configuration=Release -m:1 -nr:false` 成功、Release DLL 生成 |
-| クラウド Release publish | 環境の Unix ローカル IPC 制限で未完了 |
-| 静的 HTTP 配信、実ブラウザーのクリック・キーボード・日本語描画 | CI 実行待ち |
-| 選択したファイルのプレビュー、HTML 持ち出し、異常入力時の旧表示維持 | CI 実行待ち |
-| MIME、ルート再読込、未知パス、配布容量、読み込み容量、スクリーンショット | CI 実行待ち |
+| クラウド Release publish | 環境の Unix ローカル IPC 制限で未完了。GitHub Actions では成功 |
+| 静的 HTTP 配信、実ブラウザーのクリック・日本語描画 | Ubuntu CI で実 iframe の DOM・寸法を確認。キーボードは再検証待ち |
+| 選択したファイルのプレビュー、HTML 持ち出し、異常入力時の旧表示維持 | CI で各検査通過。最終一括合格は再検証待ち |
+| ルート再読込 | CI で再表示および Tab フォーカス確認 |
+| MIME、未知パス、配布容量、読み込み容量 | 最終集計再検証待ち |
 | 実 Sites への展開 | 未実施 |
 
 クラウドの `dotnet publish` は WebAssembly SDK の `ComputeWasmBuildAssets` で MSB4216、続いて MSB4027 が発生した。`DOTNET_ROOT` の明示と、ローカル名付きパイプを含むコマンド単位の許可での再試行でも変化なし。MSBuild の実行ファイルは `-version` に正常応答する。MSBuild の失敗ログの原因行は以下。
@@ -38,6 +39,8 @@ System.Net.Sockets.SocketException (13): Permission denied
 ```
 
 .NET のパッケージ `microsoft.net.sdk.webassembly.pack/10.0.16/build/Microsoft.NET.Sdk.WebAssembly.Browser.targets` 69 行はこの処理を `TaskHostFactory` と指定している。SDK・パッケージ・権限を変更せず、[WASM feasibility](../.github/workflows/wasm-feasibility.yml) の ubuntu-latest CI で標準の publish を実行して結果を回収する。ZIP や公開サイトは生成済みと判定しない。
+
+[CI 53019720349](https://github.com/ssaattww/AsciiBlazor/actions/runs/53019720349) では Release publish、実 Chromium 上の日本語見出し・太字・リスト・コード表示、入力ファイルの描画、ダウンロード HTML 一致、異常入力時の旧表示維持まで通過。再読み込み後の Enter キー操作で停止した。試験用の合成ボタンで CDP イベント列を比較し、従来の Enter keyDown/keyUp は trusted keydown/keyup のみ、text/unmodifiedText に CR を付与すると trusted keypress と click が発生することを確認した。試験コードを修正して再検証する。
 
 試験では、初回のアプリ表示までに HTTP で返した内容のバイト合計、確認文書の初回表示までの累計、配布フォルダ内の全ファイル数・総容量を区別する。ローカル HTTP は圧縮配信を行わず、応答ヘッダー・TLS 等の転送費用は含まない。配布総容量は圧縮済みの配布候補ファイルも含む。実 Sites の転送量・キャッシュ性能を意味しない。
 
