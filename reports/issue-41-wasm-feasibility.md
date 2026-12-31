@@ -2,7 +2,7 @@
 
 対象は [Issue #41](https://github.com/ssaattww/AsciiBlazor/issues/41)。Windows 版は現行のままとし、独立した試作で判定する。
 
-**中間判定:** .NET 10 Blazor WebAssembly の静的 HTTP 配布、既存 Asciidoctor.js の日本語文書 DOM、単一文書入力、HTML ダウンロードを実ブラウザーで確認した。ただし日本語の画面字形が四角形になった。CI の日本語フォントを準備して視覚確認をやり直す。Sites の実公開は別途確認が必要。
+**判定:** .NET 10 Blazor WebAssembly の静的 HTTP 配布、既存 Asciidoctor.js の日本語プレビュー、単一文書入力、HTML ダウンロードが実ブラウザーで成立した。日本語の表示字形も画面で確認した。Windows 版の現行機能を段階的に移植する前提が整った。Sites の実公開と製品機能の同等性は別途検証が必要。
 
 ## 試作と再現
 
@@ -24,9 +24,9 @@ Node.js 24 と Chromium が試験用に必要。本番配布物に Node.js サ�
 | --- | --- |
 | クラウド .NET 10.0.405 の公式 NuGet 復元 | 成功（21.65 秒、固定依存解決） |
 | Razor/C# コンパイル | `dotnet msbuild WasmFeasibility.csproj -t:Compile -p:Configuration=Release -m:1 -nr:false` 成功、Release DLL 生成 |
-| クラウド Release publish | 環境の Unix ローカル IPC 制限で未完了。GitHub Actions で復元・Release publish 成功（復元 2.79 秒） |
+| クラウド Release publish | 環境の Unix ローカル IPC 制限で未完了。GitHub Actions で復元・Release publish 成功（最終復元 2.45 秒） |
 | 静的 HTTP 配信、クリック・日本語 DOM | 実 iframe 内の日本語見出し、太字、リスト 2 項目、コードおよび表示寸法を確認 |
-| 日本語の画面字形 | CI の初回画面証拠は四角形。フォント準備後の視覚確認待ち |
+| 日本語の画面字形 | Noto Sans CJK JP 導入後の実 PNG を目視し、漢字・ひらがな・カタカナが読めることを確認 |
 | 入力ファイルのプレビュー・HTML 出力 | UTF-8 BOM 付き入力を表示、スクリプト除去、sandbox/CSP 維持、ダウンロード内容がプレビュー HTML と完全一致（1,054 B） |
 | 負例 | 不正 UTF-8 と 1 MiB 超の入力は読み込みを拒否し、従前のプレビュー・出力を保持 |
 | 再読み込み・キーボード | ルートで再起動し文書非永続を確認、Tab で確認文書ボタンに焦点、Enter で実 iframe に日本語文書描画 |
@@ -44,17 +44,17 @@ System.Net.Sockets.SocketException (13): Permission denied
 
 .NET のパッケージ `microsoft.net.sdk.webassembly.pack/10.0.16/build/Microsoft.NET.Sdk.WebAssembly.Browser.targets` 69 行はこの処理を `TaskHostFactory` と指定している。SDK・パッケージ・権限を変更せず、[WASM feasibility](../.github/workflows/wasm-feasibility.yml) の ubuntu-latest CI で標準の publish を実行して結果を回収する。最終 Ubuntu CI で静的配布物を生成した。実公開サイトは対象外。
 
-### DOM・操作の確認記録
+### 最終確認記録
 
-2027-01-01 03:52 JST、[CI 53020345798 / job 164171735721](https://github.com/ssaattww/AsciiBlazor/actions/runs/53020345798/job/164171735721)。PR #70 の head `8741facc7cef0e8dc269a5916429ed5ed3cbfc52`。ubuntu-latest、.NET SDK 10.0.405、Node.js 24、Google Chrome 159.0.8154.112。全 11 手順とブラウザー検査 15 項目が成功。ただし、画面証拠を目視すると日本語のグリフが四角形のため、視覚的な日本語表示の合格判定は保留する。
+2027-01-01 03:57 JST、[CI 53020975550 / job 164173875160](https://github.com/ssaattww/AsciiBlazor/actions/runs/53020975550/job/164173875160)。PR #70 の head `516865e903632c6dc10e0423b5cb2002a9195568`。ubuntu-latest、.NET SDK 10.0.405、Node.js 24、Google Chrome 159.0.8154.112、Noto Sans CJK JP。全 12 手順とブラウザー検査 15 項目が成功。
 
-[再現結果・画面証拠（wasm-feasibility-evidence）](https://github.com/ssaattww/AsciiBlazor/actions/runs/53020345798/artifacts/18352676306) には 7 ファイル、検証結果 JSON、`issue-41-wasm-preview.png`、SDK/ブラウザー版、復元・publish・ブラウザーログを保存した。ZIP 20,444 B、SHA-256 `38d4d8dd07d2a1950abc3a690d64f39e5500a92914e2be55f604b9359f38b1a9`。保持期間は 7 日間（終了後も CI ジョブログと以下の実測表を参照できる）。配布アプリ本体の ZIP ではない。
+[再現結果・画面証拠（wasm-feasibility-evidence）](https://github.com/ssaattww/AsciiBlazor/actions/runs/53020975550/artifacts/18352723610) に検証結果 JSON、`issue-41-wasm-preview.png`、SDK/ブラウザー版、日本語フォント、復元・publish・ブラウザーログを保存した。ZIP 49,373 B、SHA-256 `c8be658f800e4ba7115ce3815d452b65038610caea2ef12dae8984be830c1e7c`。画面証拠 PNG 50,385 B、SHA-256 `9ed8f2170d9e8ae9ab1f83907520b0989d0bde2be35d6be2e5be2b63ee324942`。保持期間は 7 日間（終了後も CI ジョブログと以下の実測表を参照できる）。配布アプリ本体の ZIP ではない。
 
 試験では実ブラウザーのファイル選択結果を CDP から設定し、その後の Blazor イベント、ファイル読み取り、描画を操作した。ネイティブ OS のファイル選択ダイアログそのものは未確認。ダウンロードはブラウザーの一時ダウンロードフォルダーに保存したファイルと、実プレビューの srcdoc を全文照合した。
 
 ### 画面字形の確認条件
 
-CI runner に Ubuntu 公式の fonts-noto-cjk を導入し、Fontconfig で日本語フォントと ja 対応を確認する。実 Chromium のスクリーンショットで漢字・ひらがな・カタカナの字形が読めることを親担当が目視する。CI の試験環境だけに追加し、静的配布物や Windows 製品にはフォントを同梱しない。
+[初回の操作合格 CI 53020345798](https://github.com/ssaattww/AsciiBlazor/actions/runs/53020345798) では DOM・操作の検査 15 項目は成功したが、添付 PNG の日本語が四角形だった。Ubuntu 公式の fonts-noto-cjk を試験 runner に追加し、Fontconfig の Noto Sans CJK JP と ja 対応の判定に成功。親担当は最終 CI の実 Chromium 画像を目視して、見出し「ブラウザーでの表示確認」、本文の太字と 2 項目のリスト、コード内の「こんにちは」、日本語 UI の字形が読めることを確認した。フォントは CI の試験環境だけに追加した。静的配布物や Windows 製品にフォントを同梱する変更は行っていない。利用端末のフォント環境は製品化時の検証項目とする。
 
 ### 読み込み・配布容量の実測
 
@@ -65,7 +65,7 @@ CI runner に Ubuntu 公式の fonts-noto-cjk を導入し、Fontconfig で日�
 | 初回クリックによる増分 | 7 | 1,173,143 B (1.12 MiB) |
 | 各操作・再読み込み・未知パス照会まで（累計） | 95 | 16,206,414 B (15.46 MiB) |
 
-配布フォルダー `wwwroot` は 156 ファイル、16,831,916 B (16.05 MiB)。静的試験サーバーは圧縮配信を行わず、応答ヘッダー・TLS 等の転送費用は含まない。配布総容量は圧縮済みの配布候補ファイルも含む。HTTP 応答数は静的試験サーバー側の記録（404 応答を含む）。測定した値は一回の試験であり、実 Sites の転送量・キャッシュ性能とは区別する。
+配布フォルダー `wwwroot` は 156 ファイル、16,831,952 B (16.05 MiB)。静的試験サーバーは圧縮配信を行わず、応答ヘッダー・TLS 等の転送費用は含まない。配布総容量は圧縮済みの配布候補ファイルも含む。HTTP 応答数は静的試験サーバー側の記録（404 応答を含む）。表は最終 CI の一回の値。初回の操作合格 CI は配布総容量 16,831,916 B で、最終 CI は 36 B 増えた（ファイル数と各 HTTP 応答数・内容バイト数・ダウンロード容量は一致）。差の内訳は未調査で、フォントを配布物へ追加したという意味ではない。実 Sites の転送量・キャッシュ性能とは区別する。
 
 ### 確認過程で特定した原因
 
