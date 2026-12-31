@@ -9,6 +9,7 @@ const elements = new Set(('h1 h2 h3 h4 h5 h6 p div span strong b em i del mark s
     'samp var bdi br hr small abbr details summary figure figcaption').split(' '));
 const discarded = new Set('script style template head base meta link noscript'.split(' '));
 const css = 'body{font:1rem/1.5 system-ui,sans-serif;color:#233347;overflow-wrap:anywhere}' +
+    '.tok-keyword,.tok-directive{color:#6336a0}.tok-string{color:#94350e}.tok-number{color:#145a94}.tok-comment{color:#35623b}' +
     'pre{background:#f1f4f8;padding:.6rem;overflow:auto}table{border-collapse:collapse}' +
     'th,td{border:1px solid #aab7c7;padding:.25rem .6rem}li p,td p{margin:0}img{max-width:100%}';
 const policy = "default-src 'none'; base-uri 'none'; form-action 'none'; style-src 'unsafe-inline'; img-src data:";
@@ -30,7 +31,7 @@ export async function canDisplayImage(data) {
     } catch { return false; }
 }
 
-function copyStructure(input, output, images, mapping) {
+function copyStructure(input, output, images, mapping, code) {
     for (const node of input.childNodes) {
         if (node.nodeType === Node.TEXT_NODE) {
             output.append(document.createTextNode(node.data));
@@ -50,10 +51,12 @@ function copyStructure(input, output, images, mapping) {
                 placeholder.textContent = '［' + alt + ': 文書内の画像数が上限（128件）を超えています。］';
             }
         } else if (tag === 'a') {
-            copyStructure(node, output, images, mapping);
+            copyStructure(node, output, images, mapping, code);
             output.append(document.createTextNode('［参照先の読み込みは後続対応］'));
         } else if (elements.has(tag)) {
             const element = document.createElement(tag);
+            if (tag === "code" && node.parentElement?.matches("pre.highlight"))
+                code.set(element, node.getAttribute("data-lang"));
             // 表の結合は数値に限定する。入力属性の名前・文字列は出力に渡さない。
             if (tag === 'td' || tag === 'th') {
                 element.colSpan = node.colSpan;
@@ -64,7 +67,7 @@ function copyStructure(input, output, images, mapping) {
                 if (["1", "a", "A", "i", "I"].includes(node.type)) element.type = node.type;
                 if (node.reversed) element.reversed = true;
             }
-            copyStructure(node, element, images, mapping);
+            copyStructure(node, element, images, mapping, code);
             mapping?.remember(node, element);
             output.append(element);
         } else {
@@ -95,13 +98,18 @@ export async function prepareDocument(source, visual = false, live = false, imag
     input.innerHTML = html;
     const clean = document.createElement('div');
     const images = [];
-    copyStructure(input.content, clean, images, mapping);
+    const code = new Map();
+    copyStructure(input.content, clean, images, mapping, code);
     const quotes = quoteSlots.bind(clean);
     return {
         editable: (syntax = false) => editableDocument(clean, css, policy, mapping, syntax),
         imageTargets: () => images.map(image => image.target),
         quoteTargets: () => quotes.requests,
-        async render(results, quoteResults = [], editFragment = false) {
+        codeListings(quoteResults) {
+            quotes.fill(quoteResults);
+            return Array.from(code, ([node, language]) => ({ text:node.textContent, language, soleQuoteTarget:quotes.soleTarget(node) }));
+        },
+        async render(results, quoteResults = [], editFragment = false, colored = []) {
             quotes.fill(quoteResults);
             for (const [index, image] of images.entries()) {
                 const value = results[index];
@@ -120,6 +128,16 @@ export async function prepareDocument(source, visual = false, live = false, imag
                 const label = !/^(?:[a-z][a-z0-9+.\-]*:|[\/\\])/i.test(image.target) && image.target
                     ? image.alt + '（' + image.target + '）' : image.alt;
                 image.placeholder.textContent = '［' + label + ': ' + reason + '］';
+            }
+            let i = 0;
+            for (const [node, language] of code) {
+                const html = colored[i++];
+                // The managed host escapes every source character and emits only its fixed token spans.
+                // Preserve AsciiDoc callouts and other authored inline structure.
+                if (typeof html === 'string' && !node.childElementCount) {
+                    node.innerHTML = html;
+                    if (language) mapping?.rememberCode(node, language);
+                }
             }
             let body=clean.innerHTML;
             if(editFragment){

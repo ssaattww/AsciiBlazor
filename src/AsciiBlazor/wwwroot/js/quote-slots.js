@@ -39,6 +39,11 @@ export function createQuoteSlots() {
                 node.replaceWith(fragment);
             }
             return {
+                soleTarget(node) {
+                    const part = slots.find(([text]) => text.parentNode === node);
+                    return part && [...node.childNodes].every(n => n === part[0] || (n.nodeType === Node.TEXT_NODE && !n.data))
+                        ? requests[part[1]].target : null;
+                },
                 requests: slots.map(([, index]) => requests[index]),
                 fill(results) {
                     slots.forEach(([text, index], i) => {
