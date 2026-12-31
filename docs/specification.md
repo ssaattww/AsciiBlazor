@@ -294,6 +294,8 @@ flowchart LR
 3. 一致・差分・未対応・未確認を区別する。変換にかかる時間は同じ環境・入力で複数回測り、測定区間、結果のばらつき、出力の違いと再現コマンドを併記する。
 4. 結果をもとに、次に移植する構文と Asciidoctor.js を継続する範囲を示す。試作の評価中は製品の変換経路、保存形式、引用プラグインとの境界を維持する。
 
+[候補の比較結果・既知差分・再現手順](../reports/issue-40-converter-parity.md)
+
 ## 参考
 
 - [Asciidoctor.js](https://docs.asciidoctor.org/asciidoctor.js/latest/)
