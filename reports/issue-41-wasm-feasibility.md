@@ -2,6 +2,8 @@
 
 対象は [Issue #41](https://github.com/ssaattww/AsciiBlazor/issues/41)。Windows 版は現行のままとし、独立した試作で判定する。
 
+**判定:** .NET 10 Blazor WebAssembly を静的 HTTP で配布し、既存 Asciidoctor.js の日本語プレビュー・単一文書入力・HTML ダウンロードを実ブラウザーで使用できた。基本経路の成立を確認したため、ブラウザー版の段階的な移植を検討できる。Sites の実公開は別途確認が必要。
+
 ## 試作と再現
 
 試作の場所は [experiments/wasm-feasibility](../experiments/wasm-feasibility)。.NET SDK 10.0.405、Microsoft.AspNetCore.Components.WebAssembly 10.0.16 を使用し、依存を試作用 lock ファイルに固定した。Windows 製品のソリューション・起動・配布工程は変更していない。
@@ -22,11 +24,12 @@ Node.js 24 と Chromium が試験用に必要。本番配布物に Node.js サ�
 | --- | --- |
 | クラウド .NET 10.0.405 の公式 NuGet 復元 | 成功（21.65 秒、固定依存解決） |
 | Razor/C# コンパイル | `dotnet msbuild WasmFeasibility.csproj -t:Compile -p:Configuration=Release -m:1 -nr:false` 成功、Release DLL 生成 |
-| クラウド Release publish | 環境の Unix ローカル IPC 制限で未完了。GitHub Actions では成功 |
-| 静的 HTTP 配信、実ブラウザーのクリック・日本語描画 | Ubuntu CI で実 iframe の DOM・寸法を確認。キーボードは再検証待ち |
-| 選択したファイルのプレビュー、HTML 持ち出し、異常入力時の旧表示維持 | CI で各検査通過。最終一括合格は再検証待ち |
-| ルート再読込 | CI で再表示および Tab フォーカス確認 |
-| MIME、未知パス、配布容量、読み込み容量 | 最終集計再検証待ち |
+| クラウド Release publish | 環境の Unix ローカル IPC 制限で未完了。GitHub Actions で復元・Release publish 成功（復元 2.79 秒） |
+| 静的 HTTP 配信、クリック・日本語描画 | 実 iframe 内の日本語見出し、太字、リスト 2 項目、コードおよび表示寸法を確認 |
+| 入力ファイルのプレビュー・HTML 出力 | UTF-8 BOM 付き入力を表示、スクリプト除去、sandbox/CSP 維持、ダウンロード内容がプレビュー HTML と完全一致（1,054 B） |
+| 負例 | 不正 UTF-8 と 1 MiB 超の入力は読み込みを拒否し、従前のプレビュー・出力を保持 |
+| 再読み込み・キーボード | ルートで再起動し文書非永続を確認、Tab で確認文書ボタンに焦点、Enter で実 iframe に日本語文書描画 |
+| 静的公開条件 | 未知パス HTTP 404、WASM MIME application/wasm、同梱 Asciidoctor.js の JavaScript MIME、未処理 JS 例外 0 |
 | 実 Sites への展開 | 未実施 |
 
 クラウドの `dotnet publish` は WebAssembly SDK の `ComputeWasmBuildAssets` で MSB4216、続いて MSB4027 が発生した。`DOTNET_ROOT` の明示と、ローカル名付きパイプを含むコマンド単位の許可での再試行でも変化なし。MSBuild の実行ファイルは `-version` に正常応答する。MSBuild の失敗ログの原因行は以下。
@@ -38,11 +41,32 @@ System.Net.Sockets.SocketException (13): Permission denied
    at Microsoft.Build.BackEnd.NodeEndpointOutOfProcBase.InternalConstruct(...)
 ```
 
-.NET のパッケージ `microsoft.net.sdk.webassembly.pack/10.0.16/build/Microsoft.NET.Sdk.WebAssembly.Browser.targets` 69 行はこの処理を `TaskHostFactory` と指定している。SDK・パッケージ・権限を変更せず、[WASM feasibility](../.github/workflows/wasm-feasibility.yml) の ubuntu-latest CI で標準の publish を実行して結果を回収する。ZIP や公開サイトは生成済みと判定しない。
+.NET のパッケージ `microsoft.net.sdk.webassembly.pack/10.0.16/build/Microsoft.NET.Sdk.WebAssembly.Browser.targets` 69 行はこの処理を `TaskHostFactory` と指定している。SDK・パッケージ・権限を変更せず、[WASM feasibility](../.github/workflows/wasm-feasibility.yml) の ubuntu-latest CI で標準の publish を実行して結果を回収する。最終 Ubuntu CI で静的配布物を生成した。実公開サイトは対象外。
 
-[CI 53019720349](https://github.com/ssaattww/AsciiBlazor/actions/runs/53019720349) では Release publish、実 Chromium 上の日本語見出し・太字・リスト・コード表示、入力ファイルの描画、ダウンロード HTML 一致、異常入力時の旧表示維持まで通過。再読み込み後の Enter キー操作で停止した。試験用の合成ボタンで CDP イベント列を比較し、従来の Enter keyDown/keyUp は trusted keydown/keyup のみ、text/unmodifiedText に CR を付与すると trusted keypress と click が発生することを確認した。試験コードを修正して再検証する。
+### 最終確認記録
 
-試験では、初回のアプリ表示までに HTTP で返した内容のバイト合計、確認文書の初回表示までの累計、配布フォルダ内の全ファイル数・総容量を区別する。ローカル HTTP は圧縮配信を行わず、応答ヘッダー・TLS 等の転送費用は含まない。配布総容量は圧縮済みの配布候補ファイルも含む。実 Sites の転送量・キャッシュ性能を意味しない。
+2027-01-01 03:52 JST、[CI 53020345798 / job 164171735721](https://github.com/ssaattww/AsciiBlazor/actions/runs/53020345798/job/164171735721)。PR #70 の head `8741facc7cef0e8dc269a5916429ed5ed3cbfc52`。ubuntu-latest、.NET SDK 10.0.405、Node.js 24、Google Chrome 159.0.8154.112。全 11 手順とブラウザー検査 15 項目が成功。
+
+[再現結果・画面証拠（wasm-feasibility-evidence）](https://github.com/ssaattww/AsciiBlazor/actions/runs/53020345798/artifacts/18352676306) には 7 ファイル、検証結果 JSON、`issue-41-wasm-preview.png`、SDK/ブラウザー版、復元・publish・ブラウザーログを保存した。ZIP 20,444 B、SHA-256 `38d4d8dd07d2a1950abc3a690d64f39e5500a92914e2be55f604b9359f38b1a9`。保持期間は 7 日間（終了後も CI ジョブログと以下の実測表を参照できる）。配布アプリ本体の ZIP ではない。
+
+試験では実ブラウザーのファイル選択結果を CDP から設定し、その後の Blazor イベント、ファイル読み取り、描画を操作した。ネイティブ OS のファイル選択ダイアログそのものは未確認。ダウンロードはブラウザーの一時ダウンロードフォルダーに保存したファイルと、実プレビューの srcdoc を全文照合した。
+
+### 読み込み・配布容量の実測
+
+| 測定区間 | HTTP 応答数 | 内容のバイト数 |
+| --- | ---: | ---: |
+| 初回起動完了まで | 40 | 6,930,064 B (6.61 MiB) |
+| 確認文書の初回描画完了まで（累計） | 47 | 8,103,207 B (7.73 MiB) |
+| 初回クリックによる増分 | 7 | 1,173,143 B (1.12 MiB) |
+| 各操作・再読み込み・未知パス照会まで（累計） | 95 | 16,206,414 B (15.46 MiB) |
+
+配布フォルダー `wwwroot` は 156 ファイル、16,831,916 B (16.05 MiB)。静的試験サーバーは圧縮配信を行わず、応答ヘッダー・TLS 等の転送費用は含まない。配布総容量は圧縮済みの配布候補ファイルも含む。HTTP 応答数は静的試験サーバー側の記録（404 応答を含む）。測定した値は一回の試験であり、実 Sites の転送量・キャッシュ性能とは区別する。
+
+### 確認過程で特定した原因
+
+- クラウドでは MSBuild の IPC 制約。標準 SDK は Ubuntu CI の publish で成立。
+- [CI 53018462146](https://github.com/ssaattww/AsciiBlazor/actions/runs/53018462146) では HTML が生成済みでも親フレームの一覧から sandbox iframe が見えず、検証が停止。合成の静的 HTTP fixture で iframe の別プロセス化（OOPIF）を再現し、CDP の子セッションから実 DOM を取得する方法を確認した。sandbox/CSP は維持。最終 CI の frame transport は oopif と記録された。
+- [CI 53019720349](https://github.com/ssaattww/AsciiBlazor/actions/runs/53019720349) は Tab での焦点移動後に Enter のネイティブ起動で停止。実 Chromium の合成ボタンで従来の Enter keyDown/keyUp は trusted keydown/keyup のみ、text/unmodifiedText に CR を付与すると trusted keypress と click が発生すると確認した。試験コードのみ修正し、最終 CI で Enter 後の実 DOM 描画に成功した。
 
 ## 共用・置換の判断
 
