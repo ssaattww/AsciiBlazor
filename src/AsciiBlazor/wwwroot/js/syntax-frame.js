@@ -264,11 +264,11 @@ export function syntaxFrame({headerLine, empty}, tableGrid, tableSignature) {
         b.el.append(menu);menu.firstElementChild.focus({preventScroll:true});
     }
 
-    function add(g,raw,at) {
+    function add(g,raw,at,state=null) {
         const el=document.createElement(g.literal&&g.kind!=='range'?'span':'div');
         el.className='live-block'; el.tabIndex=0;
         el.dataset.liveLine=String(g.line);
-        const b={group:g,el,raw,id:++nextId,lineMap:g.tableRange&&g.original===raw?raw.split('\n').map((_,i)=>i):null};
+        const b={group:g,el,raw,id:++nextId,lineMap:g.tableRange&&g.original===raw?raw.split('\n').map((_,i)=>i):null,...state};
         el.dataset.liveId=String(b.id);
         el.setAttribute('role','group');el.setAttribute('aria-label',label(b));
         if (g.blocks[at]) g.blocks[at].el.before(el);
@@ -403,15 +403,26 @@ export function syntaxFrame({headerLine, empty}, tableGrid, tableSignature) {
     function finishUnfocused(){
         if(active&&!composing&&!pointerTransfer&&!active.block.el.contains(document.activeElement))finish();
     }
+    function blockState(b){
+        return {raw:b.raw,lineMap:b.lineMap,tableExpected:b.tableExpected,invalidTable:b.invalidTable};
+    }
+    function sameState(a,b){
+        return a.raw===b.raw&&a.lineMap===b.lineMap&&a.tableExpected===b.tableExpected&&a.invalidTable===b.invalidTable;
+    }
+    function restoreBlockState(b,state){
+        if(sameState(b,state))return;
+        Object.assign(b,state);
+        pending.delete(b.id);b.revision=++revision;b.html=undefined;b.rendered=undefined;
+    }
     function snapshot(g) {
         const values=g.blocks.map(b=>b.raw);
-        if(g.tableRange)values.maps=g.blocks.map(b=>b.lineMap);
-        values.tables=g.blocks.map(b=>b.tableExpected);
+        values.states=g.blocks.map(blockState);
         return values;
     }
     // A raw edit may change physical lines. Preserve origins of unchanged prefix
     // and suffix lines; changed lines retain their position if the count is stable.
     function setRaw(b,raw){
+        if(active?.block===b&&active.initialState?.raw===raw){restoreBlockState(b,active.initialState);return;}
         if(raw!==b.raw){b.tableExpected=null;b.invalidTable=null;}
         if(b.lineMap&&raw!==b.raw){
             const old=b.raw.split('\n'),next=raw.split('\n');
@@ -425,13 +436,13 @@ export function syntaxFrame({headerLine, empty}, tableGrid, tableSignature) {
         b.raw=raw;
     }
     function remember(changes,index,caret) {
-        if (changes.every(({before,after})=>before.length===after.length && before.every((v,i)=>v===after[i])))return;
+        if (changes.every(({before,after})=>before.length===after.length && before.every((v,i)=>v===after[i]&&sameState(before.states[i],after.states[i]))))return;
         undo.push({changes,index,caret});if(undo.length>160)undo.shift();redo.length=0;
     }
     function record(g,before,after,index,caret){remember([{g,before,after}],index,caret);}
     function rebuild(g,values){
         for(const b of g.blocks){pending.delete(b.id);b.el.remove();}
-        g.blocks=[];values.forEach((v,i)=>{const b=add(g,v,i);if(values.maps)b.lineMap=values.maps[i];if(values.tables)b.tableExpected=values.tables[i];if(b.tableExpected)paint(b);});
+        g.blocks=[];values.forEach((v,i)=>add(g,v,i,values.states?.[i]));
     }
     function history(reverse) {
         const from=reverse?redo:undo,to=reverse?undo:redo,step=from.pop();
@@ -453,12 +464,15 @@ export function syntaxFrame({headerLine, empty}, tableGrid, tableSignature) {
         const span=between(left,right);if(!span)return false;
         const i=left.group.blocks.indexOf(left),j=right.group.blocks.indexOf(right);
         if(i<0||j<0||(left.group===right.group&&i>j))return false;
+        if(span.some((g,k)=>g.blocks.slice(k===0?i:0,k===span.length-1?j+1:undefined).some(b=>b.tableExpected)))return false;
         const changes=span.map(g=>({g,before:snapshot(g)}));
         const head=changes[0].before.slice(0,i);
         const suffix=changes.at(-1).before.slice(j+1);
         const raw=left.raw.slice(0,start)+text+right.raw.slice(end);
         active=null;off();
-        rebuild(left.group,[...head,raw,...suffix]);
+        const values=[...head,raw,...suffix];
+        values.states=[...changes[0].before.states.slice(0,i),null,...changes.at(-1).before.states.slice(j+1)];
+        rebuild(left.group,values);
         for(const g of span.slice(1))rebuild(g,[]);
         for(const change of changes)change.after=snapshot(change.g);
         remember(changes,i,start);
@@ -549,7 +563,7 @@ export function syntaxFrame({headerLine, empty}, tableGrid, tableSignature) {
             const choose=e=>{if(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home','End'].includes(e.key)||((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='a'))unlock();};
             input.addEventListener('pointerdown',unlock);input.addEventListener('keydown',choose,true);offset=0;
         }
-        active={block:b,input,initial:b.raw};
+        active={block:b,input,initial:b.raw,initialState:b.group.tableRange||b.tableExpected||b.lineMap?blockState(b):null};
         let compositionStart;
         input.addEventListener('compositionstart',()=>{composing=true;compositionStart=snapshot(b.group);});
         input.addEventListener('compositionend',()=>{
@@ -676,6 +690,9 @@ export function syntaxFrame({headerLine, empty}, tableGrid, tableSignature) {
         }
         const start=Math.min(position?.block===b ? position.start : b.raw.length,b.raw.length);
         const end=Math.min(position?.block===b ? position.end : start,b.raw.length);
+        if(b.tableExpected&&(start!==end||start!==0&&start!==b.raw.length)){
+            off();const hint=document.createElement('small');hint.setAttribute('role','status');hint.textContent='表の構造は「AsciiDoc構文を編集」で変更できます。';b.el.append(hint);return;
+        }
         if(group.kind==='image'&&b.raw.startsWith('image::')&&(start!==end||start!==0&&start!==b.raw.length||start===0&&group.beforeMetadata)){
             off();const hint=document.createElement('small');hint.setAttribute('role','status');
             hint.textContent=group.beforeMetadata?'この画像は題名・属性を保持するため、末尾で次の要素を挿入できます。':'画像の先頭か末尾にカーソルを置いて挿入してください。';
@@ -691,10 +708,12 @@ export function syntaxFrame({headerLine, empty}, tableGrid, tableSignature) {
             active=null;off();
             // Retain the two exact text fragments on opposite sides of the new block.
             const values=[...before.slice(0,index),...(left?[left]:[]),raw,...(right?[right]:[]),...before.slice(index+1)];
+            values.states=[...before.states.slice(0,index),...(left?[left===b.raw?before.states[index]:null]:[]),null,
+                ...(right?[right===b.raw?before.states[index]:null]:[]),...before.states.slice(index+1)];
             rebuild(group,values);layoutLists();
             const inserted=group.blocks[index+Number(!!left)];
             lastCaret={block:inserted,start:0,end:0};inserted.el.focus();
-            record(group,before,values,index,start);dirty();
+            record(group,before,snapshot(group),index,start);dirty();
         };
         if(kind==='table'){
             const form=document.createElement('fieldset');helper=form;form.className='insert-table';

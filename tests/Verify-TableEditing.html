@@ -98,8 +98,25 @@ try{
         await until(()=>x.d.querySelector('[role=status]')?.textContent.includes('表のセルや構造'),'unsafe render not refused: '+syntax);
         check(tables(x.d).length===1&&tables(x.d)[0].textContent.includes('Same'),'invalid table rendered or neighbor lost');
         const edits=await x.read();check(!await verifyTableRanges(edits,x.v.slots),'unsafe input could be saved after blur: '+syntax);
-        key(x.d.activeElement,'z',{ctrlKey:true});
-        x.d.activeElement.blur();
+        const bad=edits[0], cancelButton=()=>[...x.d.querySelectorAll('button')].find(b=>b.textContent==='AsciiDoc構文を編集');
+        cancelButton().click();let raw=x.d.activeElement;
+        const correction=plain.replace('Left','Correct').replace('|Other|Same','|Other|Same\n|More|Rows');
+        raw.value=correction;raw.dispatchEvent(new InputEvent('input',{bubbles:true}));
+        key(raw,'Escape');
+        await until(()=>cancelButton(),'cancel did not restore the invalid draft warning');
+        const canceled=(await x.read())[0];
+        check(JSON.stringify(canceled.tableChecks)===JSON.stringify(bad.tableChecks)&&JSON.stringify(canceled.lineMap)===JSON.stringify(bad.lineMap),'raw cancellation lost table state or line endings');
+        check(!await verifyTableRanges([canceled],x.v.slots)&&tables(x.d).length===1,'canceled raw correction allowed an invalid table');
+        cancelButton().click();raw=x.d.activeElement;raw.value=correction;raw.dispatchEvent(new InputEvent('input',{bubbles:true}));
+        raw.value=bad.text;raw.dispatchEvent(new InputEvent('input',{bubbles:true}));
+        check(!await verifyTableRanges(await x.read(),x.v.slots),'returning manually to the initial invalid raw bypassed proof');
+        key(raw,'Escape');
+        // Undo the raw-mode interactions, then the invalid direct input.
+        for(let undo=0;(await x.read()).length&&undo<8;undo++){
+            key(x.d.activeElement,'z',{ctrlKey:true});x.d.activeElement.blur();await wait(10);
+        }
+        check(!(await x.read()).length,'undo did not return to original source');
+
         await until(()=>tables(x.d).length===2,'undo did not recover the original table');check((await x.read()).length===0,'undo retained invalid source');
         key(x.d.activeElement,'y',{ctrlKey:true});
         x.d.activeElement.blur();
