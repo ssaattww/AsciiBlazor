@@ -506,6 +506,12 @@ export function mountVisual(frame, html, dotnet, generation) {
                 return;
             }
             if (e.data === 'save-document') { dotnet.invokeMethodAsync('SaveLiveDocument', generation).catch(() => {}); return; }
+            if(e.data?.type==='list-retag'){
+                const {line,part,beforeFrame,previous}=e.data;
+                dotnet.invokeMethodAsync('RenderLiveListTag',generation,line,part,previous,beforeFrame)
+                    .then(ok=>{if(ok!==true)port1.postMessage('resume');}).catch(()=>port1.postMessage('resume'));
+                return;
+            }
             if(e.data?.type==='list-structure'){
                 const {line,part,action,start,end,relativeLine,blockRaw,beforeFrame}=e.data;
                 dotnet.invokeMethodAsync('EditLiveList',generation,line,part,action,start,end,relativeLine,blockRaw,beforeFrame)

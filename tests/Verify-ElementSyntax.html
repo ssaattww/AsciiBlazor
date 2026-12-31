@@ -15,7 +15,10 @@ async function fixture(source,assets={}){
     check(!plain.includes('live-block')&&!plain.includes('data-live-raw'),'export contains editor');
     const {html,slots}=view.editable(true), f=document.createElement('iframe');
     f.allow='focus-without-user-activation *';f.style='width:800px;height:450px';f.sandbox.add('allow-scripts','allow-same-origin');document.body.append(f);
-    const calls=[];const ctrl=mountVisual(f,html,{invokeMethodAsync:async(method,...args)=>method==='ReadLiveImages'?args[1].map(t=>assets[t]):calls.push([method,...args])},1);
+    const calls=[];const ctrl=mountVisual(f,html,{invokeMethodAsync:async(method,...args)=>{
+        if(method==='ReadLiveImages')return args[1].map(t=>assets[t]);
+        calls.push([method,...args]);return false;
+    }},1);
     await ctrl.read();ctrl.resume();const d=f.contentDocument;
     await until(()=>!d.body.inert,'locked at startup');
     const at=(line,n=0)=>d.querySelectorAll('[data-live-line="'+line+'"]')[n];
@@ -120,6 +123,9 @@ try {
         check(!x.input()&&x.at(0).textContent.includes('❏ 済')&&x.at(1).textContent.includes('子'),'Escape lost a valid checkbox edit');
         click(3,0,'温度');check(x.input()?.value==='温度::','definition delimiter missing at clicked term');
         x.input().setSelectionRange(2,4);x.type(';;');x.key('Escape');
+        await until(()=>x.calls.some(c=>c[0]==='RenderLiveListTag')&&!x.d.body.inert,'edited delimiter was not submitted for structural redraw');
+        const request=x.calls.find(c=>c[0]==='RenderLiveListTag');
+        check(request[2]===3&&request[3]===1&&request[4].length===1&&request[4][0].text==='* [ ] 済','redraw undo snapshot lost the preceding edit');
         const edits=await x.read(),updated='* [ ] 済\n** 子\n\n温度;; 摂氏';
         check(edits.length===2&&await verifyVisual(updated,edits,x.slots),'parsed source no longer matches the two edited fields');
         x.key('z',{ctrlKey:true});check((await x.read()).length===1,'definition undo crossed the preceding checkbox edit');

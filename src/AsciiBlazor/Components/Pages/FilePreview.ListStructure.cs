@@ -47,14 +47,7 @@ public partial class FilePreview
                 if (!ListStructure.Verify(changed, proof))
                     throw new InvalidDataException("変更すると別の項目の階層が変わります。元の内容を保持しました。");
                 await RemountListAsync(changed.Source, changed.Focus);
-                if (listUndo.Count >= 160)
-                {
-                    var recent = listUndo.Take(159).Reverse().ToArray();
-                    listUndo.Clear();
-                    foreach (var prior in recent) listUndo.Push(prior);
-                }
-                listUndo.Push(new(before, changed.Source, new(rebased, start), changed.Focus, beforeVisual, beforeFrame));
-                listRedo.Clear();
+                RememberListStep(new(before, changed.Source, new(rebased, start), changed.Focus, beforeVisual, beforeFrame));
                 accepted = true;
             }
             catch (InvalidDataException ex) { notice = ex.Message; }
@@ -65,6 +58,36 @@ public partial class FilePreview
                 busy = false;
                 StateHasChanged();
             }
+        });
+        return accepted;
+    }
+
+    [JSInvokable]
+    public async Task<bool> RenderLiveListTag(int session, int line, int part, JsonElement previous, JsonElement beforeFrame)
+    {
+        var accepted = false;
+        await InvokeAsync(async () =>
+        {
+            if (session != visualSession || busy || confirmOpen || !syntaxMode || buffer is null || visual is null ||
+                !visual.Slots.Any(s => s.Line == line && s.Part == part && s.Kind == "list-text" &&
+                    (s.ListMarker is not null || s.TermDelimiter is not null))) return;
+            var frameSource = visualSource;
+            try
+            {
+                var edits = previous.Deserialize<VisualTextEdit[]>(JsonSerializerOptions.Web);
+                if (edits is null) return;
+                var before = ElementSyntax.ApplyLive(frameSource, visual, edits);
+                if (!await ReadVisualAsync()) return;
+                busy = true;
+                var after = buffer.Current;
+                if (after == before) return;
+                var focus = new ListFocus(line, 0, DisplayOnly: true);
+                await RemountListAsync(after, focus);
+                RememberListStep(new(before, after, focus, focus, frameSource, beforeFrame));
+                accepted = true;
+            }
+            catch (Exception) { notice = "タグの変更を表示できませんでした。入力内容を確認してください。"; }
+            finally { busy = false; StateHasChanged(); }
         });
         return accepted;
     }
@@ -102,6 +125,18 @@ public partial class FilePreview
             }
         });
         return accepted;
+    }
+
+    private void RememberListStep(ListHistoryStep step)
+    {
+        if (listUndo.Count >= 160)
+        {
+            var recent = listUndo.Take(159).Reverse().ToArray();
+            listUndo.Clear();
+            foreach (var prior in recent) listUndo.Push(prior);
+        }
+        listUndo.Push(step);
+        listRedo.Clear();
     }
 
     private async Task RemountListAsync(string source, ListFocus focus)

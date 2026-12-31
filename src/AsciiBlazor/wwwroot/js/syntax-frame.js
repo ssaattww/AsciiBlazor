@@ -4,6 +4,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
     let localBranchChanged = false;
     let port, active, helper, lastCaret, listRequestFocus, composing = false, pointerTransfer = false, listPending = false, nextId = 0, revision = 0;
     const pending = new Map();
+    let deferredLayout;
     const names = {heading:'見出し', paragraph:'段落', cell:'表のセル', quote:'引用本文', item:'項目','list-text':'項目本文','block-text':'ブロック本文', code:'コード',image:'画像',range:'原文'};
     const insertions = {table:'表',image:'画像',heading:'見出し',ulist:'箇条書き',olist:'番号付きリスト',code:'コードブロック',quote:'引用'};
     const parts = value => value.match(/^(={1,6} |\* |\. )?(.*)$/su);
@@ -16,8 +17,8 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
         }
         return checks;
     }
-    function changes() {
-        return groups.filter(g => groupValue(g)!==g.original).map(g => ({
+    function changes(from=groups) {
+        return from.filter(g => groupValue(g)!==g.original).map(g => ({
             line:g.line, part:g.part, text:groupValue(g),
             ...(g.tableRange&&g.blocks[0]?.lineMap?{lineMap:g.blocks[0].lineMap}:{}),
             ...(g.blocks.some(b=>b.tableExpected)?{tableChecks:tableChecks(g)}:{}),
@@ -481,6 +482,27 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
             selection.setBaseAndExtent(...domPoint(anchor.b,anchor.pos),...domPoint(focus.b,focus.pos));
         }
         dirty();
+        if(deferredLayout){const prior=deferredLayout;deferredLayout=null;queueMicrotask(()=>retag(prior));}
+        if(block.group.kind==='list-text' && (block.group.listPrefix||block.group.termDelimiter) &&
+            layoutMarker(block.group,initial)!==layoutMarker(block.group,block.raw)) queueMicrotask(()=>retag(block));
+    }
+    function layoutMarker(g,raw){
+        return g.termDelimiter?raw.match(/(?::{2,4}|;;)$/)?.[0]:raw.match(/^[ \t]*(\*+|\.+)[ \t]+/)?.[1];
+    }
+    function retag(b){
+        const g=b.group,step=undo.at(-1);
+        if(!port||!step||!layoutMarker(g,b.raw)||composing||listPending||document.body.inert)return;
+        // When a new editor is already active, keep its selection (including IME and inline helpers)
+        // instead of rebuilding it under the pointer. The pending layout runs on the next exit.
+        if(active){deferredLayout=b;return;}
+        const priorGroups=groups.map(group=>{
+            const old=step.changes.find(change=>change.g===group)?.before;
+            return old?{...group,blocks:old.states.map((state,i)=>({...group.blocks[i],...state}))}:group;
+        });
+        const prior=step.changes[0].g;
+        const beforeFrame=frameState(priorGroups,undo.slice(0,-1),{group:groups.indexOf(prior),index:step.index,offset:step.caret});
+        listPending=true;document.body.inert=true;
+        port.postMessage({type:'list-retag',line:g.line,part:g.part,beforeFrame,previous:changes(priorGroups)});
     }
     function finishUnfocused(){
         if(active&&!composing&&!pointerTransfer&&!active.block.el.contains(document.activeElement))finish();
@@ -665,6 +687,12 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
         record(g,old,snapshot(g),g.blocks.indexOf(b),(active.inline?.start||0)+start);grow(input);dirty();
     }
     function grow(input){if (active?.input===input && active.block.group.codeFormat) requestColor(active.block);input.style.height='auto';input.style.height=input.scrollHeight+'px';}
+    function frameState(from,steps,focus){
+        return {undo:exportSteps(steps),current:from.flatMap((g,i)=>{
+            const state=g.blocks.map(blockState);
+            return state.length===1&&state[0].raw===g.original&&!state[0].tableExpected?[]:[{group:i,state}];
+        }),focus};
+    }
     function listCommand(b,input,event){
         const g=b.group;
         if(!port||listPending||event.ctrlKey||event.metaKey||event.altKey)return false;
@@ -692,10 +720,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
             relativeLine=blocks.slice(0,i).reduce((n,b)=>n+b.raw.split('\n').length+1,0);
         }
         listRequestFocus=focus;
-        const beforeFrame={undo:exportSteps(undo),current:groups.flatMap((g,i)=>{
-            const state=g.blocks.map(blockState);
-            return state.length===1&&state[0].raw===g.original&&!state[0].tableExpected?[]:[{group:i,state}];
-        }),focus:{group:groups.indexOf(g),index:g.blocks.indexOf(b),offset:input.selectionStart}};
+        const beforeFrame=frameState(groups,undo,{group:groups.indexOf(g),index:g.blocks.indexOf(b),offset:input.selectionStart});
         event.preventDefault();listPending=true;document.body.inert=true;
         port.postMessage({type:'list-structure',line:g.line,part:g.part,action,start,end,relativeLine,blockRaw:literal?'':b.raw,beforeFrame});
         return true;
@@ -1085,7 +1110,9 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
                     if(b){b.el.scrollIntoView({block:'nearest'});edit(b,prior.focus.offset);}
                     dirty();return;
                 }
-                const f=data.focus, g=groups.find(g=>g.line===f.line&&(g.listPrefix||g.kind==='paragraph'&&g.original==='{empty}'));
+                const f=data.focus;
+                if(f.displayOnly)return;
+                const g=groups.find(g=>g.line===f.line&&(g.listPrefix||g.kind==='paragraph'&&g.original==='{empty}'));
                 const b=g?.blocks[0];if(!b)return;
                 const prefix=g.listPrefix?.length??0;
                 b.el.scrollIntoView({block:'nearest'});

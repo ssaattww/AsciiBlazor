@@ -1105,6 +1105,16 @@ try {
     }
     Select-LiveLine $siblingLabel 'Sibling' -RenderedText -Raw '* Sibling'
     $outerLeft=Get-ListEditorLeft $siblingLabel
+    Send-OwnedMenuKey '{HOME}*{ESC}'
+    $null=Wait-Until -Description 'Raw list marker redraws nested item without reopening its editor' -Condition {
+        $left=Get-ListEditorLeft $siblingLabel
+        $left -and $left -gt ($outerLeft+4) -and $null -eq (Read-ListEditor $siblingLabel)
+    }
+    Select-LiveLine $siblingLabel 'Sibling' -RenderedText -Raw '** Sibling'
+    Send-OwnedMenuKey '^z'
+    $null=Wait-Until -Description 'Undo restores the original raw marker and outer level' -Condition {
+        (Read-ListEditor $siblingLabel) -ceq '* Sibling' -and (Get-ListEditorLeft $siblingLabel) -lt ($outerLeft+4)
+    }
     Send-OwnedMenuKey '{TAB}'
     $null=Wait-Until -Description 'Focus retained after indenting Sibling' -Condition {
         (Read-ListEditor $siblingLabel) -ceq '** Sibling' -and (Get-ListEditorLeft $siblingLabel) -gt ($outerLeft+4)
