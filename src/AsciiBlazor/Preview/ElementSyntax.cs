@@ -3,8 +3,13 @@ namespace AsciiBlazor.Preview;
 // Positions are resolved against the frozen source, never against generated HTML.
 internal static class ElementSyntax
 {
-    internal static string Apply(string source, IReadOnlyList<VisualSlot> slots, VisualTextEdit edit, int? headerLine = null, int? bodyStartLine = 0, IReadOnlyDictionary<int, VisualTextEdit>? liveEdits = null)
+    internal static string Apply(string source, IReadOnlyList<VisualSlot> slots, VisualTextEdit edit, int? headerLine = null, int? bodyStartLine = 0, IReadOnlyDictionary<int, VisualTextEdit>? liveEdits = null, Action<int,int,string>? onReplace = null)
     {
+        string Replace(int from, int to, string replacement)
+        {
+            onReplace?.Invoke(from, to, replacement);
+            return source[..from] + replacement + source[to..];
+        }
         var body = source.StartsWith('\uFEFF') ? 1 : 0;
         var firstBreak = source.IndexOfAny(['\r', '\n']);
         var eol = firstBreak < 0 ? Environment.NewLine : source.AsSpan(firstBreak).StartsWith("\r\n") ? "\r\n" : source[firstBreak].ToString();
@@ -54,11 +59,11 @@ internal static class ElementSyntax
                         replacement.Append(next[i]);
                         if (i + 1 < map.Length) replacement.Append(prior >= 0 && prior < endings.Count ? endings[prior].Value : eol);
                     }
-                    return source[..start] + replacement + source[end..];
+                    return Replace(start, end, replacement.ToString());
                 }
                 var buffer = new DocumentEditBuffer(before);
                 buffer.Update(raw);
-                return source[..start] + buffer.Current + source[end..];
+                return Replace(start, end, buffer.Current);
             }
             case "image":
             case "image-blocks":
@@ -80,7 +85,7 @@ internal static class ElementSyntax
                 if (end < 0) end = source.Length;
                 if (!source.AsSpan(start, end - start).SequenceEqual(image.Original))
                     throw new InvalidDataException("画像の元の行が変わりました。");
-                return source[..start] + raw + source[end..];
+                return Replace(start, end, raw);
             }
             case "code":
             {
@@ -94,10 +99,10 @@ internal static class ElementSyntax
                 var was = source[start..end];
                 if (was.ReplaceLineEndings("\n") != code.Original)
                     throw new InvalidDataException("コードの原文が変わりました。");
-                if (!was.Contains('\n') && !was.Contains('\r')) return source[..start] + raw + source[end..];
+                if (!was.Contains('\n') && !was.Contains('\r')) return Replace(start, end, raw);
                 var updated = new DocumentEditBuffer(was);
                 updated.Update(raw);
-                return source[..start] + updated.Current + source[end..];
+                return Replace(start, end, updated.Current);
             }
             case "join":
             {
@@ -113,7 +118,7 @@ internal static class ElementSyntax
                 if (start < 0 || start >= next || !source.AsSpan(start,next-start).IsWhiteSpace() ||
                     !source.AsSpan(next,end-next).SequenceEqual(current.Prefix + current.Original))
                     throw new InvalidDataException("別の構文をまたぐ結合はソース表示で行ってください。");
-                return source[..start] + source[end..];
+                return Replace(start, end, string.Empty);
             }
             case "start": start = end = BodyStart(); break;
             case "end": start = end = source.Length; break;
@@ -187,9 +192,9 @@ internal static class ElementSyntax
                         var separator = terminator == "\r" && eol == "\n" ? "\r" : eol;
                         var tail = raw.AsSpan(raw.LastIndexOfAny(['\r', '\n']) + 1);
                         if (!tail.IsWhiteSpace() || raw.EndsWith('\r') && terminator == "\n")
-                            return source[..start] + raw + terminator + separator + source[nextStart..];
+                            return Replace(start, nextStart, raw + terminator + separator);
                     }
-                    return source[..start] + raw + source[end..];
+                    return Replace(start, end, raw);
                 }
                 if (slot.Line == headerLine)
                 {
@@ -210,14 +215,14 @@ internal static class ElementSyntax
         var left = source[body..start];
         var right = source[end..];
         var suffix = right.Length == 0 && left.Length > 0 && left[^1] is '\r' or '\n' ? eol : "";
-        return source[..body] + left + Pad(left, false) + raw + Pad(right, true) + right + suffix;
+        return Replace(start, end, Pad(left, false) + raw + Pad(right, true) + suffix);
 
         string Pad(string side, bool forward) => string.IsNullOrWhiteSpace(side) || Separated(side, forward) ? "" :
             (forward ? side[0] : side[^1]) is '\r' or '\n' ? eol : eol + eol;
     }
 
     // Keep all line anchors relative to the frozen source. Later edits cannot move an earlier line.
-    internal static string ApplyLive(string source, VisualDocument view, VisualTextEdit[] edits)
+    internal static string ApplyLive(string source, VisualDocument view, VisualTextEdit[] edits, List<PlacedTableCheck>? tablePlacements = null)
     {
         var plain = edits.Where(e => e.Operation is null).ToArray();
         if (plain.Any(e => !view.Slots.Any(s => s.Line == e.Line && s.Part == e.Part && s.Kind is "cell" or "quote" or "list-text")))
@@ -228,9 +233,63 @@ internal static class ElementSyntax
             blocks.Any(e => e.Part != 0 || !(e.Operation == "end" && e.Line == -1 || e.Operation is ("replace" or "code" or "join" or "image" or "image-blocks" or "range") && e.Line >= 0)))
             throw new InvalidDataException("編集位置を確認できません。");
         var byLine = blocks.ToDictionary(e => e.Line);
+        var pending = new List<(int Offset, TableCheck Check)>();
         foreach (var edit in blocks.OrderByDescending(e => e.Operation == "end" ? int.MaxValue : e.Line))
-            result = Apply(result, view.Slots, edit, view.HeaderLine, view.BodyStartLine, byLine);
+        {
+            result = Apply(result, view.Slots, edit, view.HeaderLine, view.BodyStartLine, byLine, tablePlacements is null ? null : (start, end, replacement) =>
+            {
+                for (var i = 0; i < pending.Count; i++)
+                {
+                    var (offset, check) = pending[i];
+                    if (offset >= start && offset < end) throw new InvalidDataException("表の編集範囲が重複しています。");
+                    if (offset >= end) pending[i] = (offset + replacement.Length - (end - start), check);
+                }
+                foreach (var check in edit.TableChecks ?? [])
+                    pending.Add((start + PlacedOffset(edit.Text, replacement, check), check));
+            });
+        }
+        if (tablePlacements is not null)
+            foreach (var (offset, check) in pending)
+                tablePlacements.Add(new(PhysicalLine(result, offset), check));
         return result;
+    }
+
+    // Table locations are tracked through the actual C# replacement, not by
+    // searching the full output for repeated cell text. Added separators may
+    // shift lines; the ordered occurrences within one replacement remain exact.
+    private static int PlacedOffset(string authored, string replacement, TableCheck check)
+    {
+        var needle = check.Raw.ReplaceLineEndings("\n").Split('\n');
+        static int[] Occurrences(string text, string[] needle)
+        {
+            var lines = text.ReplaceLineEndings("\n").Split('\n');
+            return Enumerable.Range(0, Math.Max(0, lines.Length - needle.Length + 1))
+                .Where(i => lines.AsSpan(i, needle.Length).SequenceEqual(needle)).ToArray();
+        }
+        var before = Occurrences(authored, needle);
+        var after = Occurrences(replacement, needle);
+        var occurrence = Array.IndexOf(before, check.RelativeLine);
+        if (occurrence < 0 || before.Length != after.Length)
+            throw new InvalidDataException("変更した表の保存位置を確認できません。");
+        var offset = 0;
+        for (var i = 0; i < after[occurrence]; i++)
+        {
+            var end = replacement.IndexOfAny(['\r', '\n'], offset);
+            if (end < 0) throw new InvalidDataException("変更した表の保存位置を確認できません。");
+            offset = end + (replacement.AsSpan(end).StartsWith("\r\n") ? 2 : 1);
+        }
+        return offset;
+    }
+
+    private static int PhysicalLine(string source, int offset)
+    {
+        var line = 0;
+        for (var i = 0; i < offset; i++)
+        {
+            if (source[i] == '\r') { line++; if (i + 1 < offset && source[i + 1] == '\n') i++; }
+            else if (source[i] == '\n') line++;
+        }
+        return line;
     }
 
     private static bool Separated(ReadOnlySpan<char> side, bool forward)

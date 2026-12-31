@@ -168,11 +168,12 @@ public partial class FilePreview : IAsyncDisposable
         {
             if (controller is null) throw new InvalidOperationException();
             var edits = await controller.InvokeAsync<VisualTextEdit[]>("read");
-            var next = syntaxMode ? ElementSyntax.ApplyLive(visualSource, visual, edits) : VisualTextEdits.Apply(visualSource, visual.Slots, edits);
+            var tablePlacements = new List<PlacedTableCheck>();
+            var next = syntaxMode ? ElementSyntax.ApplyLive(visualSource, visual, edits, tablePlacements) : VisualTextEdits.Apply(visualSource, visual.Slots, edits);
             if (syntaxMode && edits.Any(e => e.TableChecks?.Length > 0 || visual.Slots.Any(s => s.TableRange && s.Line == e.Line)))
             {
                 await using var module = await JS.InvokeAsync<IJSObjectReference>("import", "./js/file-preview.js");
-                if (!await module.InvokeAsync<bool>("verifyTableRanges", edits, visual.Slots))
+                if (!await module.InvokeAsync<bool>("verifyTableRanges", edits, visual.Slots, next, tablePlacements))
                     throw new InvalidDataException("表の構造・セル・参照属性を確認してください。取り消すか、AsciiDoc構文を編集してください。属性変更は先に保存して開き直してください。");
             }
             var literals = syntaxMode ? edits.Where(e => e.Operation is null).ToArray() : edits;

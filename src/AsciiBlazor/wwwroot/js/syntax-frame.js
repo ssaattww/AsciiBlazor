@@ -1,5 +1,5 @@
 // Runs inside the opaque preview frame. Only parser-issued source anchors become editable.
-export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, tableSignature, tableAttributeConflict) {
+export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, tableSignature) {
     const groups = [], undo = [], redo = [], listRegions = [];
     let port, active, helper, lastCaret, composing = false, pointerTransfer = false, nextId = 0, revision = 0;
     const pending = new Map();
@@ -7,11 +7,19 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
     const insertions = {table:'表',image:'画像',heading:'見出し',ulist:'箇条書き',olist:'番号付きリスト',code:'コードブロック',quote:'引用'};
     const parts = value => value.match(/^(={1,6} |\* |\. )?(.*)$/su);
     const groupValue = g => g.blocks.filter(b=>b.raw.length && b.raw!==b.placeholder).map(b=>b.raw).join('\n\n');
+    function tableChecks(g){
+        const checks=[];let line=0;
+        for(const b of g.blocks.filter(b=>b.raw.length&&b.raw!==b.placeholder)){
+            if(b.tableExpected)checks.push({raw:b.raw,expected:b.tableExpected,context:g.tableContext,relativeLine:line});
+            line+=b.raw.split('\n').length+1;
+        }
+        return checks;
+    }
     function changes() {
         return groups.filter(g => groupValue(g)!==g.original).map(g => ({
             line:g.line, part:g.part, text:groupValue(g),
             ...(g.tableRange&&g.blocks[0]?.lineMap?{lineMap:g.blocks[0].lineMap}:{}),
-            ...(g.blocks.some(b=>b.tableExpected)?{tableChecks:g.blocks.filter(b=>b.tableExpected).map(b=>({raw:b.raw,expected:b.tableExpected,context:g.tableContext}))}:{}),
+            ...(g.blocks.some(b=>b.tableExpected)?{tableChecks:tableChecks(g)}:{}),
             operation:g.tail ? 'end' : !g.blocks.length ? 'join' : g.kind==='code' ? 'code' : g.kind==='image'?(g.blocks.length>1?'image-blocks':'image'):g.kind==='range'?'range':g.literal ? null : 'replace'
         }));
     }
@@ -95,16 +103,6 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
         if(!b.group.tableRange&&(b.group.literal||!/^\[cols="1(?:,1)*"\]\n\|===\n/.test(b.raw)))return null;
         return b.el.querySelector('table');
     }
-    function contextConflict(b){
-        return tableAttributeConflict(b.raw,groups.map(g=>({line:g.tail?Number.MAX_SAFE_INTEGER:g.line,before:g.original,after:groupValue(g)})),b.group.line);
-    }
-    function explainContextConflict(b){
-        b.el.querySelector('.table-context-warning')?.remove();
-        const warning=document.createElement('small');warning.className='table-context-warning';warning.setAttribute('role','status');
-        warning.textContent='参照属性が未保存です。属性変更を先に保存して開き直すか、AsciiDoc構文を編集してください。';
-        const button=document.createElement('button');button.type='button';button.textContent='AsciiDoc構文を編集';
-        button.onclick=e=>{e.stopPropagation();edit(b,0);};warning.append(button);b.el.append(warning);
-    }
     function editInsertedCell(b,cell,caret=null){
         if(!cell)return false;
         const table=cell.closest('table');
@@ -112,8 +110,6 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
         const ri=cell.parentElement.rowIndex,ci=cell.cellIndex;
         const found=tableGrid(b.raw,table)?.cellAt(ri,ci);
         if(!found)return false;
-        if(contextConflict(b)){explainContextConflict(b);return true;}
-        b.el.querySelector('.table-context-warning')?.remove();
         const {start,value}=found;
         finish(active?.block===b&&active.cellStart!==undefined);
         if(!cell.isConnected)return false;
@@ -217,7 +213,6 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
     let boundary;
     function clearBoundary(){boundary?.button.remove();boundary=null;}
     function tableChange(b,table,axis,index,remove){
-        if(contextConflict(b)){off();clearBoundary();explainContextConflict(b);return;}
         const grid=tableGrid(b.raw,table),next=grid?.change(axis,index,remove);
         if(next==null)return;
         finish(active?.block===b);off();clearBoundary();

@@ -1,6 +1,6 @@
 import { convert } from '../vendor/asciidoctor-4.4.0/index.js';
 import { createQuoteSlots } from './quote-slots.js';
-import { tableSignature, tableAttributeConflict } from './table-grid.js';
+import { tableSignature } from './table-grid.js';
 import { visualMapping, editableDocument } from './visual-document.js';
 
 // 許可するのは文書の構造だけ。URL、イベント、スタイル等の入力属性はコピーしない。
@@ -158,21 +158,29 @@ export function tableMatches(document,expected){
     return tables.length===1&&JSON.stringify(tableSignature(tables[0]))===JSON.stringify(expected);
 }
 
-export async function verifyTableRanges(edits,slots){
-    const starts=new Set(slots.filter(s=>s.tableRange).map(s=>s.line));
-    const bySlot=new Map(slots.map(s=>[s.line+':'+(s.part??0),s]));
-    const byEdit=new Map(edits.map(e=>[e.line+':'+(e.part??0),e]));
-    const entries=slots.map(s=>({line:s.line,before:s.prefix+s.original,after:byEdit.get(s.line+':'+(s.part??0))?.text??(s.prefix+s.original)}));
-    if(edits.some(e=>e.line===-1))entries.push(...edits.filter(e=>e.line===-1).map(e=>({line:Number.MAX_SAFE_INTEGER,before:'',after:e.text})));
-    for(const edit of edits){
-        const context=bySlot.get(edit.line+':'+(edit.part??0))?.tableContext;
-        for(const check of edit.tableChecks??[]){
-            if(!edit.text.includes(check.raw)||tableAttributeConflict(check.raw,entries,edit.line))return false;
+export async function verifyTableRanges(edits,slots,candidate=null,placements=null){
+    const count=edits.reduce((n,e)=>n+(e.tableChecks?.length??0),0);
+    if(count&&candidate===null)return false;
+    if(candidate!==null){
+        if(!placements||placements.length!==count)return false;
+        if(count){
             try{
-                const parsed=new DOMParser().parseFromString(await (await prepareDocument(check.raw,false,false,'',context??check.context)).render([]),'text/html');
-                if(!tableMatches(parsed,check.expected))return false;
+                const prepared=await prepareDocument(candidate.replace(/^\uFEFF/,''),true,true);
+                const view=prepared.editable(true),doc=new DOMParser().parseFromString(view.html,'text/html');
+                const used=new Set();
+                for(const {line,check} of placements){
+                    if(used.has(line))return false;used.add(line);
+                    const owned=view.slots.filter(s=>s.tableRange&&s.line===line&&s.original===check.raw);
+                    const tables=doc.querySelectorAll('table[data-edit-line="'+line+'"]');
+                    if(owned.length!==1||tables.length!==1||JSON.stringify(tableSignature(tables[0]))!==JSON.stringify(check.expected))return false;
+                }
             }catch{return false;}
         }
+    }
+    const starts=new Set(slots.filter(s=>s.tableRange).map(s=>s.line));
+    const bySlot=new Map(slots.map(s=>[s.line+':'+(s.part??0),s]));
+    for(const edit of edits){
+        const context=bySlot.get(edit.line+':'+(edit.part??0))?.tableContext;
         if(!starts.has(edit.line))continue;
         const local=await prepareDocument(edit.text,true,true,'',context);
         const owned=local.editable(true).slots;

@@ -81,35 +81,3 @@ export function tableSignature(table) {
         shape:!cell.querySelector(':not(p)')&&cell.querySelectorAll('p').length<=1?'':JSON.stringify(structure(cell))
     }))}));
 }
-
-// Attribute snapshots belong to the opened source. If a referenced definition
-// (or a transitive reference in its value) changes in the same draft, save that
-// change separately or intentionally edit the table's local source.
-export function tableAttributeConflict(raw, entries, line) {
-    const refs=text=>[...text.matchAll(/\{([a-z0-9][a-z0-9_-]*)\}/gi)].map(m=>m[1].toLowerCase());
-    const names=new Set(refs(raw));
-    if(!names.size)return false;
-    const changed=new Set(), definitions=new Map();
-    const assignments=text=>{
-        const result=new Map();
-        for(const row of text.split('\n')){
-            const match=row.match(/^:!?([a-z0-9][a-z0-9_-]*)!?:.*$/i);
-            if(!match)continue;
-            const name=match[1].toLowerCase(), rows=result.get(name)??[];
-            rows.push(row);result.set(name,rows);
-        }
-        return result;
-    };
-    for(const entry of entries){
-        if(line>=0&&entry.line>line)continue;
-        const before=assignments(entry.before),after=assignments(entry.after);
-        for(const name of new Set([...before.keys(),...after.keys()])){
-            const old=before.get(name)??[],next=after.get(name)??[];
-            if(JSON.stringify(old)!==JSON.stringify(next))changed.add(name);
-            definitions.set(name,[...(definitions.get(name)??[]),...old.flatMap(refs),...next.flatMap(refs)]);
-        }
-        if(entry.before!==entry.after&&/^= /.test(entry.before))changed.add('doctitle');
-    }
-    for(const name of names)for(const dependency of definitions.get(name)??[])names.add(dependency);
-    return [...names,'attribute-missing','attribute-undefined'].some(name=>changed.has(name));
-}

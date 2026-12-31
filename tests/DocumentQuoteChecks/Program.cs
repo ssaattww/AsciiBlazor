@@ -252,3 +252,38 @@ if (OperatingSystem.IsWindows())
     }
     finally { File.Delete(appendPath); }
 }
+
+// Placement records are derived from the actual C# replacements. Identical
+// authored table strings are never associated with a different table.
+{
+    const string table = "|===\n|Left|Right\n|Other|Same\n|===";
+    const string changed = "|===\n|After|Right\n|Other|Same\n|===";
+    var placeholder = System.Text.Json.JsonDocument.Parse("[]").RootElement.Clone();
+    var proof = new TableCheck(changed, placeholder);
+    var source = "= T\r\n:project: Mercury\n\n" + table + "\r\n\n:project: Venus\n\n" + table;
+    var placementSlots = new VisualSlot[] {
+        new(1,"",":project: Mercury",Kind:"range"),
+        new(3,"",table,Kind:"range",Count:4,TableRange:true),
+        new(10,"",table,Kind:"range",Count:4,TableRange:true)
+    };
+    var edits = new VisualTextEdit[] {
+        new(1,":project: Mercury\n:unused: Other",Operation:"range"),
+        new(3,changed,Operation:"range",TableChecks:[proof]),
+        new(10,changed,Operation:"range",TableChecks:[proof])
+    };
+    var placed = new List<PlacedTableCheck>();
+    var actual = ElementSyntax.ApplyLive(source,new VisualDocument("",placementSlots,0,3),edits,placed);
+    var placementLines = actual.ReplaceLineEndings("\n").Split('\n');
+    if (!placed.Select(p=>p.Line).Order().SequenceEqual(new[]{4,11}) ||
+        placed.Any(p=>string.Join("\n",placementLines.Skip(p.Line).Take(4))!=changed))
+        throw new InvalidOperationException("Repeated table placements did not retain exact final line identity");
+
+    // Two equal new tables within one replacement: only the second has a proof.
+    var inserted = "Before\n\n"+changed+"\n\n"+changed+"\n\nAfter";
+    placed.Clear();
+    actual=ElementSyntax.ApplyLive("Before",new VisualDocument("",[new(0,"","Before")],null,0),
+        [new(0,inserted,Operation:"replace",TableChecks:[proof with { RelativeLine=7 }])],placed);
+    if (placed.Count!=1||placed[0].Line!=7||actual.ReplaceLineEndings("\n")!=inserted)
+        throw new InvalidOperationException("Repeated inserted tables within one replacement lost location");
+    Console.WriteLine("PASS: exact table proof placement after preceding edits and duplicate tables in one replacement.");
+}

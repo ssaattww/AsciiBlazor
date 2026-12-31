@@ -10,7 +10,7 @@ async function fixture(source){
     const ctl=mountVisual(f,v.html,{invokeMethodAsync:async()=>null},1),d=f.contentDocument;
     async function read(){const edits=await ctl.read();ctl.resume();await until(()=>!f.contentDocument.body.inert,'editor locked');return edits}
     await read();
-    return {d:f.contentDocument,f,v,read,close(){ctl.close();f.remove()}};
+    return {d:f.contentDocument,f,v,source,read,close(){ctl.close();f.remove()}};
 }
 const key=(el,key,opts={})=>el.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true,...opts}));
 function hover(cell,side){
@@ -20,6 +20,19 @@ function hover(cell,side){
 function menu(cell,keyboard=false){
     cell.focus();if(keyboard)key(cell,'F10',{shiftKey:true});else cell.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}));
     return [...cell.ownerDocument.querySelectorAll('.table-cell-menu button')];
+}
+// These fixtures use only local range replacements; production computes these
+// final placements from the actual C# source edits (including added separators).
+function fullCandidate(x,edits){
+    const lines=x.source.split('\n'),placements=[];let delta=0;
+    for(const edit of [...edits].sort((a,b)=>a.line-b.line)){
+        const slot=x.v.slots.find(s=>s.line===edit.line&&s.part===edit.part);
+        check(slot&&edit.operation==='range','unexpected fixture operation');
+        const replacement=edit.text.split('\n'),start=edit.line+delta,count=slot.count??1;
+        for(const proof of edit.tableChecks??[])placements.push({line:start+proof.relativeLine,check:proof});
+        lines.splice(start,count,...replacement);delta+=replacement.length-count;
+    }
+    return verifyTableRanges(edits,x.v.slots,lines.join('\n'),placements);
 }
 const tables=d=>[...d.querySelectorAll('table')], first=d=>tables(d)[0];
 const bodyTable='[cols="1,1",options="header"]\n|===\n|Same |Value\n|Same |Same\n|Same |Same\n|===';
@@ -34,16 +47,16 @@ try{
     hover(first(x.d).rows[0].cells[0],'bottom').click();await expectTable(4,3);
     const expected=bodyTable.replace('1,1','1,1,1').replace('|Same |Value','|Same ||Value\n|||').replaceAll('|Same |Same','|Same ||Same');
     const edits=await x.read();check(edits.length===1&&edits[0].text===expected,'exact empty insert '+JSON.stringify(edits));
-    check(await verifyTableRanges(edits,x.v.slots),'valid table rejected before save');
+    check(await fullCandidate(x,edits),'valid table rejected before save');
     const wrongCell=structuredClone(edits);wrongCell[0].tableChecks[0].expected[0].cells[0].text='Wrong';
-    check(!await verifyTableRanges(wrongCell,x.v.slots),'save accepted an incorrect expected cell');
+    check(!await fullCandidate(x,wrongCell),'save accepted an incorrect expected cell');
     const wrongShape=structuredClone(edits);wrongShape[0].tableChecks[0].expected[0].cells.pop();
-    check(!await verifyTableRanges(wrongShape,x.v.slots),'save accepted an incorrect expected shape');
+    check(!await fullCandidate(x,wrongShape),'save accepted an incorrect expected shape');
     const wrongRaw=structuredClone(edits);wrongRaw[0].tableChecks[0].raw+='\nOther';
-    check(!await verifyTableRanges(wrongRaw,x.v.slots),'save accepted an unowned candidate');
+    check(!await fullCandidate(x,wrongRaw),'save accepted an unowned candidate');
 
-    check(!await verifyTableRanges([{...edits[0],text:expected+'\n\nIntruder'}],x.v.slots),'separate paragraph accepted inside table');
-    check(!await verifyTableRanges([{...edits[0],text:expected.slice(0,-4)}],x.v.slots),'unterminated table accepted');
+    check(!await fullCandidate(x,[{...edits[0],text:expected+'\n\nIntruder'}]),'separate paragraph accepted inside table');
+    check(!await fullCandidate(x,[{...edits[0],text:expected.slice(0,-4)}]),'unterminated table accepted');
     check(tables(x.d)[1].outerHTML===saved,'other table changed');x.close();
     x=await fixture(prefix+edits[0].text+tail);t=first(x.d);
     const set=(cell,value)=>{cell.click();const i=cell.querySelector('textarea');check(i,'direct input missing');i.value=value;i.dispatchEvent(new InputEvent('input',{bubbles:true}));return i};
@@ -83,7 +96,7 @@ try{
         check(!first(x.d).tHead&&first(x.d).tBodies[0].rows.length===3,'row deletion invented a heading');
         const changed=source.replace(row===0?'|A|B\n':'|C|D\n','').replace('\n\n\n|E','\n|E');
         const edit=(await x.read())[0];check(edit.text===changed,'unrelated gap changed on row deletion');
-        check(await verifyTableRanges([edit],x.v.slots),'row deletion rejected before save');
+        check(await fullCandidate(x,[edit]),'row deletion rejected before save');
         check(tables(x.d)[1].outerHTML===neighbor,'row deletion changed neighbor');
         x.close();x=await fixture(prefix+changed+tail);
         check(!first(x.d).tHead&&first(x.d).tBodies[0].rows.length===3,'reopening changed body into heading');x.close();
@@ -93,11 +106,11 @@ try{
     for(const syntax of ['x 2+','x 2*','x .2+']){
         x=await fixture(prefix+plain+tail);t=first(x.d);
         const candidate=set(t.rows[0].cells[0],syntax);
-        const whileTyping=await x.read();check(!await verifyTableRanges(whileTyping,x.v.slots),'unsafe input could be saved before blur: '+syntax);
+        const whileTyping=await x.read();check(!await fullCandidate(x,whileTyping),'unsafe input could be saved before blur: '+syntax);
         candidate.blur();
         await until(()=>x.d.querySelector('[role=status]')?.textContent.includes('表のセルや構造'),'unsafe render not refused: '+syntax);
         check(tables(x.d).length===1&&tables(x.d)[0].textContent.includes('Same'),'invalid table rendered or neighbor lost');
-        const edits=await x.read();check(!await verifyTableRanges(edits,x.v.slots),'unsafe input could be saved after blur: '+syntax);
+        const edits=await x.read();check(!await fullCandidate(x,edits),'unsafe input could be saved after blur: '+syntax);
         const bad=edits[0], cancelButton=()=>[...x.d.querySelectorAll('button')].find(b=>b.textContent==='AsciiDoc構文を編集');
         cancelButton().click();let raw=x.d.activeElement;
         const correction=plain.replace('Left','Correct').replace('|Other|Same','|Other|Same\n|More|Rows');
@@ -106,10 +119,10 @@ try{
         await until(()=>cancelButton(),'cancel did not restore the invalid draft warning');
         const canceled=(await x.read())[0];
         check(JSON.stringify(canceled.tableChecks)===JSON.stringify(bad.tableChecks)&&JSON.stringify(canceled.lineMap)===JSON.stringify(bad.lineMap),'raw cancellation lost table state or line endings');
-        check(!await verifyTableRanges([canceled],x.v.slots)&&tables(x.d).length===1,'canceled raw correction allowed an invalid table');
+        check(!await fullCandidate(x,[canceled])&&tables(x.d).length===1,'canceled raw correction allowed an invalid table');
         cancelButton().click();raw=x.d.activeElement;raw.value=correction;raw.dispatchEvent(new InputEvent('input',{bubbles:true}));
         raw.value=bad.text;raw.dispatchEvent(new InputEvent('input',{bubbles:true}));
-        check(!await verifyTableRanges(await x.read(),x.v.slots),'returning manually to the initial invalid raw bypassed proof');
+        check(!await fullCandidate(x,await x.read()),'returning manually to the initial invalid raw bypassed proof');
         key(raw,'Escape');
         // Undo the raw-mode interactions, then the invalid direct input.
         for(let undo=0;(await x.read()).length&&undo<8;undo++){
@@ -121,7 +134,7 @@ try{
         key(x.d.activeElement,'y',{ctrlKey:true});
         x.d.activeElement.blur();
         await until(()=>x.d.querySelector('[role=status]')?.textContent.includes('表のセルや構造'),'redo evaded table validation');
-        const draftEdit=(await x.read())[0];check(!await verifyTableRanges([draftEdit],x.v.slots),'redo lost table expectation');
+        const draftEdit=(await x.read())[0];check(!await fullCandidate(x,[draftEdit]),'redo lost table expectation');
         x.close();
     }
     x=await fixture(prefix+plain+tail);t=first(x.d);
@@ -135,7 +148,7 @@ try{
     unsafe.value='New';unsafe.dispatchEvent(new InputEvent('input',{bubbles:true}));unsafe.blur();
     await until(()=>first(x.d).rows[0].cells[0].textContent.trim()==='New','valid cell edit failed');
     const safe=(await x.read())[0];check(safe.text===plain.replace('Left','New'),'unsafe attempt changed source');
-    check(await verifyTableRanges([safe],x.v.slots),'safe replacement rejected');
+    check(await fullCandidate(x,[safe]),'safe replacement rejected');
     check(first(x.d).rows.length===2&&first(x.d).rows[0].cells[1].textContent==='Right'&&first(x.d).rows[1].textContent.trim().replace(/\s/g,'')==='OtherSame','neighbor cells changed');x.close();
     const weightedBody=bodyTable.replace('1,1','2,2');
     x=await fixture(prefix+weightedBody+tail);t=first(x.d);
@@ -152,7 +165,7 @@ try{
     check((await x.read())[0].text.startsWith('[cols="1,1",options="header"]')&&first(x.d).tHead.rows[0].cells[0].textContent==='Same','expanding one column changed existing cells');x.close();
     x=await fixture('[cols="2,1"]\n|===\n|*Bold* |Editable\n|===');t=first(x.d);
     check(!hover(t.rows[0].cells[1],'right'),'weighted columns expose a destructive layout change');
-    set(t.rows[0].cells[1],'Changed');const decorated=await x.read();check(decorated[0].text.includes('|*Bold* |Changed')&&await verifyTableRanges(decorated,x.v.slots),'safe cell blocked by unrelated formatting');
+    set(t.rows[0].cells[1],'Changed');const decorated=await x.read();check(decorated[0].text.includes('|*Bold* |Changed')&&await fullCandidate(x,decorated),'safe cell blocked by unrelated formatting');
     x.close();
     // Attributes are replayed at each table, not global final document state.
     const scopedTable='[cols="1,1"]\n|===\n|Left|*{project}*\n|Other|Right\n|===';
@@ -162,36 +175,64 @@ try{
     set(tables(x.d)[0].rows[0].cells[0],'After');
     set(tables(x.d)[1].rows[0].cells[0],'Later').blur();
     const scopedEdits=await x.read();
-    check(scopedEdits.length===2&&await verifyTableRanges(scopedEdits,x.v.slots),'scoped table attributes lost on saving');
+    check(scopedEdits.length===2&&await fullCandidate(x,scopedEdits),'scoped table attributes lost on saving');
     await until(()=>tables(x.d).length===2&&tables(x.d)[0].rows[0].cells[0].textContent.trim()==='After'&&tables(x.d)[1].rows[0].cells[0].textContent.trim()==='Later','attribute table redraw refused');
     check(tables(x.d).map(t=>t.querySelector('strong')?.textContent).join('/')==='Mercury/Venus','attribute redefinition was mixed between tables');
     check(scopedEdits.every(e=>e.text.includes('*{project}*')),'attribute reference was replaced with rendered value');
-    const wrongContext=x.v.slots.map(slot=>slot.tableRange?{...slot,tableContext:{...slot.tableContext,project:'Wrong'}}:slot);
-    check(!await verifyTableRanges(scopedEdits,wrongContext),'incorrect source attribute context accepted');
+    check(!await verifyTableRanges(scopedEdits,x.v.slots),'table proof accepted without the final document');
     x.close();
     // Attribute edits and dependent cell edits may not share a stale snapshot.
     const withAttributes='= T\n:project: Mercury\n:customer: Venus\n:unused: Old\n\n'+scopedTable+'\n\n'+scopedTable.replace('project','customer')+'\n\nTail';
     const editAttribute=(line,value)=>{const block=x.d.querySelector('[data-live-line="'+line+'"]');check(block,'attribute raw region absent');block.click();const input=block.querySelector('textarea');check(input,'attribute input absent');input.value=value;input.dispatchEvent(new InputEvent('input',{bubbles:true}));input.blur()};
     x=await fixture(withAttributes);editAttribute(1,':project: Jupiter');
-    first(x.d).rows[0].cells[0].click();
-    check(!first(x.d).querySelector('textarea')&&x.d.querySelector('.table-context-warning')?.textContent.includes('先に保存'),'dependent cell has no context warning');
+    set(first(x.d).rows[0].cells[0],'After').blur();
+    check(!await fullCandidate(x,await x.read()),'attribute-first edit bypassed the final parser');
+    key(x.d.activeElement,'z',{ctrlKey:true});x.d.activeElement.blur();
+    await until(()=>first(x.d)?.rows[0].cells[0].textContent.trim()==='Left','undo cell edit did not restore table');
     // An independent reference is still editable and can be saved.
     set(tables(x.d)[1].rows[0].cells[0],'Independent').blur();
-    check(await verifyTableRanges(await x.read(),x.v.slots),'independent table unnecessarily blocked');x.close();
+    check(await fullCandidate(x,await x.read()),'independent table unnecessarily blocked');x.close();
     // Opposite order: the save gate must detect the stale snapshot.
     x=await fixture(withAttributes);set(first(x.d).rows[0].cells[0],'After').blur();
     await until(()=>first(x.d)?.rows[0].cells[0].textContent.trim()==='After','cell did not rerender');
     editAttribute(1,':project: Jupiter');
-    check(!await verifyTableRanges(await x.read(),x.v.slots),'later attribute change bypassed table proof');
+    check(!await fullCandidate(x,await x.read()),'later attribute change bypassed table proof');
     key(x.d.activeElement,'z',{ctrlKey:true});x.d.activeElement.blur();
-    check(await verifyTableRanges(await x.read(),x.v.slots),'undo attribute change did not restore safe table save');
+    check(await fullCandidate(x,await x.read()),'undo attribute change did not restore safe table save');
     editAttribute(3,':unused: New');
-    check(await verifyTableRanges(await x.read(),x.v.slots),'unreferenced attribute unnecessarily blocked');x.close();
+    check(await fullCandidate(x,await x.read()),'unreferenced attribute unnecessarily blocked');x.close();
     // A deliberate raw table change can coexist with an attribute change.
-    x=await fixture(withAttributes);editAttribute(1,':project: Jupiter');first(x.d).rows[0].cells[0].click();
-    x.d.querySelector('.table-context-warning button').click();
+    x=await fixture(withAttributes);editAttribute(1,':project: Jupiter');menu(first(x.d).rows[0].cells[0])[0].click();
     const explicit=x.d.activeElement;explicit.value=explicit.value.replace('Left','RawAfter');explicit.dispatchEvent(new InputEvent('input',{bubbles:true}));explicit.blur();
-    check(await verifyTableRanges(await x.read(),x.v.slots),'explicit local raw source edit unnecessarily blocked');x.close();
+    check(await fullCandidate(x,await x.read()),'explicit local raw source edit unnecessarily blocked');x.close();
+    // The authoritative save gate parses the final document, including attribute
+    // continuation lines that are separate editable source regions.
+    for(const continuation of [' '+String.fromCharCode(92),' + '+String.fromCharCode(92)]){
+        const source='= T\n:project: Mercury'+continuation+'\nMoon\n\n'+scopedTable;
+        x=await fixture(source);check(first(x.d).textContent.includes('Mercury')&&first(x.d).textContent.includes('Moon'),'continuation fixture wrong');
+        set(first(x.d).rows[0].cells[0],'After').blur();
+        await until(()=>first(x.d)?.rows[0].cells[0].textContent.trim()==='After','continuation direct edit not rendered');
+        check(await fullCandidate(x,await x.read()),'unchanged continuation could not save');
+        editAttribute(2,'Star');
+        check(!await fullCandidate(x,await x.read()),'dependent continuation/hard break accepted');
+        key(x.d.activeElement,'z',{ctrlKey:true});x.d.activeElement.blur();
+        check(await fullCandidate(x,await x.read()),'undo continuation edit did not restore save');
+        key(x.d.activeElement,'y',{ctrlKey:true});x.d.activeElement.blur();
+        check(!await fullCandidate(x,await x.read()),'redo continuation edit bypassed save');x.close();
+    }
+    const independent='= T\n:project: Mercury\n:unused: Other '+String.fromCharCode(92)+'\nMoon\n\n'+scopedTable;
+    x=await fixture(independent);set(first(x.d).rows[0].cells[0],'After').blur();
+    editAttribute(3,'Star');check(await fullCandidate(x,await x.read()),'unrelated continued attribute blocked');x.close();
+    x=await fixture(scoped);set(tables(x.d)[0].rows[0].cells[0],'After');set(tables(x.d)[1].rows[0].cells[0],'After').blur();
+    const identical=await x.read();check(identical[0].text===identical[1].text,'identical raw fixture');
+    check(await fullCandidate(x,identical),'same raw tables at different attribute positions confused');
+    editAttribute(1,':project: Jupiter');
+    check(!await fullCandidate(x,await x.read()),'different attribute at first identical table bypassed validation');x.close();
+    // Redefinition keeps the second table's effective value unchanged even
+    // though the same attribute name was edited above the first table.
+    x=await fixture(scoped);editAttribute(1,':project: Jupiter');
+    set(tables(x.d)[1].rows[0].cells[0],'After').blur();
+    check(await fullCandidate(x,await x.read()),'unaffected table after redefinition was blocked by attribute name');x.close();
     // A user value resembling markup must remain in the attribute metadata, not the frame program.
     x=await fixture('= T\n:project: <\/script>\n\n'+bodyTable);
     check(tables(x.d).length===1,'attribute value damaged the editing frame');x.close();
@@ -202,7 +243,7 @@ try{
     check(tables(x.d).length===1,'changing complex table affected independent table');
     const rawSpan=x.d.activeElement;rawSpan.value=span.replace('2+|Across','|Split|Across');rawSpan.dispatchEvent(new InputEvent('input',{bubbles:true}));rawSpan.blur();
     await until(()=>tables(x.d).length===2&&first(x.d).rows[0].cells.length===2,'intentional local raw structure change blocked');
-    check(await verifyTableRanges(await x.read(),x.v.slots),'intentional raw table structure change rejected on save');x.close();
+    check(await fullCandidate(x,await x.read()),'intentional raw table structure change rejected on save');x.close();
     x=await fixture('====\n|===\n|Nested |Cell\n|===\n====\n\nTail');
     t=first(x.d);check(t,'nested table missing');check(!menu(t.rows[0].cells[0]).length&&!x.d.querySelector('textarea'),'nested table acquired local table authority');
     t.rows[0].cells[0].click();check(!x.d.querySelector('textarea'),'nested cell opened enclosing source');x.close();
