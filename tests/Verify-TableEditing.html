@@ -35,6 +35,13 @@ try{
     const expected=bodyTable.replace('1,1','1,1,1').replace('|Same |Value','|Same ||Value\n|||').replaceAll('|Same |Same','|Same ||Same');
     const edits=await x.read();check(edits.length===1&&edits[0].text===expected,'exact empty insert '+JSON.stringify(edits));
     check(await verifyTableRanges(edits,x.v.slots),'valid table rejected before save');
+    const wrongCell=structuredClone(edits);wrongCell[0].tableChecks[0].expected[0].cells[0].text='Wrong';
+    check(!await verifyTableRanges(wrongCell,x.v.slots),'save accepted an incorrect expected cell');
+    const wrongShape=structuredClone(edits);wrongShape[0].tableChecks[0].expected[0].cells.pop();
+    check(!await verifyTableRanges(wrongShape,x.v.slots),'save accepted an incorrect expected shape');
+    const wrongRaw=structuredClone(edits);wrongRaw[0].tableChecks[0].raw+='\nOther';
+    check(!await verifyTableRanges(wrongRaw,x.v.slots),'save accepted an unowned candidate');
+
     check(!await verifyTableRanges([{...edits[0],text:expected+'\n\nIntruder'}],x.v.slots),'separate paragraph accepted inside table');
     check(!await verifyTableRanges([{...edits[0],text:expected.slice(0,-4)}],x.v.slots),'unterminated table accepted');
     check(tables(x.d)[1].outerHTML===saved,'other table changed');x.close();
