@@ -71,6 +71,34 @@ try {
         check(!reopened.d.querySelector('blockquote')?.textContent.includes('Many *lines*'),'quote not updated');
         reopened.ctrl.close();reopened.f.remove();x.ctrl.close();x.f.remove();
     }
+    {
+        // Start with a raw macro, not a click on the rendered image.
+        const x=await fixture('= T\n\n左 image:a.svg[一] と image:b.svg[二] 右');
+        x.focus(2);x.input().setSelectionRange(23,23);x.key('ContextMenu');
+        let field=x.d.querySelector('.image-options [aria-label="代替テキスト"]');
+        check(field?.value==='二','raw context picked the wrong image');
+        field.value='改訂';field.dispatchEvent(new Event('input',{bubbles:true}));
+        check(x.input().value==='左 image:a.svg[一] と image:b.svg[改訂] 右','image GUI and source diverged');
+        x.input().value='左 image:a.svg[一] と image:b.svg[手動] 右';x.input().dispatchEvent(new Event('input',{bubbles:true}));
+        check(field.value==='手動','raw image edit did not update GUI');
+        field.blur();await wait(0);check((await x.read()).length===1,'image edit lost');
+        x.ctrl.close();x.f.remove();
+    }
+    {
+        const source='= T\n\n[cols="1,1",options="header"]\n|===\n|名前 |値\n|左 |右\n|===\n\n隣';
+        const x=await fixture(source);
+        x.focus(2);check(x.input().value.startsWith('[cols='),'table source lacks attributes');
+        x.input().setSelectionRange(0,0);x.key('ContextMenu');
+        let form=x.d.querySelector('.table-options');check(form,'table GUI missing on raw');
+        const fields=form.querySelectorAll('input[type=number]');fields[0].value='3';fields[1].value='3';form.querySelector('button').click();
+        check(x.input().value.includes('[cols="1,1,1",options="header"]')&&x.input().value.includes('|左 |右|セル2・3'),'table expansion rewrote existing cells');
+        x.key('ContextMenu');form=x.d.querySelector('.table-options');form.querySelector('input').value='1';form.querySelector('button').click();
+        check(x.input().value.includes('|左 |右'),'table shrink discarded content without consent');
+        form.querySelector('[type=checkbox]').checked=true;form.querySelector('button').click();
+        check(!x.input().value.includes('|左 |右')&&x.input().value.includes('|名前 |値'),'confirmed shrink affected retained row');
+        x.key('z',{ctrlKey:true});check((await x.read())[0].text.includes('|左 |右'),'table resize undo');
+        x.input()?.blur();await wait(0);x.ctrl.close();x.f.remove();
+    }
     for(const route of ['menu','context']){
         const x=await fixture('= Title\n\nLeftRight\n\nNeighbor');
         x.focus(2);x.input().setSelectionRange(4,4);
@@ -81,7 +109,9 @@ try {
         }
         await until(()=>x.d.querySelector('fieldset.insert-table'),'table dimensions '+route);
         const form=x.d.querySelector('fieldset.insert-table'),[rows,cols]=form.querySelectorAll('input');
-        rows.value='2';cols.value='3';form.querySelector('button').click();
+        rows.value='2';cols.value='3';const ok=form.querySelector('button');
+        ok.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}));rows.blur();await Promise.resolve();
+        check(ok.isConnected,'table form closed before button activation');ok.focus();ok.dispatchEvent(new PointerEvent('pointerup',{bubbles:true}));ok.click();
         const table='[cols="1,1,1"]\n|===\n|セル1・1 |セル1・2 |セル1・3\n|セル2・1 |セル2・2 |セル2・3\n|===';
         const actual=await x.read();check(actual[0]?.text==='Left\n\n'+table+'\n\nRight','table missed caret: '+route+' '+JSON.stringify(actual));
         await until(()=>x.at(2,1)?.querySelectorAll('td,th').length===6,'table preview '+route);

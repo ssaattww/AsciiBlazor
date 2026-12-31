@@ -154,6 +154,17 @@ export function visualMapping(source, live = false) {
                     label.textContent !== ranges[i].original) return html;
                 label.setAttribute(key, register(ranges[i]));
             }
+            // A rectangular PSV table with an ordinary column list owns one source span.
+            // Both the cell editor and the end-user layout editor write this same snapshot.
+            const open=n.sourceLocation.lineno-1, attrs=lines[open-1]||'';
+            if(live&&/^\[cols="1(?:,1)*"(?:,options="header")?\]$/.test(attrs)){
+                const last=lines.indexOf('|===',open+1), cols=attrs.match(/cols="([^"]+)"/)[1].split(',').length;
+                if(last>open+1&&lines.slice(open+1,last).every(r=>r.startsWith('|')&&r.slice(1).split('|').length===cols)){
+                    const original=lines.slice(open-1,last+1).join('\n');
+                    table.setAttribute(key,register({line:open-1,count:last-open+2,part:0,offset:0,prefix:'',original,kind:'range'}));
+                    for(const cell of cells){cell.removeAttribute(key);cell.firstElementChild?.removeAttribute(key);}
+                }
+            }
             return template.innerHTML;
         }
         async convert_paragraph(n) {
@@ -171,7 +182,7 @@ export function visualMapping(source, live = false) {
             }
             if (!input.hasAttribute(key)) return;
             const slot = slots.get(Number(input.getAttribute(key)));
-            if(live && slot?.kind==='image')nodes.set(output,slot);
+            if(live && (slot?.kind==='image'||slot?.kind==='range'))nodes.set(output,slot);
             else if(live && slot?.localText)nodes.set(output,slot);
             else if (slot && input.childNodes.length === 1 && input.firstChild.nodeType === Node.TEXT_NODE &&
                 input.textContent === slot.original) nodes.set(output, slot);

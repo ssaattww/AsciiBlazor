@@ -65,7 +65,7 @@ export function syntaxFrame({headerLine, empty}) {
     // Before the first save, a newly inserted table belongs to a single document
     // edit. Resolve a plain cell by row/column, and change only its authored text.
     function editInsertedCell(b,cell){
-        if(!cell||!/^\[cols="1(?:,1)*"\]\n\|===\n/.test(b.raw)||!b.raw.endsWith('\n|==='))return false;
+        if(!cell||!/^\[cols="1(?:,1)*"(?:,options="header")?\]\n\|===\n/.test(b.raw)||!b.raw.endsWith('\n|==='))return false;
         const table=cell.closest('table'), rows=b.raw.split('\n');
         if(!table||table.rows.length!==rows.length-3)return false;
         const ri=cell.parentElement.rowIndex, ci=cell.cellIndex, row=rows[ri+2];
@@ -387,7 +387,8 @@ export function syntaxFrame({headerLine, empty}) {
             return {m,args,prefix:m[0].startsWith('image::')?'image::':'image:'};
         };
         if(!parse())return;
-        const box=document.createElement('fieldset'),legend=document.createElement('legend');legend.textContent='画像の設定';box.append(legend);
+        b.el.querySelector('.image-options')?.remove();
+        const box=document.createElement('fieldset'),legend=document.createElement('legend');box.className='image-options';legend.textContent='画像の設定';box.append(legend);
         const fields=['参照先','代替テキスト','表示幅','表示高さ'].map((caption,i)=>{
             const label=document.createElement('label'),el=document.createElement('input');label.textContent=caption;label.append(el);box.append(label);
             el.setAttribute('aria-label',caption);
@@ -404,7 +405,7 @@ export function syntaxFrame({headerLine, empty}) {
             return el;
         });
         const sync=()=>{const p=parse();box.disabled=!p;if(p){[p.m[1],...p.args].forEach((v,i)=>fields[i].value=v);for(let i=1+p.args.length;i<4;i++)fields[i].value='';}};
-        sync();raw.addEventListener('input',sync);
+        sync();raw.oninput=sync;
         box.addEventListener('focusout',()=>queueMicrotask(finishUnfocused));
         box.addEventListener('keydown',e=>{if(e.key==='Escape'&&active?.block===b){e.preventDefault();setText(active.initial,0);finish();b.el.focus();}});
         b.el.append(box);
@@ -464,15 +465,62 @@ export function syntaxFrame({headerLine, empty}) {
                 submit('[cols="'+Array(cols).fill('1').join(',')+'"]\n|===\n'+lines.join('\n')+'\n|===');
             });
             form.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target!==ok){e.preventDefault();ok.click();}if(e.key==='Escape'){e.preventDefault();off();input.focus();}});
-            form.addEventListener('focusout',()=>queueMicrotask(()=>{if(helper===form&&!form.contains(document.activeElement)){off();finishUnfocused();}}));
+            form.addEventListener('focusout',()=>queueMicrotask(()=>{if(helper===form&&!pointerTransfer&&!form.contains(document.activeElement)){off();finishUnfocused();}}));
             b.el.append(form);fields[0].focus();fields[0].select();return;
         }
         const examples={image:'image::image.png[画像の説明]',heading:'== 見出し',ulist:'* 項目',olist:'. 項目',code:'[source]\n----\nコード\n----',quote:'____\n引用文\n____'};
         submit(examples[kind]);
     }
+    function showTableLayout(b,input){
+        // Every line of a template table has the same number of PSV cells. A
+        // cell span, user-defined column syntax or delimiter remains local raw text.
+        const source=input.value, lines=source.split('\n');
+        const head=lines[0].match(/^\[cols="(1(?:,1)*)"(,options="header")?\]$/);
+        if(!head||lines[1]!=='|==='||lines.at(-1)!=='|===')return false;
+        const columns=head[1].split(',').length, rows=lines.slice(2,-1);
+        if(!rows.length||rows.some(r=>!r.startsWith('|')||r.includes('\\')||r.slice(1).split('|').length!==columns))return false;
+        const form=document.createElement('fieldset');helper=form;form.className='table-options';
+        const legend=document.createElement('legend');legend.textContent='表の設定';form.append(legend);
+        const fields=[['行数',rows.length],['列数',columns]].map(([caption,count])=>{
+            const field=document.createElement('input'),label=document.createElement('label');
+            field.type='number';field.min='1';field.max=String(Math.max(count,32));field.value=String(count);
+            label.append(caption,field);form.append(label);return field;
+        });
+        const consent=document.createElement('input'),confirm=document.createElement('label');
+        consent.type='checkbox';confirm.append(consent,'末尾の行・列とその内容を削除');confirm.hidden=true;form.append(confirm);
+        const update=()=>{confirm.hidden=!(fields[0].valueAsNumber<rows.length||fields[1].valueAsNumber<columns);if(confirm.hidden)consent.checked=false;};
+        fields.forEach(f=>f.addEventListener('input',update));
+        const ok=document.createElement('button');ok.type='button';ok.textContent='表に反映';form.append(ok);
+        ok.addEventListener('click',()=>{
+            const [r,c]=fields.map(f=>f.valueAsNumber);update();
+            if(!fields.every(f=>f.reportValidity())||!Number.isInteger(r)||!Number.isInteger(c)||!confirm.hidden&&!consent.checked)return;
+            const data=Array.from({length:r},(_,i)=>{
+                const row=rows[i]?.slice(1).split('|')||[];
+                // Reuse unchanged cell bytes, including their original spaces.
+                for(let j=row.length;j<c;j++)row.push('セル'+(i+1)+'・'+(j+1)+(j+1<c?' ':''));
+                return '|'+row.slice(0,c).join('|');
+            });
+            const raw=['[cols="'+Array(c).fill('1').join(',')+'"'+(head[2]||'')+']','|===',...data,'|==='].join('\n');
+            setText(raw,0);off();input.focus();
+        });
+        form.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();e.stopPropagation();off();input.focus();}});
+        form.addEventListener('focusout',()=>queueMicrotask(()=>{if(helper===form&&!pointerTransfer&&!form.contains(document.activeElement)){off();finishUnfocused();}}));
+        b.el.append(form);fields[0].focus();fields[0].select();return true;
+    }
     function showHelper(){
-        if(!active||active.cellStart!==undefined||active.block.group.literal)return;
+        if(!active)return;
+        let {block:b,input}=active;
+        if(active.cellStart!==undefined){finish();edit(b,0);input=active.input;}
         off();
+        const macros=[...input.value.matchAll(/(?<![\\\w])image:{1,2}[^\s[\]]+\[[^\]\n]*\]/gu)];
+        const index=macros.findIndex(m=>m.index<=input.selectionStart&&input.selectionStart<=m.index+m[0].length);
+        if(index>=0||b.group.kind==='image'){
+            imageFields(b,input,Math.max(0,index));
+            const field=b.el.querySelector('.image-options input');
+            if(field){field.focus();field.select();return;}
+        }
+        if(showTableLayout(b,input))return;
+        if(active.block.group.literal)return;
         const sel=document.createElement('select');helper=sel;sel.setAttribute('aria-label','要素の種類');
         for(const [p,n] of [['','段落'],['= ','文書の題名'],['== ','見出し 1'],['=== ','見出し 2'],['==== ','見出し 3'],['===== ','見出し 4'],['====== ','見出し 5'],['* ','箇条書き'],['. ','番号付きリスト']])
             if(p!=='= '||canTitle(active.block))sel.add(new Option(n,p));
