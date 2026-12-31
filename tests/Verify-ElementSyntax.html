@@ -31,6 +31,35 @@ async function fixture(source,assets={}){
 }
 try {
     {
+        const x=await fixture('Before\n\n[.lead]\nAlpha\n\nAfter');
+        const panel=x.d.querySelector('[data-source-panel]'), attr=x.at(2);
+        x.focus(0);x.input().setSelectionRange(6,6);x.key('ArrowRight');
+        check(x.d.activeElement.value==='Alpha'&&!panel.open,'ordinary right arrow entered closed attributes');
+        x.key('ArrowLeft');check(x.d.activeElement.value==='Before'&&panel.hidden,'ordinary left arrow entered closed attributes');
+        x.key('ArrowRight');x.key('Enter',{altKey:true});
+        check(panel.open,'Alpha attributes inaccessible');
+        attr.focus();x.key('Enter');check(x.d.activeElement.value==='[.lead]','intentional source access lost');
+        x.input().setSelectionRange(7,7);x.key('ArrowRight');check(x.d.activeElement.value==='Alpha','cannot move from open attribute to body');
+        x.input().setSelectionRange(5,5);x.key('Enter');x.type('Beta');
+        check(x.d.activeElement.value==='Beta'&&panel.hidden,'split paragraph inherited Alpha attributes');
+        x.key('Enter',{altKey:true});check(panel.hidden&&x.d.activeElement.value==='Beta','Alt+Enter on unrelated paragraph changed input');
+        const edits=await x.read();
+        check(edits.length===1&&edits[0].text==='Alpha\n\nBeta','split generated unrelated source edits');
+        x.key('z',{ctrlKey:true});x.key('z',{ctrlKey:true});
+        check(x.d.activeElement.value==='Alpha'&&!panel.hidden,'Undo split did not restore owner');
+        x.key('y',{ctrlKey:true});x.key('y',{ctrlKey:true});
+        check(x.d.activeElement.value==='Beta'&&panel.hidden,'Redo split restored wrong owner');
+        const reopened=await fixture('Before\n\n[.lead]\n'+edits[0].text+'\n\nAfter');
+        reopened.focus(5);
+        check(reopened.d.activeElement.value==='Beta'&&reopened.d.querySelector('[data-source-panel]').hidden,'split owner differs after reopening');
+        // Removing an empty leading split leaves the attribute on the remaining body.
+        x.key('z',{ctrlKey:true});x.key('z',{ctrlKey:true});
+        x.input().setSelectionRange(0,0);x.key('Enter');
+        x.at(3,0).focus();x.key('Enter');x.at(5).focus();await Promise.resolve();
+        x.focus(3);check(x.d.activeElement.value==='Alpha'&&!panel.hidden,'remaining source paragraph lost attribute after deleting empty leader');
+        x.ctrl.close();x.f.remove();reopened.ctrl.close();reopened.f.remove();
+    }
+    {
         const x=await fixture('* Parent\n** Child\n*** Grandchild\n* Sibling\n* Last');
         const sibling=x.slots.find(s=>s.line===3&&s.listPrefix);
         check(sibling?.listMarker==='*'&&sibling.listParentLine===null&&sibling.listRootLine===0,'list parser metadata missing');

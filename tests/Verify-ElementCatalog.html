@@ -201,6 +201,18 @@ try{
         leave.focus();
         if(panel.open||panel.getBoundingClientRect().height)throw Error('選択を外すと閉じる');
     }
+    // The Q&A attribute belongs to the question and answer, and the
+    // continuation marker belongs only to the nested item and its paragraph.
+    for(const [body,part,line,expected] of [[75,0,74,'[qanda]'],[75,1,74,'[qanda]'],[78,0,79,'+'],[80,0,79,'+']]){
+        const target=d.querySelectorAll('[data-live-line="'+(body-1)+'"]')[part];
+        const raw=d.querySelector('[data-live-line="'+(line-1)+'"]');
+        const panel=raw.closest('details');
+        target.focus();key(target,'Enter',{altKey:true});
+        if(!panel.open||panels.some(p=>p!==panel&&!p.hidden))throw Error('別のリスト要素の属性を開いた: '+body+' '+part);
+        raw.focus();key(raw,'Enter');
+        if(d.activeElement.value!==expected)throw Error('リスト要素と原文の対応: '+body+' '+part);
+        leave.focus();await Promise.resolve();
+    }
     // Undo from outside the panel returns to the right physical source line.
     const codeAttr=d.querySelector('[data-live-line="168"]'),codePanel=codeAttr.closest('details');
     selectOwner(codePanel);codePanel.querySelector('summary').click();codeAttr.focus();key(codeAttr,'Enter');

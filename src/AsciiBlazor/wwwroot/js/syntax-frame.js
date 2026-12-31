@@ -344,13 +344,18 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
         b.el.append(menu);menu.tabIndex=-1;(menu.querySelector('button:enabled')??menu).focus({preventScroll:true});
     }
 
+    function ownsFirstBlock(g){return g.sourceOwner!==undefined&&['paragraph','heading'].includes(g.kind);}
     function add(g,raw,at,state=null) {
         const el=document.createElement(g.literal&&g.kind!=='range'?'span':'div');
         el.className='live-block'; el.tabIndex=0;
         el.dataset.liveLine=String(g.line);
         const b={group:g,el,raw,id:++nextId,lineMap:g.tableRange&&g.original===raw?raw.split('\n').map((_,i)=>i):null,...state};
         el.dataset.liveId=String(b.id);
-        if(g.sourceOwner!==undefined)el.dataset.sourceOwner=g.sourceOwner;
+        if(g.sourceOwner!==undefined){
+            // New paragraphs after an attributed paragraph have no source
+            // attribute, although they initially share its rendering wrapper.
+            el.dataset.sourceOwner=at>0&&ownsFirstBlock(g)?'':g.sourceOwner;
+        }
         el.setAttribute('role','group');el.setAttribute('aria-label',label(b));
         if (g.blocks[at]) g.blocks[at].el.before(el);
         else if (at) g.blocks[at-1].el.after(el);
@@ -494,7 +499,11 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
         else if(keepTable&&cellStart!==undefined){const cell=input.closest('td,th');input.replaceWith(document.createTextNode(input.value));if(cell)cell.setAttribute('aria-label',cellName(cell,input.value));}else paint(block);
         // An empty, newly split paragraph is only a caret position until the user types.
         if ((!block.raw || block.raw===block.placeholder) && block.group.blocks.length>1) {
-            block.group.blocks.splice(block.group.blocks.indexOf(block),1);block.el.remove();
+            const g=block.group,index=g.blocks.indexOf(block);
+            g.blocks.splice(index,1);block.el.remove();
+            // Removing an empty leading paragraph moves its authored
+            // attribute to the first remaining source paragraph.
+            if(index===0&&ownsFirstBlock(g))g.blocks[0].el.dataset.sourceOwner=g.sourceOwner;
         }
         layoutLists();
         // Moving blocks into a list can invalidate the DOM Range of a drag in a
@@ -826,7 +835,10 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
                 layoutLists();record(g,old,snapshot(g),index,start);
                 edit(next,right.length-value.slice(end).length);dirty();return;
             }
-            const all=ordered(), idx=all.indexOf(b);
+            const all=ordered().filter(block=>{
+                const drawer=block.el.closest('details[data-source-drawer]');
+                return block===b||!drawer||drawer.open&&!drawer.hidden;
+            }), idx=all.indexOf(b);
             const back=start===0&&end===0, forward=start===input.value.length&&start===end;
             if(e.shiftKey && !e.ctrlKey && !e.metaKey && (e.key==='ArrowLeft'||e.key==='ArrowRight')){
                 const dir=e.key==='ArrowLeft'?-1:1;
@@ -1039,9 +1051,9 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
     document.addEventListener('click',e=>selectSourceOwner(e.target.isConnected?e.target:document.activeElement));
     window.addEventListener('blur',()=>selectSourceOwner(null));
     document.addEventListener('keydown',e=>{
-        if(e.altKey&&e.key==='Enter'&&!e.isComposing&&!composing&&selectedPanel){
+        if(e.altKey&&e.key==='Enter'&&!e.isComposing&&!composing){
             e.preventDefault();e.stopPropagation();
-            selectedPanel.open=true;selectedPanel.querySelector('summary').focus();
+            if(selectedPanel){selectedPanel.open=true;selectedPanel.querySelector('summary').focus();}
         }
     },true);
     const controls=[...document.querySelectorAll('[data-edit-line]')];

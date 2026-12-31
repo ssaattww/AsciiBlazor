@@ -16,3 +16,11 @@ Cloud の Chromium から製品の FilePreview（Razor / C#）を操作した。
 - Chromium の9検証ページが成功。要素カタログではすべての属性欄を各要素から開き、別の箇所へ移ると高さ0になること、文書ソースの全編集対象、HTML出力の編集専用情報除去を検証した。
 
 Windows の実アプリとマウス・キー入力を使う自動検証を `tests/Verify-FilePicker.ps1` に追加した。上記の Cloud 実測とは区別し、Windows 側の結果は該当 PR の CI で確認する。本人の端末での確認と日本語 IME 実機検証は後日。
+
+## 通常レビューの指摘対応
+
+- `Before` の末尾から左右キーで本文を移動したとき、閉じた属性行は飛ばす。実入力で Before → Alpha → Before → Alpha を確認。Alpha を選択して Alt＋Enter で開いた属性行からは、従来の原文移動も可能。
+- `[.lead]` の直後の Alpha を Enter で分割して Beta を入力。属性は Alpha のみに属し、Beta の Alt＋Enter で別要素の属性や余分な改行が生じない。Undo/Redo と保存後の再読込でも同じ所属になった。
+- Q&A の質問・回答（75行）からは `[qanda]`（74行）を、入れ子の項目と継続段落（78・80行）からは `+`（79行）を開く。実際のポインターと Alt＋Enter で4箇所を選択したとき、各箇所の属性だけにアクセスできることを確認した。
+
+これら3点は `Verify-ElementSyntax.html` と `Verify-ElementCatalog.html` に再発防止の検証を追加した。上記と同じ Cloud の実ホストで確認した結果である。
