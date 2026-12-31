@@ -32,6 +32,12 @@ jobs:
           dotnet --version | tee artifacts/wasm-verification/sdk.txt
           dotnet restore experiments/wasm-feasibility/WasmFeasibility.csproj --locked-mode 2>&1 | tee artifacts/wasm-verification/restore.log
           dotnet publish experiments/wasm-feasibility/WasmFeasibility.csproj --no-restore -c Release -o artifacts/wasm-publish 2>&1 | tee artifacts/wasm-verification/publish.log
+      - name: Install Japanese fonts for browser screenshot
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y fonts-noto-cjk
+          fc-match -f '%{family}\n' 'sans-serif:lang=ja' | tee artifacts/wasm-verification/font.txt
+          fc-match -f '%{lang}\n' 'sans-serif:lang=ja' | grep -E '(^|[|])ja([|]|$)'
       - name: Verify static distribution in Chromium
         run: |
           export CHROMIUM="$(command -v google-chrome || command -v chromium)"

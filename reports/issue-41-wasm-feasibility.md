@@ -2,7 +2,7 @@
 
 対象は [Issue #41](https://github.com/ssaattww/AsciiBlazor/issues/41)。Windows 版は現行のままとし、独立した試作で判定する。
 
-**判定:** .NET 10 Blazor WebAssembly を静的 HTTP で配布し、既存 Asciidoctor.js の日本語プレビュー・単一文書入力・HTML ダウンロードを実ブラウザーで使用できた。基本経路の成立を確認したため、ブラウザー版の段階的な移植を検討できる。Sites の実公開は別途確認が必要。
+**中間判定:** .NET 10 Blazor WebAssembly の静的 HTTP 配布、既存 Asciidoctor.js の日本語文書 DOM、単一文書入力、HTML ダウンロードを実ブラウザーで確認した。ただし日本語の画面字形が四角形になった。CI の日本語フォントを準備して視覚確認をやり直す。Sites の実公開は別途確認が必要。
 
 ## 試作と再現
 
@@ -25,7 +25,8 @@ Node.js 24 と Chromium が試験用に必要。本番配布物に Node.js サ�
 | クラウド .NET 10.0.405 の公式 NuGet 復元 | 成功（21.65 秒、固定依存解決） |
 | Razor/C# コンパイル | `dotnet msbuild WasmFeasibility.csproj -t:Compile -p:Configuration=Release -m:1 -nr:false` 成功、Release DLL 生成 |
 | クラウド Release publish | 環境の Unix ローカル IPC 制限で未完了。GitHub Actions で復元・Release publish 成功（復元 2.79 秒） |
-| 静的 HTTP 配信、クリック・日本語描画 | 実 iframe 内の日本語見出し、太字、リスト 2 項目、コードおよび表示寸法を確認 |
+| 静的 HTTP 配信、クリック・日本語 DOM | 実 iframe 内の日本語見出し、太字、リスト 2 項目、コードおよび表示寸法を確認 |
+| 日本語の画面字形 | CI の初回画面証拠は四角形。フォント準備後の視覚確認待ち |
 | 入力ファイルのプレビュー・HTML 出力 | UTF-8 BOM 付き入力を表示、スクリプト除去、sandbox/CSP 維持、ダウンロード内容がプレビュー HTML と完全一致（1,054 B） |
 | 負例 | 不正 UTF-8 と 1 MiB 超の入力は読み込みを拒否し、従前のプレビュー・出力を保持 |
 | 再読み込み・キーボード | ルートで再起動し文書非永続を確認、Tab で確認文書ボタンに焦点、Enter で実 iframe に日本語文書描画 |
@@ -43,13 +44,17 @@ System.Net.Sockets.SocketException (13): Permission denied
 
 .NET のパッケージ `microsoft.net.sdk.webassembly.pack/10.0.16/build/Microsoft.NET.Sdk.WebAssembly.Browser.targets` 69 行はこの処理を `TaskHostFactory` と指定している。SDK・パッケージ・権限を変更せず、[WASM feasibility](../.github/workflows/wasm-feasibility.yml) の ubuntu-latest CI で標準の publish を実行して結果を回収する。最終 Ubuntu CI で静的配布物を生成した。実公開サイトは対象外。
 
-### 最終確認記録
+### DOM・操作の確認記録
 
-2027-01-01 03:52 JST、[CI 53020345798 / job 164171735721](https://github.com/ssaattww/AsciiBlazor/actions/runs/53020345798/job/164171735721)。PR #70 の head `8741facc7cef0e8dc269a5916429ed5ed3cbfc52`。ubuntu-latest、.NET SDK 10.0.405、Node.js 24、Google Chrome 159.0.8154.112。全 11 手順とブラウザー検査 15 項目が成功。
+2027-01-01 03:52 JST、[CI 53020345798 / job 164171735721](https://github.com/ssaattww/AsciiBlazor/actions/runs/53020345798/job/164171735721)。PR #70 の head `8741facc7cef0e8dc269a5916429ed5ed3cbfc52`。ubuntu-latest、.NET SDK 10.0.405、Node.js 24、Google Chrome 159.0.8154.112。全 11 手順とブラウザー検査 15 項目が成功。ただし、画面証拠を目視すると日本語のグリフが四角形のため、視覚的な日本語表示の合格判定は保留する。
 
 [再現結果・画面証拠（wasm-feasibility-evidence）](https://github.com/ssaattww/AsciiBlazor/actions/runs/53020345798/artifacts/18352676306) には 7 ファイル、検証結果 JSON、`issue-41-wasm-preview.png`、SDK/ブラウザー版、復元・publish・ブラウザーログを保存した。ZIP 20,444 B、SHA-256 `38d4d8dd07d2a1950abc3a690d64f39e5500a92914e2be55f604b9359f38b1a9`。保持期間は 7 日間（終了後も CI ジョブログと以下の実測表を参照できる）。配布アプリ本体の ZIP ではない。
 
 試験では実ブラウザーのファイル選択結果を CDP から設定し、その後の Blazor イベント、ファイル読み取り、描画を操作した。ネイティブ OS のファイル選択ダイアログそのものは未確認。ダウンロードはブラウザーの一時ダウンロードフォルダーに保存したファイルと、実プレビューの srcdoc を全文照合した。
+
+### 画面字形の確認条件
+
+CI runner に Ubuntu 公式の fonts-noto-cjk を導入し、Fontconfig で日本語フォントと ja 対応を確認する。実 Chromium のスクリーンショットで漢字・ひらがな・カタカナの字形が読めることを親担当が目視する。CI の試験環境だけに追加し、静的配布物や Windows 製品にはフォントを同梱しない。
 
 ### 読み込み・配布容量の実測
 
