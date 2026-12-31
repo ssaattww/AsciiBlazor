@@ -210,7 +210,7 @@ public partial class FilePreview : IAsyncDisposable
                 await using var module = await JS.InvokeAsync<IJSObjectReference>("import", "./js/file-preview.js");
                 var literalSource = syntaxMode ? VisualTextEdits.Apply(visualSource, visual.Slots, literals) : next;
                 if (!await module.InvokeAsync<bool>("verifyVisual", VisualVerification.For(literalSource, visual.Slots, literals)))
-                    throw new InvalidDataException("この入力は AsciiDoc の記法として解釈されます。文章に直すか、Esc で戻してソース表示で編集してください。");
+                    throw new InvalidDataException("この入力は AsciiDoc の記法として解釈されます。入力を直すか、Ctrl+Z で戻してソース表示で編集してください。");
                 var tags = ListStructure.ChangedTags(visual.Slots, literals);
                 if (tags.Count > 0)
                 {

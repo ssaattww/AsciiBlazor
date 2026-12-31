@@ -104,6 +104,30 @@ try {
         x.ctrl.close();x.f.remove();
     }
     {
+        const src='* [x] 済\n** 子\n\n温度:: 摂氏';
+        const x=await fixture(src);
+        function click(line,n,text){
+            const host=x.at(line,n);host.scrollIntoView({block:'center'});
+            const w=x.d.createTreeWalker(host,NodeFilter.SHOW_TEXT);let t;
+            while((t=w.nextNode())&&!t.data.includes(text)){}
+            check(t,'rendered label missing: '+text);
+            const r=x.d.createRange();r.setStart(t,t.data.indexOf(text));r.collapse(true);
+            const rect=r.getBoundingClientRect(),px=rect.x+.1,py=rect.y+rect.height/2;
+            x.d.elementFromPoint(px,py).dispatchEvent(new MouseEvent('click',{bubbles:true,clientX:px,clientY:py}));
+        }
+        click(0,0,'済');check(x.input()?.value==='* [x] 済'&&x.input().selectionStart===6,'check label has wrong physical caret');
+        x.input().setSelectionRange(3,4);x.type(' ');x.key('Escape');
+        check(!x.input()&&x.at(0).textContent.includes('❏ 済')&&x.at(1).textContent.includes('子'),'Escape lost a valid checkbox edit');
+        click(3,0,'温度');check(x.input()?.value==='温度::','definition delimiter missing at clicked term');
+        x.input().setSelectionRange(2,4);x.type(';;');x.key('Escape');
+        const edits=await x.read(),updated='* [ ] 済\n** 子\n\n温度;; 摂氏';
+        check(edits.length===2&&await verifyVisual(updated,edits,x.slots),'parsed source no longer matches the two edited fields');
+        x.key('z',{ctrlKey:true});check((await x.read()).length===1,'definition undo crossed the preceding checkbox edit');
+        x.key('y',{ctrlKey:true});check((await x.read()).length===2,'definition redo lost the marker');
+        const reopened=await fixture(updated);reopened.focus(3);check(reopened.input().value==='温度;;','reopened term did not preserve its delimiter');
+        reopened.ctrl.close();reopened.f.remove();x.ctrl.close();x.f.remove();
+    }
+    {
         const svg='data:image/svg+xml;base64,'+btoa('<svg xmlns="http://www.w3.org/2000/svg" width="16" height="8"/>');
         const assets={'fig/a.svg':svg,'fig/b.svg':svg};
         const source='= 画像\n:imagesdir: fig\n\n.観測窓\nimage::a.svg[一枚目,24,12]\n\n手前 image:a.svg[左] と image:b.svg[右] 奥';
@@ -205,7 +229,11 @@ try {
         x.type('!');check((await x.read())[0].text==='{release} !follows text.','wrong source changed after attribute expansion');
         x.key('z',{ctrlKey:true});x.input()?.blur();await wait(0);
         clickChar(3);check(x.input()?.readOnly,'uncertain caret was treated as literal source');
-        await x.ctrl.insertElement('heading');check((await x.read()).length===0,'unresolved caret accepted top-menu insert');
+        x.input().dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}));
+        x.key('Escape',{isComposing:true});check(x.input()?.readOnly,'IME Escape closed the editor');
+        x.input().dispatchEvent(new CompositionEvent('compositionend',{bubbles:true}));
+        x.key('Escape');check(!x.input()&&!x.d.querySelector('[role=status]'),'Escape left the unresolved editor open');
+        clickChar(3);await x.ctrl.insertElement('heading');check((await x.read()).length===0,'unresolved caret accepted top-menu insert');
         x.ctrl.close();x.f.remove();
     }
     {
