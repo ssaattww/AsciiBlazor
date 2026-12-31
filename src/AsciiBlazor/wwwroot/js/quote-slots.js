@@ -5,7 +5,7 @@ import { IncludeProcessor, Registry } from '../vendor/asciidoctor-4.4.0/index.js
 export function createQuoteSlots() {
     const prefix = 'ABQUOTE' + crypto.randomUUID().replaceAll('-', '') + 'X';
     const tokens = new RegExp(prefix + '(\\d+)Z', 'g');
-    const requests = [];
+    const requests = [], localLines = new Map();
     class LocalInclude extends IncludeProcessor {
         process(doc, reader, target, attrs) {
             if (requests.length >= 64) {
@@ -15,10 +15,15 @@ export function createQuoteSlots() {
             const keys = ['lines', 'tag', 'tags'].filter(key => Object.hasOwn(attrs, key));
             const selector = keys.length === 1 ? keys[0] : '';
             const index = requests.push({ target, selector, value: attrs[selector] || '' }) - 1;
-            reader.pushInclude(prefix + index + 'Z', 'placeholder.txt');
+            const marker=prefix+index+'Z';
+            // The reader has consumed the directive: lineno now points at the
+            // following line. Record only directives in this local document.
+            if(!reader.file && reader.lineno>=2)localLines.set(marker,reader.lineno-2);
+            reader.pushInclude(marker, 'placeholder.txt');
         }
     }
     return {
+        localLine: marker=>localLines.get(marker),
         registry: new Registry({ citations: registry => registry.includeProcessor(LocalInclude) }),
         bind(container) {
             const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);

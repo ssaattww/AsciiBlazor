@@ -135,7 +135,7 @@ function fragmentAttributes(source,context){
 }
 export async function prepareDocument(source, visual = false, live = false, imagesDir = '', context=null) {
     const quoteSlots = createQuoteSlots();
-    const mapping = visual ? visualMapping(source, live) : null;
+    const mapping = visual ? visualMapping(source, live, quoteSlots.localLine) : null;
     // Keep parser metadata separate from document markup. Only the active converter can issue a key.
     const key='data-src-'+crypto.randomUUID(), formats=[];
     class ListingMetadata extends (mapping?.converter ?? Html5Converter) {

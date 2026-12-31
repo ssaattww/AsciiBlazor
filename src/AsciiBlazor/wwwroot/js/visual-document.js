@@ -36,7 +36,7 @@ function tableSlots(table, lines, allowed) {
 }
 
 // A marker exists only during this conversion. Static HTML and pasted markup cannot grant an edit slot.
-export function visualMapping(source, live = false) {
+export function visualMapping(source, live = false, quoteLine = ()=>undefined) {
     const lines = source.split(/\r\n|\r|\n/);
     const structure = { headerLine: null, bodyStartLine: 0, empty: source.trim() === '' };
     const key = 'data-ab-' + crypto.randomUUID();
@@ -229,6 +229,14 @@ export function visualMapping(source, live = false) {
         }
         async convert_listing(n) {
             const html=await super.convert_listing(n);
+            const line=live&&n.lines?.length===1?quoteLine(n.lines[0]):undefined;
+            if(line!==undefined && /^include::[^\n]+\[.*\]$/.test(lines[line]||'')&&
+                lines[line-1]==='----'&&lines[line+1]==='----'){
+                // Bind the read-only excerpt to the local directive only. Never
+                // expose the fetched code as writable text from this file.
+                const id=register({line,count:1,part:0,offset:0,prefix:'',original:lines[line],kind:'range',definition:true});
+                return html.replace(/<pre\b/,m=>m+' '+key+'="'+id+'"');
+            }
             if(!live || !local(n))return html;
             const open=n.sourceLocation?.lineno-1;
             if(lines[open]!=='----')return html;
@@ -354,7 +362,7 @@ export function visualMapping(source, live = false) {
             }
             for (const [node, slot] of editableNodes) {
                 if (duplicate.has(slot.line + ':' + slot.part)) continue;
-                if(live) {node.dataset.liveRaw=slot.prefix+slot.original;if(slot.tableRange)node.dataset.tableRange='true';if(slot.paragraphRange)node.dataset.paragraphRange='true';if(slot.tableContext)node.dataset.tableContext=JSON.stringify(slot.tableContext);if(slot.imagesDir)node.dataset.imagesDir=slot.imagesDir;if(slot.beforeMetadata)node.dataset.beforeMetadata='true';}
+                if(live) {if(slot.definition)node.dataset.definition='true';node.dataset.liveRaw=slot.prefix+slot.original;if(slot.tableRange)node.dataset.tableRange='true';if(slot.paragraphRange)node.dataset.paragraphRange='true';if(slot.tableContext)node.dataset.tableContext=JSON.stringify(slot.tableContext);if(slot.imagesDir)node.dataset.imagesDir=slot.imagesDir;if(slot.beforeMetadata)node.dataset.beforeMetadata='true';}
                 node.dataset.editPart = String(slot.part);
                 node.dataset.editKind = slot.kind;
                 node.dataset.syntaxPrefix = slot.prefix;
