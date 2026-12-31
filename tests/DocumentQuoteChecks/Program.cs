@@ -115,6 +115,28 @@ foreach (var invalid in new VisualTextEdit[][] { [new(1, "Extra", 3)], [new(1, "
 }
 Console.WriteLine("PASS: independent cell spans on one line and quoted paragraph with exact bytes.");
 
+{
+    var ordinary = VisualVerification.For(visualResult, slots,
+        [new(4, "𠮷田さんと𝟙"), new(0, "新しい題名")]);
+    if (ordinary.Source != visualResult.TrimStart('\uFEFF') || ordinary.Live ||
+        !ordinary.Checks.SequenceEqual([new ExpectedVisualText(4,0,"𠮷田さんと𝟙","","paragraph"),
+            new ExpectedVisualText(0,0,"新しい題名","= ","paragraph")]))
+        throw new Exception("Visual proof lost source, exact duplicate position, expected text or prefix.");
+    var marked = VisualVerification.For(editedCells,
+        [ranges[0] with { Kind = "cell" }, ranges[1] with { Kind = "cell" }, ranges[2] with { Kind = "quote" }],
+        [new(1,"長い変更",2),new(5,"短い引用")]);
+    if (marked.Live || !marked.Checks.SequenceEqual([new ExpectedVisualText(1,2,"長い変更","","cell"),
+            new ExpectedVisualText(5,0,"短い引用","","quote")]))
+        throw new Exception("Visual proof lost independent cell or quote identity.");
+    var liveSlots = new VisualSlot[] { new(2,"","Same",1,2,"list-text"),new(3,"","Same",1,6,"block-text"),new(4,"","Same",Kind:"range") };
+    var live = VisualVerification.For("* List\n\nNOTE: Body",liveSlots,[new(2,"List",1),new(3,"Body",1)]);
+    if (!live.Live || !live.Checks.SequenceEqual([new ExpectedVisualText(2,1,"List","","list-text"),new ExpectedVisualText(3,1,"Body","","block-text")]))
+        throw new Exception("Live parser selection or expected body type changed.");
+    try { VisualVerification.For(visualResult,slots,[new(2,"Other",1)]); throw new Exception("Unknown part accepted."); }
+    catch (InvalidDataException) { }
+    Console.WriteLine("PASS: compact visual proof, BOM and mixed newline candidate, duplicate text and same-line cells, source kind and live parser selection.");
+}
+
 static void ExpectElement(string expected, string actual)
 {
     if (expected != actual) throw new Exception($"Unexpected element edit: [{actual}] expected [{expected}]");

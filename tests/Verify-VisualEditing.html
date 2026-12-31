@@ -2,7 +2,9 @@
 <html lang="ja"><meta charset="utf-8"><title>直接編集する文書の確認</title>
 <output>RUNNING</output>
 <script type="module">
-import { prepareDocument, verifyVisual } from '../src/AsciiBlazor/wwwroot/js/file-preview.js';
+import { prepareDocument, verifyVisual as verifyVisualPlan } from '../src/AsciiBlazor/wwwroot/js/file-preview.js';
+import { visualVerification } from './VisualVerificationFixture.js';
+const verifyVisual=(source,edits,slots)=>verifyVisualPlan(visualVerification(source,edits,slots));
 import { mountVisual } from '../src/AsciiBlazor/wwwroot/js/visual-document.js';
 try {
     const source = '= Document\r\n\r\n== Section\n\nSame\r\n\r\nSame\n\n*strong*\n\n' +
@@ -18,6 +20,11 @@ try {
     if (JSON.stringify(actual) !== JSON.stringify(expected)) throw Error('source slots: ' + JSON.stringify(actual));
     const next = source.replace('== Section','== Updated').replace('Same\n\n*strong*','Edited\n\n*strong*');
     if (!await verifyVisual(next,[{line:2,text:'Updated'},{line:6,text:'Edited'}],slots)) throw Error('literal edit');
+    const proof=visualVerification(next,[{line:2,text:'Updated'},{line:6,text:'Edited'}],slots);
+    for(const mutation of [{line:4},{part:1},{prefix:'= '},{kind:'heading'},{text:'Wrong'}]){
+        const bad={...proof,checks:[proof.checks[0],{...proof.checks[1],...mutation}]};
+        if(await verifyVisualPlan(bad))throw Error('altered expected coordinate or kind: '+JSON.stringify(mutation));
+    }
     if (await verifyVisual(source.replace('Final','1. Item'),[{line:31,text:'1. Item'}],slots)) throw Error('a changed block kind was accepted');
     if (await verifyVisual(source.replace('Final','*changed*'),[{line:31,text:'*changed*'}],slots)) throw Error('styled markup was accepted');
     const table = '[cols="1,1"]\n|===\n| Same  | Same\n\n| First | Second\n|===';

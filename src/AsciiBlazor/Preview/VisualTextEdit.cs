@@ -29,6 +29,18 @@ internal sealed record TableVerification(string? Candidate, ExpectedTableAt[] Pl
     }
 }
 internal sealed record VisualDocument(string Html, VisualSlot[] Slots, int? HeaderLine, int? BodyStartLine);
+internal sealed record ExpectedVisualText(int Line, int Part, string Text, string Prefix, string Kind);
+internal sealed record VisualVerification(string Source, bool Live, ExpectedVisualText[] Checks)
+{
+    internal static VisualVerification For(string source, IReadOnlyList<VisualSlot> slots, IReadOnlyList<VisualTextEdit> edits)
+    {
+        var available = slots.ToDictionary(slot => (slot.Line, slot.Part));
+        var checks = edits.Select(edit => available.TryGetValue((edit.Line, edit.Part), out var slot)
+            ? new ExpectedVisualText(edit.Line, edit.Part, edit.Text, slot.Prefix, slot.Kind)
+            : throw new InvalidDataException("編集箇所を確認できません。")).ToArray();
+        return new(source.TrimStart('\uFEFF'), checks.Any(c => c.Kind is "block-text" or "list-text"), checks);
+    }
+}
 
 internal static class VisualTextEdits
 {

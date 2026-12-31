@@ -1,7 +1,9 @@
 <!doctype html>
 <html lang="ja"><meta charset="utf-8"><title>通常の文書として開く要素見本</title>
 <body><output>RUNNING</output><script type="module">
-import { prepareDocument, verifyVisual, listStructureSlots } from '../src/AsciiBlazor/wwwroot/js/file-preview.js';
+import { prepareDocument, verifyVisual as verifyVisualPlan, listStructureSlots } from '../src/AsciiBlazor/wwwroot/js/file-preview.js';
+import { visualVerification } from './VisualVerificationFixture.js';
+const verifyVisual=(source,edits,slots)=>verifyVisualPlan(visualVerification(source,edits,slots));
 import {mountVisual} from '../src/AsciiBlazor/wwwroot/js/visual-document.js';
 const out=document.querySelector('output');
 try{
