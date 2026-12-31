@@ -921,6 +921,46 @@ try {
     }
     Write-Host 'PASS: on-open editing, caret split, heading shortcut, blur, unchanged neighbors, BOM, save, reopen and safe export.'
 
+    # Click the actual rendered labels (including nested ones), then save/reopen with the production app.
+    $listPath = Join-Path $fixtures.FullName 'list-inline.adoc'
+    $sample = [IO.File]::ReadAllLines((Join-Path $PSScriptRoot '../samples/element-catalog/element-catalog.adoc'))
+    $listLines = @($sample[54..79]) + @('', '//', '', '* Same', '** Same', '*** Same', '* Same')
+    function Join-TestList($rows) {
+        $buffer = [Text.StringBuilder]::new()
+        for ($i=0; $i -lt $rows.Count; $i++) {
+            if ($i) { [void]$buffer.Append($(if ($i % 2) { "`r`n" } else { "`n" })) }
+            [void]$buffer.Append($rows[$i])
+        }
+        return $buffer.ToString()
+    }
+    [IO.File]::WriteAllText($listPath,(Join-TestList $listLines),$withBom)
+    Use-FilePicker $listPath
+    $cases = @(
+        @(3,1,'観測開始'), @(4,1,'レンズを拭く'), @(5,1,'照度を確かめる'), @(6,1,'記録'),
+        @(8,1,'電源を入れる'), @(11,1,'二回目'), @(13,1,'終了したこと'), @(14,1,'これからすること'),
+        @(16,1,'温度'), @(16,2,'摂氏で記録します。'), @(18,2,'起床時に測ります。'),
+        @(21,1,'いつ測りますか？'), @(21,2,'毎朝です。'), @(24,1,'継続付き項目'), @(26,1,'項目に属する二つ目の段落です。'),
+        @(32,1,'Same')
+    )
+    foreach ($case in $cases) {
+        $line,$part,$before = $case
+        Select-LiveLine "項目本文 $line 行目 $part 番目" $before
+        Send-OwnedMenuKey '{END}X'
+        $listLines[$line-1] = $listLines[$line-1].Replace($before,${before}+'X')
+    }
+    Send-OwnedMenuKey '^z'
+    Select-LiveLine '項目本文 32 行目 1 番目' 'Same'
+    Send-OwnedMenuKey '^y'
+    Open-MenuCommand 'ファイル' '文書を保存'
+    $want = [byte[]]($withBom.GetPreamble() + $withBom.GetBytes((Join-TestList $listLines)))
+    $null = Wait-Until -Description 'Only selected list text changed; BOM and each newline survive' -Condition {
+        [Convert]::ToBase64String([IO.File]::ReadAllBytes($listPath)) -ceq [Convert]::ToBase64String($want)
+    }
+    Use-FilePicker $listPath
+    Select-LiveLine '項目本文 32 行目 1 番目' 'SameX'
+    Select-LiveLine '項目本文 33 行目 1 番目' 'Same'
+    Write-Host 'PASS: catalog list nesting, numbered/checklist/description/continuation and duplicate labels, undo/redo, exact save and reopen.'
+
     # Open a copy with a document-relative image, change the image in place, then insert a table at character 4.
     $catalogEdit = Join-Path $fixtures.FullName 'catalog-edit.adoc'
     $svgFixture = Join-Path $PSScriptRoot '../samples/element-catalog/assets/window.svg'

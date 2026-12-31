@@ -46,6 +46,11 @@ try{
     }
     await readEdits();
     const d=frame.contentDocument, key=(target,key,params={})=>target.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true,...params}));
+    for(const [line,parts] of [[57,1],[58,1],[59,1],[60,1],[62,1],[65,1],[67,1],[68,1],[70,2],[71,2],[72,2],[75,2],[76,2],[78,1],[80,1]]){
+        const actual=again.slots.filter(s=>s.line===line-1);
+        if(actual.length!==parts||actual.some(s=>s.kind!=='list-text')||d.querySelector('[data-live-line="'+(line-1)+'"]')?.closest('ul,ol,dl')==null)
+            throw Error('リスト項目が表示位置から編集できない: '+line+' '+JSON.stringify(actual));
+    }
     for(const slot of again.slots){
         const byLine=Array.from(d.querySelectorAll('[data-live-line="'+slot.line+'"]'));
         const host=slot.part?byLine.find(b=>b.getAttribute('aria-label').endsWith(' '+slot.part+' 番目')):byLine[0];
