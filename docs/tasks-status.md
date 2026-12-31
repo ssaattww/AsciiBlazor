@@ -23,5 +23,6 @@
 | TASK-017 | P05 | [Issue #34](https://github.com/ssaattww/AsciiBlazor/issues/34)：クリックした文字位置で編集、Enter で段落分割、現在位置で見出し追加、フォーカス移動、取消・やり直し、保存再読込。IME と未編集範囲も確認 | [完了（実OSの日本語IME未検証）](../reports/issue-34-live-editing.md) |
 | TASK-018 | P08 | [Issue #17](https://github.com/ssaattww/AsciiBlazor/issues/17)：外部引用プラグインDLLを追加・無効化・再導入し、GitHub 機能を個別に配布できる | [検証記録](../reports/issue-17-installed-quote-plugins.md) |
 | TASK-019 | P03 | [Issue #46](https://github.com/ssaattww/AsciiBlazor/issues/46)：GitHubの引用にOwner別の資格情報を使用する | [Owner別認証](../reports/issue-46-owner-credentials.md)・[旧共通トークンの削除（#48）](../reports/issue-48-legacy-token.md) |
+| TASK-020 | P08 | [#44](https://github.com/ssaattww/AsciiBlazor/issues/44)・[#55](https://github.com/ssaattww/AsciiBlazor/issues/55)：引用と文書内のコードを色分けし、選んだ行にマーカーを表示する | [検証記録](../reports/issue-44-code-highlighting.md) |
 
 検証・レビューの結果は reports/ に記録する。技術要件を守り、各作業の具体的な実装方式は対応範囲に合わせて決める。

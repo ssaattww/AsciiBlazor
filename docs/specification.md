@@ -212,7 +212,7 @@ URL貼り付け、一覧選択、固定SHA引用の再表示では、URLのOwner
 
 本体は登録された引用プラグインの入力画面・設定画面を表示し、対応する引用元の取得をそのプラグインに任せる。GitHub は最初の同梱プラグインで、URL の解決、版・ファイル一覧、読み取りと認証設定を担当する。本体が範囲を切り出し、同じ手順でプレビュー・保存する。外部引用もローカル引用と共通の件数・バイト数上限に含める。
 
-Windows 配布物では、実行ファイルと同じ場所の `plugins/enabled.txt` に有効なアセンブリ名を1行ずつ記載する。既定値は `AsciiBlazor.GitHub`。起動時に一覧の名前と一致する `plugins/<アセンブリ名>.dll` を読み込む。複数指定は記載順、重複は1件として扱う。変更は次回起動から有効。
+Windows 配布物では、実行ファイルと同じ場所の `plugins/enabled.txt` に有効なアセンブリ名を1行ずつ記載する。既定は `AsciiBlazor.GitHub` と `AsciiBlazor.SyntaxHighlighting`。起動時に一覧の名前と一致する `plugins/<アセンブリ名>.dll` を読み込む。複数指定は記載順、重複は1件として扱う。変更は次回起動から有効。
 
 導入時はアプリを閉じ、信頼できる配布元のDLLを `plugins` へ置き、一覧に名前を追加する。GitHub を無効にするには該当行を取り除く。単体の `AsciiBlazor.GitHub.zip` を `plugins` へ展開し、一覧に名前を戻すと再利用できる。本体の再ビルドは不要。無効・欠落・非対応のDLLは登録対象から外れ、該当する引用位置に案内を表示する。ローカル文書の閲覧・編集・引用は引き続き利用できる。
 
@@ -221,6 +221,14 @@ Windows 配布物では、実行ファイルと同じ場所の `plugins/enabled.
 ### 引用プラグインの作成
 
 本体と同じ版の `AsciiBlazor.QuotePlugins.dll` を参照して .NET 10 の Razor クラスライブラリを作成する。アセンブリ名は半角英字で始め、続きは英数字・ハイフン・アンダースコア・ピリオドを使う。公開かつ引数なしで生成できる `IQuotePluginModule` 実装を1個用意し、`Register` で `QuotePlugin`（取得用 `IQuoteSource`、入力用の Blazor コンポーネント型、任意の設定画面型）を非キー指定のシングルトンとして登録する。本体は利用時にモジュール単位で登録した機能を解決し、解決に失敗したモジュールを一覧から除外する。[実行可能な最小例](../tests/ExampleQuotePlugin/ExampleModule.cs)を参照。個別配布の単位はDLL1個。契約・共通ライブラリはホストから取得し、追加の外部依存ファイルや静的アセットを要するモジュールは後続範囲とする。
+
+## コードの色分けと注目行
+
+`[source,csharp]` の C#、`[source,python]` の Python など、TextMateSharp が提供する言語のキーワード・文字列・コメント・数値・ディレクティブを色分けする。言語指定、文書属性 `:source-language:` の順で使い、どちらもなく取得済みの単独引用がブロック全体を占めるときだけ、安全な拡張子を使う。対象はプレビュー、直接編集、書き出したHTML。色は表示用で、選択・コピー・保存には元のコードを使う。
+
+`[source,csharp,highlight="2,4..6"]` は2行目と4～6行目を背景色で示す。`include::Sample.cs[lines=10..20]` なら抽出後の2、4～6行目（元ファイルの11、13～15行目）が対象。`start=10` なら先頭行を10と数える。カンマ・セミコロンと両端を含む範囲を使用できる。空行も1行として数え、範囲外・不正な指定は読み飛ばす。注目行は未知の言語や色分けDLLを外した場合も表示する。
+
+`plugins/enabled.txt` の `AsciiBlazor.SyntaxHighlighting` で言語色分けを有効にする。独立した配布物は `AsciiBlazor.SyntaxHighlighting.zip`。TextMateSharp 3.0.2 と同版の Grammars を使い、文法や字句解析はライブラリに任せる。依存DLLと通知文は `plugins/AsciiBlazor.SyntaxHighlighting/` に配置する。他の言語は、同じDLL登録口から `ICodeHighlighter` を登録して拡張できる。プラグインが返すのは文字の位置・長さ・分類で、本体が元コードをエスケープして色を適用する。
 
 ## HTML 出力
 

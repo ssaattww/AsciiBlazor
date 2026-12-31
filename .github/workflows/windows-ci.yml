@@ -21,7 +21,7 @@ jobs:
       - name: Verify local, public and authenticated GitHub source ranges
         run: dotnet run --project tests/DocumentQuoteChecks -c Release
       - name: Exercise the actual quote plugin outlet with an optional second module
-        run: dotnet run --project tests/QuoteHostChecks -c Release -- src/AsciiBlazor.GitHub/bin/Release/net10.0/AsciiBlazor.GitHub.dll
+        run: dotnet run --project tests/QuoteHostChecks -c Release -- src/AsciiBlazor.GitHub/bin/Release/net10.0/AsciiBlazor.GitHub.dll artifacts/verification/code-colors.json
       - name: Install MAUI Windows workload
         run: dotnet workload install maui-windows --skip-manifest-update
       - name: Publish unpackaged Windows app
@@ -53,6 +53,13 @@ jobs:
         with:
           name: asciiblazor-github-plugin
           path: artifacts/AsciiBlazor.GitHub.zip
+          if-no-files-found: error
+          retention-days: 7
+      - name: Save independently installable highlighting module
+        uses: actions/upload-artifact@v4
+        with:
+          name: asciiblazor-syntax-highlighting-plugin
+          path: artifacts/AsciiBlazor.SyntaxHighlighting.zip
           if-no-files-found: error
           retention-days: 7
       - name: Save public verification evidence

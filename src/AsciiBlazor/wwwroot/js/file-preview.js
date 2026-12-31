@@ -1,4 +1,4 @@
-import { convert } from '../vendor/asciidoctor-4.4.0/index.js';
+import { convert, Html5Converter } from '../vendor/asciidoctor-4.4.0/index.js';
 import { createQuoteSlots } from './quote-slots.js';
 import { tableSignature } from './table-grid.js';
 import { visualMapping, editableDocument } from './visual-document.js';
@@ -9,6 +9,8 @@ const elements = new Set(('h1 h2 h3 h4 h5 h6 p div span strong b em i del mark s
     'samp var bdi br hr small abbr details summary figure figcaption').split(' '));
 const discarded = new Set('script style template head base meta link noscript'.split(' '));
 const css = 'body{font:1rem/1.5 system-ui,sans-serif;color:#233347;overflow-wrap:anywhere}' +
+    '.code-mark{background:#fff0a8;color:inherit}.code-mark:empty::before{content:"";display:inline-block;width:.75ch;height:.85em;background:#fff0a8}' +
+    '.tok-keyword,.tok-directive{color:#6336a0}.tok-string{color:#94350e}.tok-number{color:#145a94}.tok-comment{color:#35623b}' +
     'pre{background:#f1f4f8;padding:.6rem;overflow:auto}table{border-collapse:collapse}' +
     'th,td{border:1px solid #aab7c7;padding:.25rem .6rem}li p,td p{margin:0}img{max-width:100%}';
 const policy = "default-src 'none'; base-uri 'none'; form-action 'none'; style-src 'unsafe-inline'; img-src data:";
@@ -30,7 +32,7 @@ export async function canDisplayImage(data) {
     } catch { return false; }
 }
 
-function copyStructure(input, output, images, mapping) {
+function copyStructure(input, output, images, mapping, code) {
     for (const node of input.childNodes) {
         if (node.nodeType === Node.TEXT_NODE) {
             output.append(document.createTextNode(node.data));
@@ -50,10 +52,12 @@ function copyStructure(input, output, images, mapping) {
                 placeholder.textContent = '［' + alt + ': 文書内の画像数が上限（128件）を超えています。］';
             }
         } else if (tag === 'a') {
-            copyStructure(node, output, images, mapping);
+            copyStructure(node, output, images, mapping, code);
             output.append(document.createTextNode('［参照先の読み込みは後続対応］'));
         } else if (elements.has(tag)) {
             const element = document.createElement(tag);
+            if (tag === "code" && node.hasAttribute(code.key))
+                code.set(element, code.formats[Number(node.getAttribute(code.key))]);
             // 表の結合は数値に限定する。入力属性の名前・文字列は出力に渡さない。
             if (tag === 'td' || tag === 'th') {
                 element.colSpan = node.colSpan;
@@ -64,13 +68,52 @@ function copyStructure(input, output, images, mapping) {
                 if (["1", "a", "A", "i", "I"].includes(node.type)) element.type = node.type;
                 if (node.reversed) element.reversed = true;
             }
-            copyStructure(node, element, images, mapping);
+            copyStructure(node, element, images, mapping, code);
             mapping?.remember(node, element);
             output.append(element);
         } else {
             output.append(document.createTextNode('［未対応の要素］'));
         }
     }
+}
+
+// The managed markup contains only token/line spans. Project those spans onto
+// the existing text nodes so AsciiDoc callouts and other inline elements survive.
+function applyCodeColors(node, html) {
+    const tpl=document.createElement('template');tpl.innerHTML=html;
+    if(tpl.content.textContent!==node.textContent)return false;
+    if(!node.childElementCount){node.replaceChildren(tpl.content);return true;}
+    const leaves=[];
+    const walker=document.createTreeWalker(tpl.content,NodeFilter.SHOW_ELEMENT|NodeFilter.SHOW_TEXT);
+    while(walker.nextNode()){
+        const item=walker.currentNode;
+        if(item.nodeType===Node.TEXT_NODE || !item.childNodes.length)leaves.push(item);
+    }
+    const original=document.createTreeWalker(node,NodeFilter.SHOW_TEXT), replacements=[];
+    let i=0,offset=0;
+    function append(fragment,leaf,text){
+        let piece=leaf.nodeType===Node.TEXT_NODE?document.createTextNode(text):leaf.cloneNode(false);
+        for(let parent=leaf.parentNode;parent!==tpl.content;parent=parent.parentNode){
+            const wrapper=parent.cloneNode(false);wrapper.append(piece);piece=wrapper;
+        }
+        fragment.append(piece);
+    }
+    while(original.nextNode()){
+        const text=original.currentNode,fragment=document.createDocumentFragment();
+        let remaining=text.length;
+        while(i<leaves.length && (remaining>0 || !leaves[i].textContent.length)){
+            const leaf=leaves[i], value=leaf.textContent;
+            const size=Math.min(remaining,value.length-offset);
+            append(fragment,leaf,value.slice(offset,offset+size));
+            remaining-=size;offset+=size;
+            if(offset===value.length){i++;offset=0;}
+        }
+        if(remaining)return false;
+        replacements.push([text,fragment]);
+    }
+    if(i!==leaves.length)return false;
+    for(const [text,fragment] of replacements)text.replaceWith(fragment);
+    return true;
 }
 
 // Supply scalar substitutions actually referenced in this fragment. Never use
@@ -89,19 +132,34 @@ function fragmentAttributes(source,context){
 export async function prepareDocument(source, visual = false, live = false, imagesDir = '', context=null) {
     const quoteSlots = createQuoteSlots();
     const mapping = visual ? visualMapping(source, live) : null;
-    const html = await convert(source, { ...(mapping && { converter: mapping.converter, sourcemap: true }), extension_registry: quoteSlots.registry, safe: 'secure', standalone: false, attributes: { ...fragmentAttributes(source,context), showtitle: '', ...(imagesDir && {imagesdir:imagesDir}) } });
+    // Keep parser metadata separate from document markup. Only the active converter can issue a key.
+    const key='data-src-'+crypto.randomUUID(), formats=[];
+    class ListingMetadata extends (mapping?.converter ?? Html5Converter) {
+        async convert_listing(node) {
+            const html=await super.convert_listing(node);
+            if(node.style!=='source') return html;
+            const id=formats.push({language:node.getAttribute('language')??null,highlight:node.getAttribute('highlight')??null,start:node.getAttribute('start')??null})-1;
+            return html.replace(/<pre\b([^>]*)><code\b/,m=>m+' '+key+'="'+id+'"');
+        }
+    }
+    const html = await convert(source, { converter: ListingMetadata, ...(mapping && { sourcemap: true }), extension_registry: quoteSlots.registry, safe: 'secure', standalone: false, attributes: { ...fragmentAttributes(source,context), showtitle: '', ...(imagesDir && {imagesdir:imagesDir}) } });
     // template は非活性。取得したノードをライブ文書へ移さず、許可した要素を新規作成する。
     const input = document.createElement('template');
     input.innerHTML = html;
     const clean = document.createElement('div');
     const images = [];
-    copyStructure(input.content, clean, images, mapping);
+    const code = Object.assign(new Map(), {key,formats});
+    copyStructure(input.content, clean, images, mapping, code);
     const quotes = quoteSlots.bind(clean);
     return {
         editable: (syntax = false) => editableDocument(clean, css, policy, mapping, syntax),
         imageTargets: () => images.map(image => image.target),
         quoteTargets: () => quotes.requests,
-        async render(results, quoteResults = [], editFragment = false) {
+        codeListings(quoteResults, quoteHints=[]) {
+            quotes.fill(quoteResults);
+            return Array.from(code, ([node, format]) => ({ text:node.textContent, ...format, ...quotes.codeHint(node, quoteHints) }));
+        },
+        async render(results, quoteResults = [], editFragment = false, colored = []) {
             quotes.fill(quoteResults);
             for (const [index, image] of images.entries()) {
                 const value = results[index];
@@ -120,6 +178,14 @@ export async function prepareDocument(source, visual = false, live = false, imag
                 const label = !/^(?:[a-z][a-z0-9+.\-]*:|[\/\\])/i.test(image.target) && image.target
                     ? image.alt + '（' + image.target + '）' : image.alt;
                 image.placeholder.textContent = '［' + label + ': ' + reason + '］';
+            }
+            let i = 0;
+            for (const [node, format] of code) {
+                const html = colored[i++];
+                // The managed host escapes every source character and emits only its fixed token spans.
+                // Preserve AsciiDoc callouts and other authored inline structure.
+                if(typeof html==='string')applyCodeColors(node,html);
+                if(typeof html==='string'||format.highlight)mapping?.rememberCode(node,format);
             }
             let body=clean.innerHTML;
             if(editFragment){

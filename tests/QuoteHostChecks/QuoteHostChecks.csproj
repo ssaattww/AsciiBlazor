@@ -8,11 +8,13 @@
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <ProjectReference Include="../ExampleQuotePlugin/ExampleQuotePlugin.csproj" ReferenceOutputAssembly="false" Private="false" OutputItemType="BundledQuotePlugin" />
+    <ProjectReference Include="../../src/AsciiBlazor.SyntaxHighlighting/AsciiBlazor.SyntaxHighlighting.csproj" ReferenceOutputAssembly="false" Private="false" OutputItemType="BundledQuotePlugin" />
     <ProjectReference Include="../BrokenQuotePlugin/BrokenQuotePlugin.csproj" ReferenceOutputAssembly="false" Private="false" OutputItemType="BundledQuotePlugin" />
     <RazorComponent Include="../../src/AsciiBlazor/Components/Pages/QuotePluginOutlet.razor" Link="QuotePluginOutlet.razor" />
     <RazorComponent Include="../../src/AsciiBlazor/Components/Pages/HtmlExport.razor" Link="HtmlExport.razor" />
     <RazorComponent Include="../../src/AsciiBlazor/Components/Pages/FilePreview.razor" Link="FilePreview.razor" />
     <Compile Include="../../src/AsciiBlazor/Components/Pages/FilePreview*.cs" />
+    <Compile Include="../../src/AsciiBlazor/Preview/CodeColoring.cs" />
     <Compile Include="../../src/AsciiBlazor/Preview/DocumentCloseGuard.cs" />
     <Compile Include="../../src/AsciiBlazor/Preview/DocumentEditBuffer.cs" />
     <Compile Include="../../src/AsciiBlazor/Preview/DocumentImages.cs" />

@@ -11,15 +11,20 @@ internal sealed partial class DocumentQuotes(string documentPath, params IQuoteS
     private int remaining = 4 * MiB;
     internal bool RequiresExportWarning { get; private set; }
 
-    internal async Task<string> ReadAsync(QuoteRequest request)
+    internal sealed record PreviewResult(string Text, string? Extension, bool Succeeded);
+
+    internal async Task<string> ReadAsync(QuoteRequest request) => (await ReadPreviewAsync(request)).Text;
+
+    internal async Task<PreviewResult> ReadPreviewAsync(QuoteRequest request, bool requireExternal = false)
     {
+        if (requireExternal) return Success(await ReadExternalAsync(request), request.Target);
         var external = request.Target.Contains("://", StringComparison.Ordinal);
-        string Error(string reason) => $"［{(external ? "外部引用" : request.Target)}: {reason}］";
+        PreviewResult Error(string reason) => new($"［{(external ? "外部引用" : request.Target)}: {reason}］", null, false);
         try
         {
             if (request.Selector is not ("lines" or "tag" or "tags"))
                 return Error("lines、tag、tags のいずれか一つで引用範囲を指定してください。");
-            if (external) return await ReadExternalAsync(request);
+            if (external) return Success(await ReadExternalAsync(request), request.Target);
             var directory = Path.GetDirectoryName(documentPath);
             var relative = request.Target.Replace('\\', '/');
             var parts = relative.Split('/');
@@ -40,7 +45,7 @@ internal sealed partial class DocumentQuotes(string documentPath, params IQuoteS
             var bytes = new byte[(int)stream.Length];
             remaining -= bytes.Length;
             await stream.ReadExactlyAsync(bytes);
-            return Decode(bytes, request);
+            return Success(Decode(bytes, request), request.Target);
         }
         catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
         { return Error("引用元が見つかりません。"); }
@@ -50,6 +55,16 @@ internal sealed partial class DocumentQuotes(string documentPath, params IQuoteS
         catch (InvalidDataException ex) { return Error(ex.Message); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         { return Error("ファイルの場所と読み取り権限を確認してください。"); }
+    }
+
+    private static PreviewResult Success(string text, string target)
+    {
+        var path = target.Contains("://", StringComparison.Ordinal)
+            ? new Uri(target).AbsolutePath : target.Replace('\\', '/');
+        var extension = Path.GetExtension(path);
+        var hint = extension.Length is >= 2 and <= 12 && extension.AsSpan(1).ToArray().All(char.IsAsciiLetterOrDigit)
+            ? extension.ToLowerInvariant() : null;
+        return new(text, hint, true);
     }
 
     internal async Task<string> ReadExternalAsync(QuoteRequest request)

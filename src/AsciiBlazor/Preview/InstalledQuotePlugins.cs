@@ -9,8 +9,9 @@ internal static class InstalledQuotePlugins
 {
     internal static void Register(IServiceCollection services, string installDirectory)
     {
-        var modules = new List<(string Id, ServiceDescriptor[] Quotes)>();
-        services.AddSingleton<IReadOnlyList<QuotePlugin>>(provider => Resolve(provider, modules));
+        var modules = new List<(string Id, ServiceDescriptor[] Services)>();
+        services.AddSingleton<IReadOnlyList<QuotePlugin>>(provider => Resolve<QuotePlugin>(provider, modules));
+        services.AddSingleton<IReadOnlyList<ICodeHighlighter>>(provider => Resolve<ICodeHighlighter>(provider, modules));
         var directory = Path.Combine(installDirectory, "plugins");
         var manifest = Path.Combine(directory, "enabled.txt");
         string[] entries;
@@ -30,7 +31,11 @@ internal static class InstalledQuotePlugins
             try
             {
                 if (!File.Exists(path) || IsLink(path) || AssemblyName.GetAssemblyName(path).Name != id) continue;
-                var assembly = AssemblyLoadContext.Default.LoadFromAssemblyPath(path);
+                var dependencyFolder = Path.Combine(directory,id);
+                if (Directory.Exists(dependencyFolder) && IsLink(dependencyFolder)) continue;
+                var assembly = Directory.Exists(dependencyFolder)
+                    ? new ModuleLoadContext(dependencyFolder).LoadFromAssemblyPath(path)
+                    : AssemblyLoadContext.Default.LoadFromAssemblyPath(path);
                 var contract = typeof(IQuotePluginModule).Assembly.GetName();
                 if (!assembly.GetReferencedAssemblies().Any(a => a.Name == contract.Name && a.Version == contract.Version)) continue;
                 var entry = assembly.GetExportedTypes().SingleOrDefault(t =>
@@ -39,10 +44,11 @@ internal static class InstalledQuotePlugins
                 // Publish registrations only after the entire module initializes.
                 IServiceCollection staged = new ServiceCollection();
                 module.Register(staged);
-                var quotes = staged.Where(service => service.ServiceType == typeof(QuotePlugin)).ToArray();
+                static bool IsExtension(ServiceDescriptor d) => d.ServiceType == typeof(QuotePlugin) || d.ServiceType == typeof(ICodeHighlighter);
+                var quotes = staged.Where(IsExtension).ToArray();
                 if (quotes.Length == 0 || quotes.Any(service => service.IsKeyedService || service.Lifetime != ServiceLifetime.Singleton))
                     throw new InvalidOperationException("Invalid quote registration.");
-                foreach (var service in staged.Where(service => service.ServiceType != typeof(QuotePlugin)))
+                foreach (var service in staged.Where(service => !IsExtension(service)))
                     services.Add(service);
                 modules.Add((id, quotes));
             }
@@ -54,16 +60,16 @@ internal static class InstalledQuotePlugins
         }
     }
 
-    private static IReadOnlyList<QuotePlugin> Resolve(IServiceProvider provider, List<(string Id, ServiceDescriptor[] Quotes)> modules)
+    private static IReadOnlyList<T> Resolve<T>(IServiceProvider provider, List<(string Id, ServiceDescriptor[] Services)> modules) where T : class
     {
-        var plugins = new List<QuotePlugin>();
+        var plugins = new List<T>();
         foreach (var (id, quotes) in modules)
         {
             try
             {
                 // Resolve using the real host provider, including its OS-backed secret store.
                 // One module failing to construct its source must not invalidate the whole list.
-                var resolved = quotes.Select(quote => (QuotePlugin)(quote.ImplementationInstance ??
+                var resolved = quotes.Where(service => service.ServiceType == typeof(T)).Select(quote => (T)(quote.ImplementationInstance ??
                     (quote.ImplementationFactory is { } factory ? factory(provider) :
                         ActivatorUtilities.CreateInstance(provider, quote.ImplementationType!)))).ToArray();
                 if (resolved.Any(plugin => plugin is null)) throw new InvalidOperationException("Missing quote registration.");
@@ -75,6 +81,20 @@ internal static class InstalledQuotePlugins
             }
         }
         return plugins.AsReadOnly();
+    }
+
+    private sealed class ModuleLoadContext(string directory) : AssemblyLoadContext
+    {
+        protected override Assembly? Load(AssemblyName name)
+        {
+            // Contracts and host services are shared, private DLLs stay with the module.
+            if(name.Name is not { } id || id==typeof(IQuotePluginModule).Assembly.GetName().Name ||
+                id.StartsWith("Microsoft.Extensions.",StringComparison.Ordinal) || id.IndexOfAny(Path.GetInvalidFileNameChars())>=0)
+                return null;
+            var candidate=Path.Combine(directory,id+".dll");
+            return File.Exists(candidate) && !IsLink(directory) && !IsLink(candidate) &&
+                AssemblyName.GetAssemblyName(candidate).Name==id ? LoadFromAssemblyPath(candidate) : null;
+        }
     }
 
     private static void Warn(string id) => System.Diagnostics.Trace.TraceWarning("引用プラグイン {0} を読み込めませんでした。", id);
