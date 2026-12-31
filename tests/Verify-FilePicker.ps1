@@ -1597,6 +1597,32 @@ try {
     Select-LiveLine '原文 10 行目' '[source,java]'
     Write-Host 'PASS: selected listing attributes via pointer/keyboard, exact save and reopen.'
 
+    # Inspect the changed excerpt in the live frame before saving or reopening.
+    $liveQuoteFile = Join-Path $fixtures.FullName 'live-quote.adoc'
+    $quoteSource = Join-Path $fixtures.FullName 'LiveReading.cs'
+    $quoteCode = "SKIP-FIRST`r`nSKIP-SECOND`nREAD-THREE`nREAD-FOUR`nREAD-FIVE`nSKIP-LAST`n"
+    $directive = 'include::LiveReading.cs[lines=3..3]'
+    $unsaved = "= Live quote`r`n`r`n[source,csharp]`n----`r`n$directive`n----`r`n`r`nNeighbor"
+    [IO.File]::WriteAllText($quoteSource,$quoteCode,$withBom)
+    [IO.File]::WriteAllText($liveQuoteFile,$unsaved,$withBom)
+    Use-FilePicker $liveQuoteFile
+    Assert-PreviewText @('READ-THREE') @('READ-FOUR','READ-FIVE')
+    Select-LiveLine '原文 5 行目' $directive
+    Send-OwnedMenuKey '{END}{LEFT}{BACKSPACE}5'
+    Select-LiveLine '段落 8 行目' 'Neighbor'
+    Assert-PreviewText @('READ-THREE','READ-FOUR','READ-FIVE') @('SKIP-SECOND','SKIP-LAST','引用元を取得できません')
+    if ([IO.File]::ReadAllText($liveQuoteFile) -cne $unsaved) {throw 'Changing a live quote saved the document.'}
+    $null=Assert-PreviewFillsWindow 'live-quote-before-save' '文書のプレビュー'
+    Open-MenuCommand 'ファイル' '文書を保存'
+    $expectedQuote = $unsaved.Replace('lines=3..3','lines=3..5')
+    $null = Wait-Until -Description 'Only the citation range changed (BOM and mixed EOL)' -Condition {
+        [Convert]::ToBase64String([IO.File]::ReadAllBytes($liveQuoteFile)) -ceq [Convert]::ToBase64String([byte[]]($withBom.GetPreamble()+$withBom.GetBytes($expectedQuote)))
+    }
+    Use-FilePicker $liveQuoteFile
+    Assert-PreviewText @('READ-THREE','READ-FOUR','READ-FIVE','Neighbor') @('SKIP-FIRST','SKIP-LAST')
+    if ([IO.File]::ReadAllText($quoteSource) -cne $quoteCode) {throw 'Quote source changed.'}
+    Write-Host 'PASS: live quote refresh before save, mixed EOL, reopen, unchanged citation source.'
+
     # A hidden attribute and duplicate comments are physical source in the same editor.
     $sourceEdit=Join-Path $fixtures.FullName 'catalog-local-source.adoc'
     $original="= Metadata`r`n:station: East`r`n`r`nLoc: {station}`n`n// Same`r`n`r`n// Same`r`n`r`nEnd"

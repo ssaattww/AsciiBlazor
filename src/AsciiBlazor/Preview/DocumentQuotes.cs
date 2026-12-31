@@ -170,7 +170,8 @@ internal sealed class LiveQuoteReads(string path, IQuoteSource[] sources, LiveQu
     internal sealed record Entry(QuoteRequest Request, DocumentQuotes.PreviewResult Preview, int Bytes, bool Warn);
     private readonly SemaphoreSlim gate = new(1, 1);
     private int externalReads;
-    internal bool MayContainPrivate => externalReads > 0 || entries.Any(e => e.Warn);
+    private Entry? lastRead;
+    internal bool MayContainPrivate => externalReads > 0 || lastRead?.Warn == true || entries.Any(e => e.Warn);
 
     internal async Task<DocumentQuotes.PreviewResult?> ReadAsync(int index, QuoteRequest request, Func<bool> current)
     {
@@ -184,12 +185,14 @@ internal sealed class LiveQuoteReads(string path, IQuoteSource[] sources, LiveQu
             {
                 if (!current()) return null;
                 var available = DocumentQuotes.DocumentLimit - entries.Where((_, i) => i != index).Sum(e => e.Bytes);
-                var existing = entries.FirstOrDefault(e => e.Request == request && e.Preview.Succeeded && e.Bytes <= available);
+                bool Reusable(Entry e) => e.Request == request && e.Preview.Succeeded && e.Bytes <= available;
+                var existing = lastRead is not null && Reusable(lastRead) ? lastRead : entries.FirstOrDefault(Reusable);
                 if (existing is null)
                 {
                     var reader = new DocumentQuotes(path, sources, available);
                     var preview = await reader.ReadPreviewAsync(request);
                     existing = new(request, preview, available - reader.Remaining, reader.RequiresExportWarning);
+                    lastRead = existing;
                 }
                 if (!current()) return null;
                 entries[index] = existing;
