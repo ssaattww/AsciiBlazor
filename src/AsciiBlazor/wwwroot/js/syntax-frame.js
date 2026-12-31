@@ -324,7 +324,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
             // Restore the previous inline token without replacing the newly clicked sibling.
             if(active?.inline && active.block===b)finish(true);
             const cell=event.target.closest('td,th');
-            if(cell){
+            if(cell&&el.contains(cell)){
                 if(cell.closest('table')!==localTable(b))return;
                 const caret=document.caretRangeFromPoint?.(event.clientX,event.clientY);
                 let at=null;if(caret&&cell.contains(caret.startContainer)){
@@ -373,7 +373,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
         el.addEventListener('contextmenu',event=>{
             event.preventDefault();
             const cell=event.target.closest('td,th'),table=event.target.closest('table');
-            if(table){if(table===localTable(b))tableMenu(b,cell,table);return;}
+            if(table&&el.contains(table)){if(table===localTable(b))tableMenu(b,cell,table);return;}
             if (active?.block!==b) {
                 const p=document.caretRangeFromPoint?.(event.clientX,event.clientY);
                 edit(b,p&&el.contains(p.startContainer)?(point(p.startContainer,p.startOffset)?.pos??null):0);

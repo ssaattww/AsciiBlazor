@@ -159,20 +159,21 @@ export function visualMapping(source, live = false) {
         }
         async convert_dlist(n) {
             const html=await super.convert_dlist(n);
-            if (!live || !localList(n) || n.style==='horizontal') return html;
+            if (!live || !localList(n)) return html;
             const tpl=document.createElement('template');tpl.innerHTML=html;
-            const qanda=n.style==='qanda';
-            const root=tpl.content.firstElementChild?.querySelector(qanda?':scope > ol':':scope > dl');
+            const qanda=n.style==='qanda', horizontal=n.style==='horizontal';
+            const root=tpl.content.firstElementChild?.querySelector(horizontal?':scope > table > tbody':qanda?':scope > ol':':scope > dl');
             if (!root)return html;
             const entries=n.getItems();
             let index=0;
             for(const [terms,dd] of entries){
                 const row=root.children[index];
-                const term=qanda?row?.querySelector(':scope > p > em'):row;
-                const desc=qanda?row?.children[terms.length]:root.children[index+terms.length]?.querySelector(':scope > p');
-                index+=qanda?1:terms.length+(dd?1:0);
+                const term=horizontal?row?.cells[0]:qanda?row?.querySelector(':scope > p > em'):row;
+                const desc=horizontal?row?.cells[1]?.querySelector(':scope > p'):qanda?row?.children[terms.length]:root.children[index+terms.length]?.querySelector(':scope > p');
+                index+=qanda||horizontal?1:terms.length+(dd?1:0);
                 if(terms.length!==1 || !dd || !oneText(term) || !oneText(desc))continue;
                 const dt=terms[0], line=dt.sourceLocation?.lineno-1, raw=lines[line];
+                if(horizontal && term.textContent==='\n'+dt.text+'\n')term.firstChild.data=dt.text;
                 if(!raw || dt.sourceLocation?.file || dd.sourceLocation?.file || dd.sourceLocation?.lineno!==line+1 ||
                     !dt.text || !dd.text || term.textContent!==dt.text || desc.textContent!==dd.text ||
                     !raw.startsWith(dt.text) || !raw.endsWith(dd.text))continue;
