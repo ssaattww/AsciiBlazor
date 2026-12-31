@@ -169,11 +169,11 @@ public partial class FilePreview : IAsyncDisposable
             if (controller is null) throw new InvalidOperationException();
             var edits = await controller.InvokeAsync<VisualTextEdit[]>("read");
             var next = syntaxMode ? ElementSyntax.ApplyLive(visualSource, visual, edits) : VisualTextEdits.Apply(visualSource, visual.Slots, edits);
-            if (syntaxMode && edits.Any(e => visual.Slots.Any(s => s.TableRange && s.Line == e.Line)))
+            if (syntaxMode && edits.Any(e => e.TableChecks?.Length > 0 || visual.Slots.Any(s => s.TableRange && s.Line == e.Line)))
             {
                 await using var module = await JS.InvokeAsync<IJSObjectReference>("import", "./js/file-preview.js");
                 if (!await module.InvokeAsync<bool>("verifyTableRanges", edits, visual.Slots))
-                    throw new InvalidDataException("表の開始・終了行と属性を確認してください。別の要素を追加する場合はソース表示を使えます。");
+                    throw new InvalidDataException("表の構造・セル・開始終了行を確認してください。取り消すか、AsciiDoc構文を編集してください。");
             }
             var literals = syntaxMode ? edits.Where(e => e.Operation is null).ToArray() : edits;
             if (literals.Length > 0)

@@ -225,3 +225,30 @@ VerifyLiveList("== Section\n\nAlpha\n\nBeta","* Section\n\nAXta",new VisualTextE
 VerifyLiveList("* Section\n\nAlpha\n\nBeta","Section\n\nAXta",new VisualTextEdit(0,"Section",Operation:"replace"),new VisualTextEdit(2,"AXta",Operation:"replace"),new VisualTextEdit(4,"",Operation:"join"));
 Console.WriteLine("PASS: fourteen adjacent list and selection operations produce independent source blocks.");
 Console.WriteLine("PASS: heading-to-paragraph/list replacement preserves adjacent body and mixed newlines.");
+
+// Opening a read handle before the append begins is a real sharing conflict on
+// Windows. The test driver must wait for the app's completion before reading.
+if (OperatingSystem.IsWindows())
+{
+    var appendPath = Path.Combine(Path.GetTempPath(), $"ascii-append-share-{Guid.NewGuid():N}.adoc");
+    const string originalAppend = "= 選択画面による引用\n";
+    const string suffixAppend = "\n\n[source]\n----\ninclude::Example.cs[lines=7]\n----\n";
+    try
+    {
+        await File.WriteAllTextAsync(appendPath, originalAppend);
+        using (var reader = new FileStream(appendPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            try
+            {
+                await DocumentAppend.SaveAsync(appendPath, originalAppend, suffixAppend);
+                throw new InvalidOperationException("Exclusive append unexpectedly passed an open reader.");
+            }
+            catch (IOException ex) when ((ex.HResult & 0xffff) is 32 or 33) { }
+        }
+        if (File.ReadAllText(appendPath) != originalAppend) throw new InvalidOperationException("Blocked append changed the file.");
+        await DocumentAppend.SaveAsync(appendPath, originalAppend, suffixAppend);
+        if (File.ReadAllText(appendPath) != originalAppend + suffixAppend) throw new InvalidOperationException("Append after the read handle closed failed.");
+        Console.WriteLine("PASS: Windows append sharing conflict preserves original; app append after read handle closes is exact.");
+    }
+    finally { File.Delete(appendPath); }
+}

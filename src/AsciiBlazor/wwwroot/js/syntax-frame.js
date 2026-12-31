@@ -1,5 +1,5 @@
 // Runs inside the opaque preview frame. Only parser-issued source anchors become editable.
-export function syntaxFrame({headerLine, empty}, tableGrid) {
+export function syntaxFrame({headerLine, empty}, tableGrid, tableSignature) {
     const groups = [], undo = [], redo = [], listRegions = [];
     let port, active, helper, lastCaret, composing = false, pointerTransfer = false, nextId = 0, revision = 0;
     const pending = new Map();
@@ -11,6 +11,7 @@ export function syntaxFrame({headerLine, empty}, tableGrid) {
         return groups.filter(g => groupValue(g)!==g.original).map(g => ({
             line:g.line, part:g.part, text:groupValue(g),
             ...(g.tableRange&&g.blocks[0]?.lineMap?{lineMap:g.blocks[0].lineMap}:{}),
+            ...(g.blocks.some(b=>b.tableExpected)?{tableChecks:g.blocks.filter(b=>b.tableExpected).map(b=>({raw:b.raw,expected:b.tableExpected}))}:{}),
             operation:g.tail ? 'end' : !g.blocks.length ? 'join' : g.kind==='code' ? 'code' : g.kind==='image'?(g.blocks.length>1?'image-blocks':'image'):g.kind==='range'?'range':g.literal ? null : 'replace'
         }));
     }
@@ -20,7 +21,7 @@ export function syntaxFrame({headerLine, empty}, tableGrid) {
         b.revision=token;
         if (!port || !b.raw || b.group.literal&&b.group.kind!=='range' || b.raw===b.group.original) return;
         pending.set(b.id,{b,raw:b.raw});
-        port.postMessage({type:'render-block', id:b.id, revision:token, raw:b.raw,imagesDir:b.group.imagesDir});
+        port.postMessage({type:'render-block', id:b.id, revision:token, raw:b.raw,imagesDir:b.group.imagesDir,tableExpected:b.tableExpected});
     }
     const off = () => { if (helper) { helper.remove(); helper=null; } };
     function label(b) {
@@ -42,6 +43,13 @@ export function syntaxFrame({headerLine, empty}, tableGrid) {
         const g=b.group, host=b.el;
         if(g.cell)g.cell.setAttribute('aria-label',b.raw);
         host.replaceChildren();
+        if(b.invalidTable===b.raw&&b.tableExpected){
+            const warning=document.createElement('small');warning.setAttribute('role','status');
+            warning.textContent='入力した記法は表のセルや構造を変更します。取り消すか、AsciiDoc構文を編集してください。';
+            const button=document.createElement('button');button.type='button';button.textContent='AsciiDoc構文を編集';
+            button.onclick=e=>{e.stopPropagation();edit(b,0);};
+            const draft=document.createElement('pre');draft.textContent=b.raw;host.append(warning,button,draft);return;
+        }
         if (g.kind==='range'&&g.sourceOnly){
             const hint=document.createElement('small');hint.textContent=g.regionLabel+'：'+(b.raw.split('\n')[0]||'空行').slice(0,64);host.append(hint);return;
         }
@@ -97,6 +105,7 @@ export function syntaxFrame({headerLine, empty}, tableGrid) {
         const {start,value}=found;
         finish(active?.block===b&&active.cellStart!==undefined);
         if(!cell.isConnected)return false;
+        const expected=b.tableExpected??tableSignature(table);
         const input=document.createElement('textarea');input.className='live-input';input.rows=1;
         input.setAttribute('aria-label',(ri+1)+' 行 '+(ci+1)+' 列のセル');input.value=value;
         const prefix=b.raw.slice(0,start), suffix=b.raw.slice(start+value.length), original=b.raw;
@@ -112,6 +121,7 @@ export function syntaxFrame({headerLine, empty}, tableGrid) {
             }
             accepted=input.value;warning.hidden=true;
             const old=snapshot(b.group);b.raw=prefix+accepted+suffix;
+            b.tableExpected=expected.map((row,r)=>r!==ri?row:{...row,cells:row.cells.map((cell,c)=>c!==ci?cell:{...cell,text:accepted.trim()})});
             if(!composing)record(b.group,old,snapshot(b.group),b.group.blocks.indexOf(b),start);dirty();
         };
         input.addEventListener('beforeinput',e=>{if(!e.isComposing&&(e.inputType==='insertParagraph'||e.inputType==='insertLineBreak'||unsafe(e.data))){e.preventDefault();explain();}});
@@ -199,6 +209,11 @@ export function syntaxFrame({headerLine, empty}, tableGrid) {
         if(next==null)return;
         finish(active?.block===b);off();clearBoundary();
         const old=snapshot(b.group);
+        const expected=structuredClone(b.tableExpected??tableSignature(table));
+        const blank=tag=>({tag,colSpan:1,rowSpan:1,text:'',shape:''});
+        if(axis==='row')expected.splice(index,Number(remove),...(remove?[]:[{section:'TBODY',cells:Array(grid.cols).fill(null).map(()=>blank('TD'))}]));
+        else for(const row of expected)row.cells.splice(index,Number(remove),...(remove?[]:[blank(row.cells[0].tag)]));
+        b.tableExpected=expected;
         if(b.lineMap)b.lineMap=next.lineMap.map(i=>i<0?-1:b.lineMap[i]);
         b.raw=next.raw;
         record(b.group,old,snapshot(b.group),b.group.blocks.indexOf(b),0);
@@ -391,11 +406,13 @@ export function syntaxFrame({headerLine, empty}, tableGrid) {
     function snapshot(g) {
         const values=g.blocks.map(b=>b.raw);
         if(g.tableRange)values.maps=g.blocks.map(b=>b.lineMap);
+        values.tables=g.blocks.map(b=>b.tableExpected);
         return values;
     }
     // A raw edit may change physical lines. Preserve origins of unchanged prefix
     // and suffix lines; changed lines retain their position if the count is stable.
     function setRaw(b,raw){
+        if(raw!==b.raw){b.tableExpected=null;b.invalidTable=null;}
         if(b.lineMap&&raw!==b.raw){
             const old=b.raw.split('\n'),next=raw.split('\n');
             if(old.length!==next.length){
@@ -414,7 +431,7 @@ export function syntaxFrame({headerLine, empty}, tableGrid) {
     function record(g,before,after,index,caret){remember([{g,before,after}],index,caret);}
     function rebuild(g,values){
         for(const b of g.blocks){pending.delete(b.id);b.el.remove();}
-        g.blocks=[];values.forEach((v,i)=>{const b=add(g,v,i);if(values.maps)b.lineMap=values.maps[i];});
+        g.blocks=[];values.forEach((v,i)=>{const b=add(g,v,i);if(values.maps)b.lineMap=values.maps[i];if(values.tables)b.tableExpected=values.tables[i];if(b.tableExpected)paint(b);});
     }
     function history(reverse) {
         const from=reverse?redo:undo,to=reverse?undo:redo,step=from.pop();
@@ -868,6 +885,11 @@ export function syntaxFrame({headerLine, empty}, tableGrid) {
         window.removeEventListener('message',connect);port=e.ports[0];
         port.onmessage=({data,ports})=>{
             if(data?.type==='insert-element'){insertAtCaret(data.kind);return;}
+            if(data?.type==='table-invalid'){
+                const item=pending.get(data.id),b=item?.b;
+                if(b&&b.revision===data.revision&&item.raw===b.raw){pending.delete(b.id);b.invalidTable=b.raw;if(active?.block!==b&&b.el.isConnected)paint(b);}
+                return;
+            }
             if(data?.type==='block-html'){
                 const item=pending.get(data.id), b=item?.b;
                 if(b && b.revision===data.revision && item.raw===b.raw){

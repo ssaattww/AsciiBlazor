@@ -1,5 +1,6 @@
 import { convert } from '../vendor/asciidoctor-4.4.0/index.js';
 import { createQuoteSlots } from './quote-slots.js';
+import { tableSignature } from './table-grid.js';
 import { visualMapping, editableDocument } from './visual-document.js';
 
 // 許可するのは文書の構造だけ。URL、イベント、スタイル等の入力属性はコピーしない。
@@ -139,9 +140,21 @@ export async function verifyVisual(source, edits, previous) {
 
 // The local syntax editor owns one table, not a pair of loose delimiters that
 // could swallow the next table or paragraph. Parse without resolving any assets.
+export function tableMatches(document,expected){
+    const tables=document.querySelectorAll('table');
+    return tables.length===1&&JSON.stringify(tableSignature(tables[0]))===JSON.stringify(expected);
+}
+
 export async function verifyTableRanges(edits,slots){
     const starts=new Set(slots.filter(s=>s.tableRange).map(s=>s.line));
     for(const edit of edits){
+        for(const check of edit.tableChecks??[]){
+            if(!edit.text.includes(check.raw))return false;
+            try{
+                const parsed=new DOMParser().parseFromString(await (await prepareDocument(check.raw)).render([]),'text/html');
+                if(!tableMatches(parsed,check.expected))return false;
+            }catch{return false;}
+        }
         if(!starts.has(edit.line))continue;
         const local=await prepareDocument(edit.text,true,true);
         const owned=local.editable(true).slots;

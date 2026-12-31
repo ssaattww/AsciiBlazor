@@ -1,10 +1,12 @@
 using System.Globalization;
 using System.Text;
+using System.Text.Json;
 
 namespace AsciiBlazor.Preview;
 
 internal sealed record VisualSlot(int Line, string Prefix, string Original, int Part = 0, int Offset = 0, string Kind = "paragraph", int Count = 1, bool TableRange = false);
-internal sealed record VisualTextEdit(int Line, string Text, int Part = 0, string? Operation = null, int[]? LineMap = null);
+internal sealed record VisualTextEdit(int Line, string Text, int Part = 0, string? Operation = null, int[]? LineMap = null, TableCheck[]? TableChecks = null);
+internal sealed record TableCheck(string Raw, JsonElement Expected);
 internal sealed record VisualDocument(string Html, VisualSlot[] Slots, int? HeaderLine, int? BodyStartLine);
 
 internal static class VisualTextEdits

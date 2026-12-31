@@ -70,3 +70,14 @@ export function tableGrid(raw, table) {
     }
     return {rows:rows.length,cols,head,layout,can,change,cellAt};
 }
+
+// Ignore editing decoration and paragraph wrappers in a plain table cell. For
+// the other cells retain the rendered content, nested tags and span geometry.
+export function tableSignature(table) {
+    if(!table)return null;
+    const structure=node=>node.nodeType===3?node.data:[node.tagName,...[...node.childNodes].map(structure)];
+    return [...table.rows].map(row=>({section:row.parentElement.tagName,cells:[...row.cells].map(cell=>({
+        tag:cell.tagName,colSpan:cell.colSpan,rowSpan:cell.rowSpan,text:cell.textContent.trim(),
+        shape:!cell.querySelector(':not(p)')&&cell.querySelectorAll('p').length<=1?'':JSON.stringify(structure(cell))
+    }))}));
+}

@@ -533,15 +533,15 @@ try {
     if ([IO.File]::ReadAllText($pickedDoc) -cne $baseText) { throw 'Selection preview changed the original document.' }
     Use-PickerItem '文書末尾に引用を保存'
     $fixed = "include::https://raw.githubusercontent.com/ssaattww/AsciiBlazor/$known/src/AsciiBlazor/MainPage.xaml.cs[lines=7]"
-    $null = Wait-Until -Description 'Picker saved the selected fixed reference' -Condition {
-        try { ([IO.File]::ReadAllText($pickedDoc)).Contains($fixed) }
-        catch {
-            # The app may still own its exclusive append stream after UIA clicks Save.
-            $cause = $_.Exception.GetBaseException()
-            if ($cause -isnot [IO.IOException] -or ($cause.HResult -band 0xffff) -notin 32, 33) { throw }
-            return $false
-        }
+    # The app opens an exclusive append stream. Wait for its actual completion
+    # notification before reading, so this test does not contend on that file.
+    $result=Wait-Until -Description 'Picker append result' -Condition {
+        if (Find-VisibleName '文書に追記できません。ファイルの場所と書き込み権限を確認してください。') { return 'failure' }
+        if (Find-VisibleName '固定した引用を文書末尾に保存しました。') { return 'success' }
     }
+    if ($result -ne 'success') { throw 'Picker append reported a file write failure.' }
+    $expected=$baseText+[string]::Join([char]10,[string[]]@('','','[source]','----',$fixed,'----',''))
+    if ([IO.File]::ReadAllText($pickedDoc) -cne $expected) { throw 'Picker saved the wrong source or fixed reference.' }
     Use-FilePicker $second
     Assert-PreviewText @('二件目の段落。') @('public MainPage()')
     Use-FilePicker $pickedDoc

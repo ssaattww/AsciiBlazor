@@ -83,6 +83,23 @@ try{
     }
     // A pasted/composed delimiter must never alter the shape or adjacent cells.
     const plain='[cols="1,1"]\n|===\n|Left|Right\n|Other|Same\n|===';
+    for(const syntax of ['x 2+','x 2*','x .2+']){
+        x=await fixture(prefix+plain+tail);t=first(x.d);
+        const candidate=set(t.rows[0].cells[0],syntax);
+        const whileTyping=await x.read();check(!await verifyTableRanges(whileTyping,x.v.slots),'unsafe input could be saved before blur: '+syntax);
+        candidate.blur();
+        await until(()=>x.d.querySelector('[role=status]')?.textContent.includes('表のセルや構造'),'unsafe render not refused: '+syntax);
+        check(tables(x.d).length===1&&tables(x.d)[0].textContent.includes('Same'),'invalid table rendered or neighbor lost');
+        const edits=await x.read();check(!await verifyTableRanges(edits,x.v.slots),'unsafe input could be saved after blur: '+syntax);
+        key(x.d.activeElement,'z',{ctrlKey:true});
+        x.d.activeElement.blur();
+        await until(()=>tables(x.d).length===2,'undo did not recover the original table');check((await x.read()).length===0,'undo retained invalid source');
+        key(x.d.activeElement,'y',{ctrlKey:true});
+        x.d.activeElement.blur();
+        await until(()=>x.d.querySelector('[role=status]')?.textContent.includes('表のセルや構造'),'redo evaded table validation');
+        const draftEdit=(await x.read())[0];check(!await verifyTableRanges([draftEdit],x.v.slots),'redo lost table expectation');
+        x.close();
+    }
     x=await fixture(prefix+plain+tail);t=first(x.d);
     let unsafe=set(t.rows[0].cells[0],'C:'+String.fromCharCode(92));
     check(unsafe.value==='Left','unsafe single backslash accepted');
@@ -111,13 +128,16 @@ try{
     check((await x.read())[0].text.startsWith('[cols="1,1",options="header"]')&&first(x.d).tHead.rows[0].cells[0].textContent==='Same','expanding one column changed existing cells');x.close();
     x=await fixture('[cols="2,1"]\n|===\n|*Bold* |Editable\n|===');t=first(x.d);
     check(!hover(t.rows[0].cells[1],'right'),'weighted columns expose a destructive layout change');
-    set(t.rows[0].cells[1],'Changed');check((await x.read())[0].text.includes('|*Bold* |Changed'),'safe cell blocked by unrelated formatting');
+    set(t.rows[0].cells[1],'Changed');const decorated=await x.read();check(decorated[0].text.includes('|*Bold* |Changed')&&await verifyTableRanges(decorated,x.v.slots),'safe cell blocked by unrelated formatting');
     x.close();
     const span='.結合\n[cols="1,1"]\n|===\n2+|Across\n|L |R\n|===';
     x=await fixture(prefix+span+tail);t=first(x.d);
     check(!hover(t.rows[0].cells[0],'bottom'),'span exposed grid controls');
     items=menu(t.rows[0].cells[0]);check(items.length===1,'ambiguous row/col offered');items[0].click();check(x.d.activeElement.value===span,'complex raw target wrong');
-    check(tables(x.d).length===1,'changing complex table affected independent table');x.close();
+    check(tables(x.d).length===1,'changing complex table affected independent table');
+    const rawSpan=x.d.activeElement;rawSpan.value=span.replace('2+|Across','|Split|Across');rawSpan.dispatchEvent(new InputEvent('input',{bubbles:true}));rawSpan.blur();
+    await until(()=>tables(x.d).length===2&&first(x.d).rows[0].cells.length===2,'intentional local raw structure change blocked');
+    check(await verifyTableRanges(await x.read(),x.v.slots),'intentional raw table structure change rejected on save');x.close();
     x=await fixture('====\n|===\n|Nested |Cell\n|===\n====\n\nTail');
     t=first(x.d);check(t,'nested table missing');check(!menu(t.rows[0].cells[0]).length&&!x.d.querySelector('textarea'),'nested table acquired local table authority');
     t.rows[0].cells[0].click();check(!x.d.querySelector('textarea'),'nested cell opened enclosing source');x.close();
