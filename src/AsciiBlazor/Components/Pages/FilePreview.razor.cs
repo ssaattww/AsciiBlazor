@@ -211,6 +211,14 @@ public partial class FilePreview : IAsyncDisposable
                 var literalSource = syntaxMode ? VisualTextEdits.Apply(visualSource, visual.Slots, literals) : next;
                 if (!await module.InvokeAsync<bool>("verifyVisual", VisualVerification.For(literalSource, visual.Slots, literals)))
                     throw new InvalidDataException("この入力は AsciiDoc の記法として解釈されます。文章に直すか、Esc で戻してソース表示で編集してください。");
+                var tags = ListStructure.ChangedTags(visual.Slots, literals);
+                if (tags.Count > 0)
+                {
+                    var before = await module.InvokeAsync<VisualSlot[]>("listTagSites", visualSource.TrimStart('\uFEFF'));
+                    var after = await module.InvokeAsync<VisualSlot[]>("listTagSites", literalSource.TrimStart('\uFEFF'));
+                    if (!ListStructure.KeepsNeighbors(before, after, tags))
+                        throw new InvalidDataException("この記号に変えると別の項目の所属が変わります。階層をまとめて変更するには Tab または Shift+Tab を使ってください。");
+                }
             }
             buffer.AcceptVisual(next);
             CloseGuard.IsDirty = buffer.IsDirty;

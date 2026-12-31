@@ -51,14 +51,14 @@ try{
     const key=(name,params={})=>(params.ctrlKey?frame.contentDocument.activeElement:field())
         .dispatchEvent(new KeyboardEvent('keydown',{key:name,bubbles:true,cancelable:true,...params}));
     async function edits(){const a=await controller.read();controller.resume();await until(()=>!frame.contentDocument.body.inert);return a;}
-    await mount(initial);await until(()=>field());key('Tab');await until(()=>session===2&&field()?.value==='B');
-    field().setRangeText('X',1,1,'end');field().dispatchEvent(new InputEvent('input',{bubbles:true,data:'X',inputType:'insertText'}));
-    const expect=await edits();if(expect[0]?.text!=='BX')throw Error('B入力');
+    await mount(initial);await until(()=>field());key('Tab');await until(()=>session===2&&field()?.value==='** B');
+    field().setRangeText('X',4,4,'end');field().dispatchEvent(new InputEvent('input',{bubbles:true,data:'X',inputType:'insertText'}));
+    const expect=await edits();if(expect[0]?.text!=='** BX')throw Error('B入力');
     key('z',{ctrlKey:true});if((await edits()).length)throw Error('B取消');
     field()?.blur();await until(()=>!field());
     key('z',{ctrlKey:true});await until(()=>session===3&&field()?.value==='* B');
     if((await edits()).length || source!==initial)throw Error('A取消');
-    key('y',{ctrlKey:true});await until(()=>session===4&&field()?.value==='B');
+    key('y',{ctrlKey:true});await until(()=>session===4&&field()?.value==='** B');
     if((await edits()).length || source!==deep)throw Error('Aやり直し');
     key('y',{ctrlKey:true});await new Promise(r=>setTimeout(r,80));
     if(JSON.stringify(await edits())!==JSON.stringify(expect))throw Error('構造の再表示後に文字編集のRedoが失われた');
@@ -92,7 +92,7 @@ try{
     }
     async function verifySource(expected){
         const values=await edits(), rows=source.split('\n');
-        for(const e of values)rows[e.line]=e.operation===null?rows[e.line].slice(0,rows[e.line].lastIndexOf(' ')+1)+e.text:e.text;
+        for(const e of values)rows[e.line]=e.text;
         if(rows.join('\n')!==expected)throw Error('履歴の段階が異なる: '+JSON.stringify([rows,expected]));
     }
     await remount(initial);
@@ -100,14 +100,14 @@ try{
     const a=frame.contentDocument.querySelector('[data-live-line="0"]');a.focus();a.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
     append('1');
     const b=frame.contentDocument.querySelector('[data-live-line="1"]');b.focus();b.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
-    append('2');stroke('Tab');await until(()=>stage===1&&field()?.value==='B2');
+    append('2');stroke('Tab');await until(()=>stage===1&&field()?.value==='** B2');
     stroke('z',{ctrlKey:true});await until(()=>stage===2&&field()?.value==='* B2');
     await verifySource('* A1\n* B2');
     stroke('z',{ctrlKey:true});await verifySource('* A1\n* B');
     stroke('z',{ctrlKey:true});await verifySource(initial);
     stroke('y',{ctrlKey:true});await verifySource('* A1\n* B');
     stroke('y',{ctrlKey:true});await verifySource('* A1\n* B2');
-    stroke('y',{ctrlKey:true});await until(()=>stage===3&&field()?.value==='B2');await verifySource('* A1\n** B2');
+    stroke('y',{ctrlKey:true});await until(()=>stage===3&&field()?.value==='** B2');await verifySource('* A1\n** B2');
     // The oldest text action falls off the existing 160-entry history limit.
     // Restoring across a structural remount retains the exact same boundary.
     retained=160;nestedSource='* A'+'x'.repeat(161)+'\n** B';stage=0;
@@ -117,13 +117,13 @@ try{
     for(let i=0;i<161;i++)append('x');
     const second=frame.contentDocument.querySelector('[data-live-line="1"]');second.focus();
     second.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
-    stroke('Tab');await until(()=>stage===1&&field()?.value==='B');
+    stroke('Tab');await until(()=>stage===1&&field()?.value==='** B');
     stroke('z',{ctrlKey:true});await until(()=>stage===2&&field()?.value==='* B');
     for(let i=0;i<160;i++)stroke('z',{ctrlKey:true});
     await verifySource('* Ax\n* B');
     for(let i=0;i<160;i++)stroke('y',{ctrlKey:true});
     await verifySource('* A'+'x'.repeat(161)+'\n* B');
-    stroke('y',{ctrlKey:true});await until(()=>stage===3&&field()?.value==='B');await verifySource(nestedSource);
+    stroke('y',{ctrlKey:true});await until(()=>stage===3&&field()?.value==='** B');await verifySource(nestedSource);
     document.querySelector('output').textContent='PASS';
 }catch(e){document.querySelector('output').textContent='FAIL: '+e.message;}
 </script></body></html>

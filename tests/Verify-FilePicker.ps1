@@ -980,7 +980,7 @@ try {
             }
         }
     }
-    function Select-LiveLine([string]$Label,[string]$Expected = '',[switch]$RenderedText) {
+    function Select-LiveLine([string]$Label,[string]$Expected = '',[switch]$RenderedText,[string]$Raw=$Expected) {
         $item=Wait-Until -Description $Label -Condition {
             if ($RenderedText) { Find-PaintedListText $Label $Expected }
             else { Find-RevealedName $Label ([System.Windows.Automation.ControlType]::Group) $true }
@@ -992,7 +992,7 @@ try {
             $input = Find-DialogControl $current ([System.Windows.Automation.AutomationElement]::NameProperty) '要素の AsciiDoc 構文'
             if (!$input -or $input.Current.IsOffscreen -or $input.Current.ControlType -ne [System.Windows.Automation.ControlType]::Edit) { return $false }
             $value=$input.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
-            if ($Expected -and $value -cne $Expected) { return $false }
+            if ($Raw -and $value -cne $Raw) { return $false }
             return $true
         }
     }
@@ -1063,20 +1063,25 @@ try {
     foreach ($case in $cases) {
         $line,$part,$before = $case
         $label = "項目本文 $line 行目 $part 番目"
-        Select-LiveLine $label $before -RenderedText
+        $row=$listLines[$line-1]
+        $delimiter=[regex]::Match($row,'(?::{2,4}|;;)(?=\s)').Value
+        $raw=if($part -eq 2){$before}elseif($delimiter){$before+$delimiter}else{$row}
+        $visible=if($row -match '^\* \[[xX*]\] '){'✓ '+$before}elseif($row -match '^\* \[ \] '){'❏ '+$before}else{$before}
+        Select-LiveLine $label $visible -RenderedText -Raw $raw
         # Focus evidence is the result of real input inside this exact row/part,
         # even across duplicate provider roots. No programmatic value assignment.
-        Send-OwnedMenuKey '{END}X'
-        $null = Wait-Until -Description "Physical input reached $label" -Condition { (Read-ListEditor $label) -ceq ($before+'X') }
+        if($delimiter -and $part -eq 1){Send-OwnedMenuKey ('{END}{LEFT '+$delimiter.Length+'}X')}else{Send-OwnedMenuKey '{END}X'}
+        $after=$raw.Replace($before,$before+'X')
+        $null = Wait-Until -Description "Physical input reached $label" -Condition { (Read-ListEditor $label) -ceq $after }
         Write-Host "PASS: real click, focus and keyboard text in $label."
         if ($line -eq 32) {
-            if ((Read-ListEditor '項目本文 33 行目 1 番目') -ceq 'SameX') { throw 'Wrong sibling accepted the focus check.' }
+            if ((Read-ListEditor '項目本文 33 行目 1 番目') -ceq '*** SameX') { throw 'Wrong sibling accepted the focus check.' }
             Write-Host 'PASS: the same text in the other row fails the row-specific focus check.'
         }
         $listLines[$line-1] = $listLines[$line-1].Replace($before,${before}+'X')
     }
     Send-OwnedMenuKey '^z'
-    Select-LiveLine '項目本文 32 行目 1 番目' 'Same'
+    Select-LiveLine '項目本文 32 行目 1 番目' '** Same'
     Send-OwnedMenuKey '^y'
     Open-MenuCommand 'ファイル' '文書を保存'
     $want = [byte[]]($withBom.GetPreamble() + $withBom.GetBytes((Join-TestList $listLines)))
@@ -1084,8 +1089,8 @@ try {
         [Convert]::ToBase64String([IO.File]::ReadAllBytes($listPath)) -ceq [Convert]::ToBase64String($want)
     }
     Use-FilePicker $listPath
-    Select-LiveLine '項目本文 32 行目 1 番目' 'SameX' -RenderedText
-    Select-LiveLine '項目本文 33 行目 1 番目' 'Same' -RenderedText
+    Select-LiveLine '項目本文 32 行目 1 番目' 'SameX' -RenderedText -Raw '** SameX'
+    Select-LiveLine '項目本文 33 行目 1 番目' 'Same' -RenderedText -Raw '*** Same'
     Write-Host 'PASS: catalog list nesting, numbered/checklist/description/continuation and duplicate labels, undo/redo, exact save and reopen.'
 
     # Structural keys operate on the real rendered item, not an independent source strip.
@@ -1098,11 +1103,11 @@ try {
         $g=Find-RevealedName $Label ([System.Windows.Automation.ControlType]::Group) $true
         if ($g) { return $g.Current.BoundingRectangle.Left }
     }
-    Select-LiveLine $siblingLabel 'Sibling' -RenderedText
+    Select-LiveLine $siblingLabel 'Sibling' -RenderedText -Raw '* Sibling'
     $outerLeft=Get-ListEditorLeft $siblingLabel
     Send-OwnedMenuKey '{TAB}'
     $null=Wait-Until -Description 'Focus retained after indenting Sibling' -Condition {
-        (Read-ListEditor $siblingLabel) -ceq 'Sibling' -and (Get-ListEditorLeft $siblingLabel) -gt ($outerLeft+4)
+        (Read-ListEditor $siblingLabel) -ceq '** Sibling' -and (Get-ListEditorLeft $siblingLabel) -gt ($outerLeft+4)
     }
     Open-MenuCommand 'ファイル' '文書を保存'
     $indented=$structureSource.Replace('* Sibling','** Sibling')
@@ -1111,23 +1116,23 @@ try {
             [Convert]::ToBase64String([byte[]]($withBom.GetPreamble()+$withBom.GetBytes($indented)))
     }
     Use-FilePicker $structurePath
-    Select-LiveLine $siblingLabel 'Sibling' -RenderedText
+    Select-LiveLine $siblingLabel 'Sibling' -RenderedText -Raw '** Sibling'
     $innerLeft=Get-ListEditorLeft $siblingLabel
     Send-OwnedMenuKey '+{TAB}'
     $null=Wait-Until -Description 'Focus retained after outdenting Sibling' -Condition {
-        (Read-ListEditor $siblingLabel) -ceq 'Sibling' -and (Get-ListEditorLeft $siblingLabel) -lt ($innerLeft-4)
+        (Read-ListEditor $siblingLabel) -ceq '* Sibling' -and (Get-ListEditorLeft $siblingLabel) -lt ($innerLeft-4)
     }
     Send-OwnedMenuKey '^z'
     $null=Wait-Until -Description 'Structural undo remounted Sibling editor' -Condition {
-        (Read-ListEditor $siblingLabel) -ceq 'Sibling' -and (Get-ListEditorLeft $siblingLabel) -gt ($outerLeft+4)
+        (Read-ListEditor $siblingLabel) -ceq '** Sibling' -and (Get-ListEditorLeft $siblingLabel) -gt ($outerLeft+4)
     }
     Send-OwnedMenuKey '^y'
     $null=Wait-Until -Description 'Structural redo remounted Sibling editor' -Condition {
-        (Read-ListEditor $siblingLabel) -ceq 'Sibling' -and (Get-ListEditorLeft $siblingLabel) -lt ($innerLeft-4)
+        (Read-ListEditor $siblingLabel) -ceq '* Sibling' -and (Get-ListEditorLeft $siblingLabel) -lt ($innerLeft-4)
     }
     Send-OwnedMenuKey '{END}{ENTER}'
     $null=Wait-Until -Description 'Enter inserted a focused empty item before Last' -Condition {
-        (Read-ListEditor '項目本文 7 行目 1 番目') -ceq '{empty}'
+        (Read-ListEditor '項目本文 7 行目 1 番目') -ceq '* {empty}'
     }
     Send-OwnedMenuKey 'Added'
     Open-MenuCommand 'ファイル' '文書を保存'
@@ -1137,7 +1142,7 @@ try {
             [Convert]::ToBase64String([byte[]]($withBom.GetPreamble()+$withBom.GetBytes($expectedStructure)))
     }
     Use-FilePicker $structurePath
-    Select-LiveLine '項目本文 7 行目 1 番目' 'Added' -RenderedText
+    Select-LiveLine '項目本文 7 行目 1 番目' 'Added' -RenderedText -Raw '* Added'
     $pendingPath=Join-Path $fixtures.FullName 'list-structure-pending.adoc'
     [IO.File]::WriteAllText($pendingPath,"* First`r`n* Last",$withBom)
     Use-FilePicker $pendingPath
@@ -1149,7 +1154,7 @@ try {
     }
     Send-OwnedMenuKey '{TAB}'
     $null=Wait-Until -Description 'Tab indented the unsaved item and retained focus' -Condition {
-        (Read-ListEditor '項目本文 3 行目 1 番目') -ceq '{empty}'
+        (Read-ListEditor '項目本文 3 行目 1 番目') -ceq '** {empty}'
     }
     Send-OwnedMenuKey 'Child'
     Open-MenuCommand 'ファイル' '文書を保存'
@@ -1159,7 +1164,7 @@ try {
             [Convert]::ToBase64String([byte[]]($withBom.GetPreamble()+$withBom.GetBytes($expectedPending)))
     }
     Use-FilePicker $pendingPath
-    Select-LiveLine '項目本文 3 行目 1 番目' 'Child' -RenderedText
+    Select-LiveLine '項目本文 3 行目 1 番目' 'Child' -RenderedText -Raw '** Child'
     Write-Host 'PASS: real Windows list structure: Tab and Shift+Tab, structural undo/redo, Enter insert, exact save and reopen.'
 
     # Enter inserts after the complete attached paragraph.
@@ -1167,10 +1172,10 @@ try {
     $attachedSource="* Start`r`n+`nKept`r`nsecond line`n* Neighbor"
     [IO.File]::WriteAllText($attachedPath,$attachedSource,$withBom)
     Use-FilePicker $attachedPath
-    Select-LiveLine '項目本文 1 行目 1 番目' 'Start' -RenderedText
-    Send-OwnedMenuKey '{HOME}{RIGHT 2}{ENTER}'
+    Select-LiveLine '項目本文 1 行目 1 番目' 'Start' -RenderedText -Raw '* Start'
+    Send-OwnedMenuKey '{HOME}{RIGHT 4}{ENTER}'
     $null=Wait-Until -Description 'Split item opens a sibling after its attached paragraph' -Condition {
-        (Read-ListEditor '項目本文 5 行目 1 番目') -ceq 'art'
+        (Read-ListEditor '項目本文 5 行目 1 番目') -ceq '* art'
     }
     Open-MenuCommand 'ファイル' '文書を保存'
     $expectedAttached="* St`r`n+`nKept`r`nsecond line`n* art`n* Neighbor"
@@ -1179,7 +1184,7 @@ try {
             [Convert]::ToBase64String([byte[]]($withBom.GetPreamble()+$withBom.GetBytes($expectedAttached)))
     }
     Use-FilePicker $attachedPath
-    Select-LiveLine '項目本文 5 行目 1 番目' 'art' -RenderedText
+    Select-LiveLine '項目本文 5 行目 1 番目' 'art' -RenderedText -Raw '* art'
 
     # Two edits before a structural command remain two separate undo steps.
     $separatePath=Join-Path $fixtures.FullName 'list-history-separate.adoc'
@@ -1191,7 +1196,7 @@ try {
     Select-LiveLine '項目 2 行目' '* B'
     Send-OwnedMenuKey '{END}2{TAB}'
     $null=Wait-Until -Description 'Two edits before nesting' -Condition {
-        (Read-ListEditor '項目本文 2 行目 1 番目') -ceq 'B2'
+        (Read-ListEditor '項目本文 2 行目 1 番目') -ceq '** B2'
     }
     Send-OwnedMenuKey '^z'
     $null=Wait-Until -Description 'Undo nesting retains both separate edits' -Condition {
@@ -1215,7 +1220,7 @@ try {
     }
     Send-OwnedMenuKey '^y'
     $null=Wait-Until -Description 'Redo nesting after both edits' -Condition {
-        (Read-ListEditor '項目本文 2 行目 1 番目') -ceq 'B2'
+        (Read-ListEditor '項目本文 2 行目 1 番目') -ceq '** B2'
     }
     Open-MenuCommand 'ファイル' '文書を保存'
     $separateExpected="* A1`r`n** B2"
@@ -1224,33 +1229,33 @@ try {
             [Convert]::ToBase64String([byte[]]($withBom.GetPreamble()+$withBom.GetBytes($separateExpected)))
     }
     Use-FilePicker $separatePath
-    Select-LiveLine '項目本文 2 行目 1 番目' 'B2' -RenderedText
+    Select-LiveLine '項目本文 2 行目 1 番目' 'B2' -RenderedText -Raw '** B2'
 
     # A structural remount must hand the following character edit back to the editor.
     $mixedPath=Join-Path $fixtures.FullName 'mixed-list-history.adoc'
     [IO.File]::WriteAllText($mixedPath,$structureSource,$withBom)
     Use-FilePicker $mixedPath
-    Select-LiveLine $siblingLabel 'Sibling' -RenderedText
+    Select-LiveLine $siblingLabel 'Sibling' -RenderedText -Raw '* Sibling'
     Send-OwnedMenuKey '{TAB}'
     $null=Wait-Until -Description 'Mixed history: indent applied' -Condition {
-        (Read-ListEditor $siblingLabel) -ceq 'Sibling' -and (Get-ListEditorLeft $siblingLabel) -gt ($outerLeft+4)
+        (Read-ListEditor $siblingLabel) -ceq '** Sibling' -and (Get-ListEditorLeft $siblingLabel) -gt ($outerLeft+4)
     }
     Send-OwnedMenuKey '{END}X'
-    $null=Wait-Until -Description 'Mixed history: local text applied' -Condition { (Read-ListEditor $siblingLabel) -ceq 'SiblingX' }
+    $null=Wait-Until -Description 'Mixed history: local text applied' -Condition { (Read-ListEditor $siblingLabel) -ceq '** SiblingX' }
     Send-OwnedMenuKey '^z'
     $null=Wait-Until -Description 'Mixed history: undo text only' -Condition {
-        (Read-ListEditor $siblingLabel) -ceq 'Sibling' -and (Get-ListEditorLeft $siblingLabel) -gt ($outerLeft+4)
+        (Read-ListEditor $siblingLabel) -ceq '** Sibling' -and (Get-ListEditorLeft $siblingLabel) -gt ($outerLeft+4)
     }
     Send-OwnedMenuKey '^z'
     $null=Wait-Until -Description 'Mixed history: undo indent' -Condition {
-        (Read-ListEditor $siblingLabel) -ceq 'Sibling' -and (Get-ListEditorLeft $siblingLabel) -lt ($outerLeft+4)
+        (Read-ListEditor $siblingLabel) -ceq '* Sibling' -and (Get-ListEditorLeft $siblingLabel) -lt ($outerLeft+4)
     }
     Send-OwnedMenuKey '^y'
     $null=Wait-Until -Description 'Mixed history: redo indent only' -Condition {
-        (Read-ListEditor $siblingLabel) -ceq 'Sibling' -and (Get-ListEditorLeft $siblingLabel) -gt ($outerLeft+4)
+        (Read-ListEditor $siblingLabel) -ceq '** Sibling' -and (Get-ListEditorLeft $siblingLabel) -gt ($outerLeft+4)
     }
     Send-OwnedMenuKey '^y'
-    $null=Wait-Until -Description 'Mixed history: redo text in the same item' -Condition { (Read-ListEditor $siblingLabel) -ceq 'SiblingX' }
+    $null=Wait-Until -Description 'Mixed history: redo text in the same item' -Condition { (Read-ListEditor $siblingLabel) -ceq '** SiblingX' }
     Open-MenuCommand 'ファイル' '文書を保存'
     $mixedExpected=$indented.Replace('** Sibling','** SiblingX')
     $null=Wait-Until -Description 'Mixed history: save exactly matches both changes' -Condition {

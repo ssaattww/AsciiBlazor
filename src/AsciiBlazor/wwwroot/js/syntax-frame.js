@@ -57,6 +57,22 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
         }
         if(b.el.parentElement?.tagName==='LI')b.el.parentElement.setAttribute('aria-label',b.el.textContent);
     }
+    // Map the rendered label to its parser-identified physical source segment.
+    function listLabelParts(g,raw){
+        if(g.listPrefix||g.callout){
+            const marker=g.callout?/^<(?:[0-9]+|\.)>[ \t]+/:/^[ \t]*(?:\*+|\.+)[ \t]+(?:\[([xX *])\][ \t]+)?/;
+            const m=raw.match(marker);
+            if(m){
+                const lead=m[1]?(m[1]===' '?'❏ ':'✓ '):'';
+                const body=raw.slice(m[0].length);
+                return {text:lead+(body==='{empty}'?'\u200b':body),offset:m[0].length,lead:lead.length};
+            }
+        }else if(g.termDelimiter){
+            const delimiter=raw.match(/(?::{2,4}|;;)$/)?.[0];
+            if(delimiter)return {text:raw.slice(0,-delimiter.length),offset:0,lead:0};
+        }
+        return {text:raw,offset:0,lead:0};
+    }
     function paintContent(b) {
         const g=b.group, host=b.el;
         if(g.cell)g.cell.setAttribute('aria-label',b.raw);
@@ -97,7 +113,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
         const [,prefix,body]=parts(b.raw);
         const tag=g.literal?'span':prefix?.startsWith('=')?'h'+(prefix.length-1):'p';
         const node=document.createElement(g.kind==='code'?'code':tag);
-        node.textContent=(g.literal?b.raw:body)||'\u200b';
+        node.textContent=(g.kind==='list-text'?listLabelParts(g,b.raw).text:g.literal?b.raw:body)||'\u200b';
         host.append(node);
         if (g.codeFormat) { if (b.coloredRaw===b.raw && typeof b.coloredHtml==='string') node.innerHTML=b.coloredHtml; else requestColor(b); }
         if ((g.kind==='cell'||g.kind==='quote') && (!/^[\p{L}\p{N}（「『(][\p{L}\p{M}\p{N} （）「」『』()、。！？・，．,.!?]*$/u.test(b.raw) || /^\d+\. | $/.test(b.raw))) {
@@ -221,7 +237,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
         input.addEventListener('keydown',e=>{
             if(composing||e.isComposing)return;
             if(e.key==='ContextMenu'||e.shiftKey&&e.key==='F10'){e.preventDefault();showHelper();return;}
-            if(e.key==='Escape'){e.preventDefault();if(helper){off();input.focus();return;}setText(original,0);finish();b.el.focus();}
+            if(e.key==='Escape'){e.preventDefault();if(helper){off();input.focus();return;}finish();b.el.focus();}
             if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();finish();b.el.focus();}
         });
         if(!marker)imageFields(b,input,0,holder);
@@ -389,7 +405,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
     function register(target,tail=false) {
         const original=tail?'':(target.dataset.liveRaw ?? target.dataset.syntaxPrefix+target.textContent);
         const g={line:tail?-1:Number(target.dataset.editLine),part:Number(target.dataset.editPart||0),
-            original,definition:target.dataset.definition==='true',codeFormat:target.dataset.codeFormat ? JSON.parse(target.dataset.codeFormat) : null,listPrefix:target.dataset.listPrefix||null,paragraphRange:target.dataset.paragraphRange==='true',tableRange:target.dataset.tableRange==='true',kind:target.dataset.editKind,beforeMetadata:target.dataset.beforeMetadata==='true',sourceOnly:target.dataset.sourceOnly==='true',regionLabel:target.getAttribute('aria-label')||'',tableContext:tail?tailTableContext:(target.dataset.tableContext?JSON.parse(target.dataset.tableContext):null),imagesDir:target.dataset.imagesDir||'',tail,joinBefore:target.dataset.joinBefore==='true',blocks:[],anchor:document.createComment('source')};
+            original,termDelimiter:target.dataset.termDelimiter,callout:target.dataset.callout==='true',definition:target.dataset.definition==='true',codeFormat:target.dataset.codeFormat ? JSON.parse(target.dataset.codeFormat) : null,listPrefix:target.dataset.listPrefix||null,paragraphRange:target.dataset.paragraphRange==='true',tableRange:target.dataset.tableRange==='true',kind:target.dataset.editKind,beforeMetadata:target.dataset.beforeMetadata==='true',sourceOnly:target.dataset.sourceOnly==='true',regionLabel:target.getAttribute('aria-label')||'',tableContext:tail?tailTableContext:(target.dataset.tableContext?JSON.parse(target.dataset.tableContext):null),imagesDir:target.dataset.imagesDir||'',tail,joinBefore:target.dataset.joinBefore==='true',blocks:[],anchor:document.createComment('source')};
         g.literal=['cell','quote','code','range','list-text','block-text'].includes(g.kind);
         if(g.kind==='cell'){
             // Keep native table rows/cells and their value-based accessible names.
@@ -488,7 +504,6 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
     // A raw edit may change physical lines. Preserve origins of unchanged prefix
     // and suffix lines; changed lines retain their position if the count is stable.
     function setRaw(b,raw){
-        if(b.group.listPrefix&&b.group.blocks.length===1&&b.group.kind==='list-text'&&!raw)raw='{empty}';
         if(active?.block===b&&active.initialState?.raw===raw){restoreBlockState(b,active.initialState);return;}
         if(raw!==b.raw){b.tableExpected=null;b.invalidTable=null;}
         if(b.lineMap&&raw!==b.raw){
@@ -563,8 +578,11 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
         layoutLists();edit(left.group.blocks[i],start+text.length);dirty();return true;
     }
     function rawOffset(b,offset) {
-        // list-text already excludes the marker; its first characters are authored text.
-        if(['block-text','list-text'].includes(b.group.kind))return b.raw===b.el.textContent?offset:null;
+        if(b.group.kind==='list-text'){
+            const field=listLabelParts(b.group,b.raw);
+            return b.el.textContent===field.text?field.offset+Math.max(0,offset-field.lead):null;
+        }
+        if(b.group.kind==='block-text')return b.raw===b.el.textContent?offset:null;
         const visible=b.el.textContent.replaceAll('\u200b',''), prefix=parts(b.raw)[1]?.length||0, src=b.raw.slice(prefix);
         if(src===visible)return prefix+offset;
         const projected=inlineProjection(b);
@@ -654,8 +672,8 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
             event.key==='Enter'&&!event.shiftKey&&g.kind==='list-text'?'enter':null;
         if(!action)return false;
         const literal=g.kind==='list-text'&&g.listPrefix;
-        const prefix=literal?'':(!g.literal&&!g.tail?input.value.match(/^[*.]+[ \t]+(?:\[[xX *]\][ \t]+)?/)?.[0]:null);
-        if(prefix===null||(!literal&&!prefix)||input.value.includes('\n'))return false;
+        const prefix=(literal||!g.literal&&!g.tail)?input.value.match(/^[ \t]*(?:\*+|\.+)[ \t]+(?:\[[xX *]\][ \t]+)?/)?.[0]:null;
+        if(!prefix||input.value.includes('\n'))return false;
         const text=input.value.slice(prefix.length), empty=text==='{empty}'||text==='';
         const start=empty?0:Math.max(0,input.selectionStart-prefix.length);
         const end=empty?0:Math.max(0,input.selectionEnd-prefix.length);
@@ -716,11 +734,17 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
         }
         input.addEventListener('blur',depart);
         input.addEventListener('keydown',e=>{
-            if (composing || e.isComposing || e.keyCode===229 || input.readOnly) return;
+            if (composing || e.isComposing || e.keyCode===229) return;
+            if(e.key==='Escape'){
+                e.preventDefault();
+                if(helper){off();input.focus();return;}
+                // Table raw editing has its own invalid-draft recovery contract.
+                if(b.group.tableRange||b.tableExpected)setText(active.initial,0);
+                finish();b.el.focus();return;
+            }
+            if(input.readOnly)return;
             if(listCommand(b,input,e))return;
             if (e.key==='ContextMenu'||(e.shiftKey&&e.key==='F10')) {e.preventDefault();showHelper();return;}
-            if (e.key==='Escape') {e.preventDefault();if(helper){off();input.focus();return;}
-                setText(active.initial,0);finish();b.el.focus();return;}
             if ((e.ctrlKey||e.metaKey)&&/^[0-6]$/.test(e.key)&&!b.group.literal){
                 e.preventDefault();changeKind(e.key==='0'?'':'='.repeat(Number(e.key))+' ');return;
             }
@@ -1063,7 +1087,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
                 }
                 const f=data.focus, g=groups.find(g=>g.line===f.line&&(g.listPrefix||g.kind==='paragraph'&&g.original==='{empty}'));
                 const b=g?.blocks[0];if(!b)return;
-                const prefix=g.kind==='item'?g.listPrefix.length:0;
+                const prefix=g.listPrefix?.length??0;
                 b.el.scrollIntoView({block:'nearest'});
                 edit(b,prefix+f.offset);
                 if(f.selectAll&&active?.block===b)active.input.setSelectionRange(prefix,active.input.value.length);

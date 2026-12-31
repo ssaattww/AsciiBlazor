@@ -35,7 +35,7 @@ try {
         check(child?.listMarker==='**'&&child.listParentLine===0,'child parser identity');
         x.focus(3);
         for(const [key,opts,action] of [['Tab',{},'indent'],['Tab',{shiftKey:true},'outdent'],['Enter',{},'enter']]){
-            x.input().setSelectionRange(1,1);x.key(key,opts);
+            x.input().setSelectionRange(3,3);x.key(key,opts);
             await until(()=>x.calls.some(call=>call[0]==='EditLiveList'&&call[4]===action),'list key did not reach the C# boundary: '+action);
             const call=x.calls.find(call=>call[0]==='EditLiveList'&&call[4]===action);
             check(call[2]===3&&call[3]===1&&call[5]===1&&call[6]===1,'wrong list position or caret: '+action);
@@ -44,11 +44,11 @@ try {
         x.ctrl.close();x.f.remove();
         const empty=await fixture('* Parent\n** Child\n* {empty}\n* Last');
         const slot=empty.slots.find(s=>s.line===2&&s.listPrefix);
-        check(slot?.original==='{empty}'&&slot.listMarker==='*'&&slot.listParentLine===null,'Asciidoctor empty item lost its physical marker');
+        check(slot?.original==='* {empty}'&&slot.listMarker==='*'&&slot.listParentLine===null,'Asciidoctor empty item lost its physical marker');
         await empty.ctrl.focusListItem({line:2,offset:0,selectAll:true});
-        await until(()=>empty.input()?.value==='{empty}','new empty item did not receive focus');
-        check(empty.input().selectionStart===0&&empty.input().selectionEnd===7,'empty item cannot be replaced by first input');
-        empty.type('New');check((await empty.read())[0]?.text==='New','new item label did not accept typing');
+        await until(()=>empty.input()?.value==='* {empty}','new empty item did not receive focus');
+        check(empty.input().selectionStart===2&&empty.input().selectionEnd===9,'empty item cannot be replaced by first input');
+        empty.type('New');check((await empty.read())[0]?.text==='* New','new item label did not accept typing');
         empty.ctrl.close();empty.f.remove();
         const pending=await fixture('* First\n* Last');
         pending.focus(0);pending.input().setSelectionRange(pending.input().value.length,pending.input().value.length);
@@ -98,7 +98,7 @@ try {
             const range=x.d.createRange();range.setStart(n,1);range.collapse(true);
             const rect=range.getBoundingClientRect();
             n.parentElement.dispatchEvent(new MouseEvent('click',{bubbles:true,clientX:rect.x+.1,clientY:rect.y+rect.height/2}));
-            check(x.input()?.value===text && x.input().selectionStart===1 && !x.input().readOnly,'list label starting in markup lost caret: '+text);
+            check(x.input()?.value==='** '+text && x.input().selectionStart===4 && !x.input().readOnly,'list label starting in markup lost caret: '+text);
             x.key('Escape');
         }
         x.ctrl.close();x.f.remove();

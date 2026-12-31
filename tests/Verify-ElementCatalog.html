@@ -67,7 +67,7 @@ try{
         for(const [i,host] of hosts.entries()){
             host.firstElementChild.click();
             const input=host.querySelector('textarea');
-            if(input?.value!==labels[i])throw Error('水平リストの表示をクリックして編集できない: '+line+':'+i);
+            if(input?.value!==(i?labels[i]:labels[i]+'::'))throw Error('水平リストの表示をクリックして編集できない: '+line+':'+i);
             key(input,'Escape');
         }
     }
@@ -165,7 +165,7 @@ try{
         await readEdits();
     }
     // This is the pre-save check the real FilePreview host uses for literal edits.
-    const listEdits=[{line:57,part:1,text:'レンズを確認する'},{line:69,part:1,text:'室温'},{line:69,part:2,text:'摂氏で測る'},{line:273,part:1,text:'方角'},{line:274,part:2,text:'十歩'}];
+    const listEdits=[{line:57,part:1,text:'** レンズを確認する'},{line:69,part:1,text:'室温::'},{line:69,part:2,text:'摂氏で測る'},{line:273,part:1,text:'方角::'},{line:274,part:2,text:'十歩'}];
     const candidate=source.replace('** レンズを拭く','** レンズを確認する').replace('温度:: 摂氏で記録します。','室温:: 摂氏で測る').replace('方向:: 東','方角:: 東').replace('距離:: 五歩','距離:: 十歩');
     if(!await verifyVisual(candidate,listEdits,again.slots))throw Error('保存直前の再解析が入れ子・用語・説明を拒否');
     if(await verifyVisual(candidate.replace('室温:: 摂氏で測る','室温 摂氏で測る'),listEdits,again.slots))throw Error('用語の区切り消失を受理');

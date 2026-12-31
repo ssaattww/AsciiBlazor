@@ -158,6 +158,7 @@ export async function prepareDocument(source, visual = false, live = false, imag
     return {
         editable: (syntax = false) => editableDocument(clean, css, policy, mapping, syntax),
         listItems: () => mapping.listItems(),
+        listTagSites: () => mapping.listTagSites(),
         imageTargets: () => images.map(image => image.target),
         quoteTargets: () => quotes.requests,
         codeListings(quoteResults, quoteHints=[]) {
@@ -214,7 +215,10 @@ export async function verifyVisual({source, live, checks, units}) {
     const after = new Map(slots.map(slot => [key(slot), slot]));
     return checks.every(check => {
         const slot = after.get(key(check));
-        return slot && slot.original === check.text && slot.prefix === check.prefix && slot.kind === check.kind;
+        if(slot && slot.original===check.text && slot.prefix===check.prefix && slot.kind===check.kind)return true;
+        // Removing a checkbox may turn the entire list into the plain editor.
+        const plain=check.kind==='list-text'&&check.part===1&&after.get(check.line+':0');
+        return !!plain&&plain.kind==='item'&&plain.prefix+plain.original===check.text;
     });
 }
 
@@ -222,6 +226,12 @@ export async function verifyVisual({source, live, checks, units}) {
 export async function listStructureSlots(source) {
     const doc=await prepareDocument(source,true,true);
     return doc.listItems().sort((a,b)=>a.line-b.line);
+}
+
+// One parser snapshot per source. The C# host compares ownership, including
+// siblings and labels without editable slots.
+export async function listTagSites(source){
+    return (await prepareDocument(source,true,true)).listTagSites();
 }
 
 // The local syntax editor owns one table, not a pair of loose delimiters that
