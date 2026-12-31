@@ -1,4 +1,4 @@
-param([Parameter(Mandatory)][string]$BuildDirectory)
+﻿param([Parameter(Mandatory)][string]$BuildDirectory)
 $ErrorActionPreference = 'Stop'
 $build = (Resolve-Path $BuildDirectory).Path
 $artifactDirectory = Split-Path -Parent $build
