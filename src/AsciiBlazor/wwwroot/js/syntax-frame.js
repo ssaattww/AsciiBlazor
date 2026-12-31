@@ -524,7 +524,9 @@ export function syntaxFrame({headerLine, empty}) {
     // Hold the old layout for any button, until the activation is handled or the
     // gesture ends. Keyboard focus and leaving the window need no such hold.
     document.addEventListener('pointerdown',e=>{
-        pointerTransfer=active&&!active.block.el.contains(e.target)?{}:false;
+        // Focusing a second control inside the same block also blurs the first.
+        // Keep its form alive until pointer activation has reached the destination.
+        pointerTransfer=active&&document.activeElement!==e.target?{}:false;
     },true);
     function releasePointer(){
         pointerTransfer=false;

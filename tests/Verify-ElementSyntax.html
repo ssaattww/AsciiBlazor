@@ -38,6 +38,11 @@ try {
         function field(label,v){
             const el=box.querySelector('[aria-label="'+label+'"]');el.focus();el.value=v;el.dispatchEvent(new Event('input',{bubbles:true}));
         }
+        const dest=box.querySelector('[aria-label="参照先"]');
+        dest.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,button:0}));
+        x.input().blur();await Promise.resolve();
+        check(dest.isConnected,'image form removed while pointer moved from source to field');
+        dest.focus();dest.dispatchEvent(new PointerEvent('pointerup',{bubbles:true,button:0}));dest.click();
         field('参照先','b.svg');field('代替テキスト','改訂窓');field('表示幅','80');field('表示高さ','40');
         box.querySelector('[aria-label="表示高さ"]').blur();
         await until(()=>x.at(4).querySelector('img')?.alt==='改訂窓'&&x.at(4).querySelector('img').width===80,'image repaint');

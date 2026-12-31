@@ -920,6 +920,26 @@ try {
     Assert-PreviewText @('Catalog','Left','Right','Neighbor','セル1・1','セル2・2') @('LeftRight')
     Write-Host 'PASS: Windows app edited local image, inserted table at a caret, saved exact source and opened it again.'
 
+    # A hidden attribute and duplicate comments are physical source in the same editor.
+    $sourceEdit=Join-Path $fixtures.FullName 'catalog-local-source.adoc'
+    $original="= Metadata`r`n:station: East`r`n`r`nLoc: {station}`n`n// Same`r`n`r`n// Same`r`n`r`nEnd"
+    [IO.File]::WriteAllText($sourceEdit,$original,$withBom)
+    Use-FilePicker $sourceEdit
+    Select-LiveLine '原文 2 行目' ':station: East'
+    Send-OwnedMenuKey '{END}{BACKSPACE 4}West'
+    Select-LiveLine '原文 8 行目' '// Same'
+    Send-OwnedMenuKey '{END}{BACKSPACE 4}Later'
+    Open-MenuCommand 'ファイル' '文書を保存'
+    $newSource=$original.Replace(':station: East',':station: West').Replace("// Same`r`n`r`nEnd","// Later`r`n`r`nEnd")
+    $null=Wait-Until -Description 'Exact source regions, BOM and line endings' -Condition {
+        [Convert]::ToBase64String([IO.File]::ReadAllBytes($sourceEdit)) -ceq
+        [Convert]::ToBase64String([byte[]]($withBom.GetPreamble()+$withBom.GetBytes($newSource)))
+    }
+    Use-FilePicker $sourceEdit
+    Open-MenuCommand '表示' '文書のプレビュー'
+    Assert-PreviewText @('Loc: West','End') @('// Later',':station: West')
+    Write-Host 'PASS: edited hidden metadata and one duplicate comment; reopened attribute resolved.'
+
     foreach ($kind in @('paragraph','list')) {
         $boundaryPath = Join-Path $fixtures.FullName "syntax-boundary-$kind.adoc"
         $boundaryOriginal = "= Title`r`n`r`n== Section`nBody"
