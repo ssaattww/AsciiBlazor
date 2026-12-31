@@ -36,11 +36,12 @@ function tableSlots(table, lines, allowed) {
 }
 
 // A marker exists only during this conversion. Static HTML and pasted markup cannot grant an edit slot.
-export function visualMapping(source, live = false) {
+export function visualMapping(source, live = false, quoteLine = ()=>undefined) {
     const lines = source.split(/\r\n|\r|\n/);
     const structure = { headerLine: null, bodyStartLine: 0, empty: source.trim() === '' };
     const key = 'data-ab-' + crypto.randomUUID();
-    const slots = new Map(), anchors = new Map(), anchorNodes = new Map();
+    const slots = new Map(), anchors = new Map(), anchorNodes = new Map(), listItems = [];
+    let completeListStructure = true;
     const anchorKey=key+'-block';
     const allowed = /^[\p{L}\p{N}（「『(][\p{L}\p{M}\p{N} （）「」『』()、。！？・，．,.!?]*$/u;
     function local(node) {
@@ -62,10 +63,11 @@ export function visualMapping(source, live = false) {
         return node?.childNodes.length===1 && node.firstChild.nodeType===Node.TEXT_NODE;
     }
     // Preserve the renderer's <dt>, <em>, <p> and checkbox glyph around the editable span.
-    function listLabel(target,line,part,offset,original,lead='') {
-        if (!oneText(target) || !original || target.textContent!==lead+original ||
+    function listLabel(target,line,part,offset,original,lead='',structure=null) {
+        const empty=structure&&original==='{empty}'&&target?.textContent===lead;
+        if ((!oneText(target)&&!empty) || !original || !empty&&target.textContent!==lead+original ||
             lines[line]?.slice(offset,offset+original.length)!==original) return false;
-        target.setAttribute(key,register({line,part,offset,original,prefix:'',kind:'list-text',lead}));
+        target.setAttribute(key,register({line,part,offset,original,prefix:'',kind:'list-text',lead,...structure}));
         return true;
     }
     // AbstractBlock.convert has replayed the document's attributes for this
@@ -98,14 +100,32 @@ export function visualMapping(source, live = false) {
         if (live && node.getAttribute) {slots.get(id).imagesDir=node.document.getAttribute('imagesdir','');slots.get(id).tableContext=context??tableContext(node);}
         return html.replace(tag, match => match + ' ' + key + '="' + id + '"');
     }
+    // The converter chooses the body element; a match must agree at its original
+    // physical line as well. In particular an admonition's generated label is
+    // not a second editable copy of its source, even when its text is identical.
+    function mapLiteralBody(html,n){
+        const line=n.sourceLocation.lineno-1, raw=lines[line];
+        if(typeof raw!=='string'||n.lines?.length!==1)return html;
+        const body=n.lines[0];let select,prefix;
+        if(n.context==='admonition'){select='td.content';prefix=raw.match(/^(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION):[ \t]+/)?.[0];}
+        else if(n.context==='literal'){select='pre';prefix=raw.match(/^[ \t]+/)?.[0];}
+        else if(n.context==='open'&&n.style==='abstract'){select='blockquote';prefix='';}
+        if(!select||prefix===undefined||!body||raw!==prefix+body)return html;
+        const tpl=document.createElement('template');tpl.innerHTML=html;
+        const target=tpl.content.querySelector(select);
+        if(!oneText(target)||![body,'\n'+body+'\n'].includes(target.textContent))return html;
+        const span=document.createElement('span');span.textContent=body;
+        span.setAttribute(key,register({line,count:1,part:1,offset:prefix.length,prefix:'',original:body,kind:'block-text'}));
+        target.replaceChildren(span);return tpl.innerHTML;
+    }
     class MappedHtml extends Html5Converter {
         convert(node,transform=null,options=null) {
             const html=super.convert(node,transform,options);
             if(!live||transform && transform!==node.nodeName||!local(node)||!node.sourceLocation
-                ||!['admonition','audio','colist','dlist','example','floating_title','image','listing','literal','stem','olist','open','paragraph','pass','quote','sidebar','table','thematic_break','ulist','verse','video','page_break'].includes(node.context))return html;
+                ||!['admonition','audio','colist','dlist','example','floating_title','image','listing','literal','stem','toc','olist','open','paragraph','pass','quote','sidebar','table','thematic_break','ulist','verse','video','page_break'].includes(node.context))return html;
             const id=anchors.size;
             anchors.set(id,{line:node.sourceLocation.lineno-1,context:node.context});
-            return Promise.resolve(html).then(value=>value?.replace(/^<[a-z][a-z0-9]*\b/i,m=>m+' '+anchorKey+'="'+id+'"'));
+            return Promise.resolve(html).then(value=>mapLiteralBody(value,node)?.replace(/^<[a-z][a-z0-9]*\b/i,m=>m+' '+anchorKey+'="'+id+'"'));
         }
         async convert_embedded(n) {
             if (n.hasHeader()) {
@@ -122,6 +142,10 @@ export function visualMapping(source, live = false) {
             if(live)structure.tailTableContext=tableContext(n);
             return n.hasHeader() ? mark(html, /^<h1\b/, n.header?.sourceLocation?.lineno - 1, true, n,context) : html;
         }
+        async convert_floating_title(n) {
+            const html=await super.convert_floating_title(n);
+            return live?mark(html, /<h[1-6]\b/, n.sourceLocation?.lineno-1, true, n) : html;
+        }
         async convert_section(n) {
             const context=live?tableContext(n):null;
             return mark(await super.convert_section(n), /<h[1-6]\b/, n.sourceLocation?.lineno - 1, true, n,context);
@@ -132,39 +156,81 @@ export function visualMapping(source, live = false) {
             if (!live || !localList(n)) return html;
             const tpl=document.createElement('template');tpl.innerHTML=html;
             const list=tpl.content.firstElementChild?.querySelector(':scope > ol, :scope > ul'), parsed=n.getItems();
-            if (!list || list.children.length!==parsed.length) return html;
+            const aligned=!!list&&list.children.length===parsed.length;
             // Keep the original split/join interaction only for a whole plain top-level list.
-            const simple=local(n) && !n.hasTitle() && !n.hasOption('checklist') &&
+            const simple=aligned && local(n) && !n.hasTitle() && !n.hasOption('checklist') &&
                 parsed.every((it,i)=>!it.hasBlocks() && !it.sourceLocation?.file &&
                     ['*','.'].includes(it.marker) && oneText(list.children[i].firstElementChild) &&
                     list.children[i].firstElementChild.textContent===it.text &&
                     lines[it.sourceLocation?.lineno-1]?.match(/^(?:\*|\.) +/u)?.[0]+it.text===lines[it.sourceLocation?.lineno-1]);
             parsed.forEach((it,i)=>{
-                const line=it.sourceLocation?.lineno-1, raw=lines[line], label=list.children[i].firstElementChild;
-                if (!raw || !it.marker || it.sourceLocation?.file || label?.tagName!=='P')return;
+                const line=it.sourceLocation?.lineno-1, raw=lines[line], label=aligned?list.children[i].firstElementChild:null;
+                if (!raw || !it.marker || it.sourceLocation?.file){completeListStructure=false;return;}
                 const m=raw.match(/^(\s*)(\S+)([ \t]+)(?:\[([xX *])\]([ \t]+))?/u);
-                if (!m || m[2]!==it.marker || raw.slice(m[0].length)!==it.text)return;
-                if (simple)label.setAttribute(key,register({line,prefix:m[0],original:it.text,kind:'item',part:0,offset:0,tableContext:context}));
-                else listLabel(label,line,1,m[0].length,it.text,m[4]?(it.hasAttribute('checked')?'✓ ':'❏ '):'');
+                if (!m || m[2]!==it.marker||!/^([*]+|[.]+)$/.test(it.marker)){completeListStructure=false;return;}
+                const authored=raw.slice(m[0].length);
+                // Formatted text is still a physical label, even without an editor.
+                // A multiline or transformed label cannot establish its complete extent.
+                const substitutions=it.subs;
+                let rawLabel;
+                // Asciidoctor ListItem#getText returns its raw value while substitutions are disabled.
+                try{it.subs=[];rawLabel=it.getText();}finally{it.subs=substitutions;}
+                if(authored!==rawLabel&&!(authored==='{empty}'&&rawLabel===''))completeListStructure=false;
+                let root=n;
+                while(root.parent?.context==='list_item'&&['ulist','olist'].includes(root.parent.parent?.context))root=root.parent.parent;
+                const attachments=it.getBlocks().filter(child=>!['ulist','olist'].includes(child.context));
+                let through=line;
+                // Authorize a physical extent only when every attachment is a
+                // parser-owned paragraph immediately after a literal continuation.
+                const proven=attachments.every(child=>{
+                    const first=child.sourceLocation?.lineno-1;
+                    if(child.context!=='paragraph'||child.sourceLocation?.file||first!==through+2||
+                        lines[through+1]!=='+'||!child.lines?.length||
+                        !child.lines.every((value,j)=>value===lines[first+j]))return false;
+                    through=first+child.lines.length-1;return true;
+                });
+                const structure={listPrefix:m[0],listMarker:it.marker,listRootLine:root.sourceLocation?.lineno-1,
+                    listParentLine:n.parent?.context==='list_item'&&['ulist','olist'].includes(n.parent.parent?.context)?n.parent.sourceLocation?.lineno-1:null,
+                    listOwnerLine:root.parent?.context==='list_item'?root.parent.sourceLocation?.lineno-1:null,
+                    listHasContinuation:attachments.length>0,listAttachedThrough:attachments.length&&proven?through:null};
+                listItems.push({line,prefix:'',original:authored,...structure});
+                if(!label||label.tagName!=='P')return;
+                if(authored!==it.text&&!(authored==='{empty}'&&it.text===''))return;
+                if (simple)label.setAttribute(key,register({line,prefix:m[0],original:it.text,kind:'item',part:0,offset:0,tableContext:context,...structure}));
+                else listLabel(label,line,1,m[0].length,authored,m[4]?(it.hasAttribute('checked')?'✓ ':'❏ '):'',structure);
+            });
+            return tpl.innerHTML;
+        }
+        async convert_colist(n) {
+            const html=await super.convert_colist(n);
+            if(!live||!local(n))return html;
+            const tpl=document.createElement('template');tpl.innerHTML=html;
+            const labels=tpl.content.querySelectorAll('ol > li > p'),items=n.getItems();
+            if(labels.length!==items.length)return html;
+            items.forEach((item,i)=>{
+                const line=item.sourceLocation?.lineno-1,raw=lines[line],prefix=raw?.match(/^<(?:[0-9]+|\.)>[ \t]+/)?.[0];
+                if(!item.sourceLocation?.file&&prefix&&raw===prefix+item.text)
+                    listLabel(labels[i],line,1,prefix.length,item.text);
             });
             return tpl.innerHTML;
         }
         async convert_dlist(n) {
             const html=await super.convert_dlist(n);
-            if (!live || !localList(n) || n.style==='horizontal') return html;
+            if (!live || !localList(n)) return html;
             const tpl=document.createElement('template');tpl.innerHTML=html;
-            const qanda=n.style==='qanda';
-            const root=tpl.content.firstElementChild?.querySelector(qanda?':scope > ol':':scope > dl');
+            const qanda=n.style==='qanda', horizontal=n.style==='horizontal';
+            const root=tpl.content.firstElementChild?.querySelector(horizontal?':scope > table > tbody':qanda?':scope > ol':':scope > dl');
             if (!root)return html;
             const entries=n.getItems();
             let index=0;
             for(const [terms,dd] of entries){
                 const row=root.children[index];
-                const term=qanda?row?.querySelector(':scope > p > em'):row;
-                const desc=qanda?row?.children[terms.length]:root.children[index+terms.length]?.querySelector(':scope > p');
-                index+=qanda?1:terms.length+(dd?1:0);
+                const term=horizontal?row?.cells[0]:qanda?row?.querySelector(':scope > p > em'):row;
+                const desc=horizontal?row?.cells[1]?.querySelector(':scope > p'):qanda?row?.children[terms.length]:root.children[index+terms.length]?.querySelector(':scope > p');
+                index+=qanda||horizontal?1:terms.length+(dd?1:0);
                 if(terms.length!==1 || !dd || !oneText(term) || !oneText(desc))continue;
                 const dt=terms[0], line=dt.sourceLocation?.lineno-1, raw=lines[line];
+                if(horizontal && term.textContent==='\n'+dt.text+'\n')term.firstChild.data=dt.text;
                 if(!raw || dt.sourceLocation?.file || dd.sourceLocation?.file || dd.sourceLocation?.lineno!==line+1 ||
                     !dt.text || !dd.text || term.textContent!==dt.text || desc.textContent!==dd.text ||
                     !raw.startsWith(dt.text) || !raw.endsWith(dd.text))continue;
@@ -185,6 +251,14 @@ export function visualMapping(source, live = false) {
         }
         async convert_listing(n) {
             const html=await super.convert_listing(n);
+            const line=live&&n.lines?.length===1?quoteLine(n.lines[0]):undefined;
+            if(line!==undefined && /^include::[^\n]+\[.*\]$/.test(lines[line]||'')&&
+                lines[line-1]==='----'&&lines[line+1]==='----'){
+                // Bind the read-only excerpt to the local directive only. Never
+                // expose the fetched code as writable text from this file.
+                const id=register({line,count:1,part:0,offset:0,prefix:'',original:lines[line],kind:'range',definition:true});
+                return html.replace(/<pre\b/,m=>m+' '+key+'="'+id+'"');
+            }
             if(!live || !local(n))return html;
             const open=n.sourceLocation?.lineno-1;
             if(lines[open]!=='----')return html;
@@ -240,14 +314,34 @@ export function visualMapping(source, live = false) {
                 const tpl=document.createElement('template');tpl.innerHTML=html;
                 if(lines[line]===n.lines[0] && listLabel(tpl.content.querySelector('p'),line,1,0,lines[line]))return tpl.innerHTML;
             }
-            return n.lines?.length === 1 && !n.hasTitle()
-                ? mark(html, /<p\b/, n.sourceLocation?.lineno - 1, false, n,context) : html;
+            let line=n.sourceLocation?.lineno-1;
+            // A condition can leave the cursor on its closing directive. Accept
+            // the preceding body only if BOTH delimiters and ALL physical lines agree.
+            const bodyStart=line-(n.lines?.length??0);
+            if(live&&local(n)&&/^endif::[^[]*\[\]$/.test(lines[line]||'')&&
+                /^(?:ifdef|ifndef|ifeval)::/.test(lines[bodyStart-1]||'')&&n.lines?.length&&
+                n.lines.every((body,i)=>body===lines[bodyStart+i]))line=bodyStart;
+            if(live && local(n) && !n.hasTitle() && n.lines?.length>1 &&
+                n.lines.every((value,i)=>lines[line+i]===value)){
+                // Asciidoctor supplies the block start and physical lines. Bind the entire
+                // paragraph to those exact lines instead of displaying a separate source strip.
+                const id=register({line,part:0,offset:0,prefix:'',kind:'range',count:n.lines.length,
+                    original:n.lines.join('\n'),paragraphRange:true,tableContext:context,imagesDir:n.document.getAttribute('imagesdir','')});
+                return html.replace(/<p\b/,match=>match+' '+key+'="'+id+'"');
+            }
+            return n.lines?.length === 1 && (live||!n.hasTitle())
+                ? mark(html, /<p\b/, line, false, n,context) : html;
         }
     }
     const nodes = new Map(), resolvedImages = new WeakMap();
     const codeLanguages=new WeakMap();
     return {
         converter: MappedHtml, structure,
+        listItems(){
+            if(!completeListStructure||new Set(listItems.map(item=>item.line)).size!==listItems.length)
+                throw Error('リストの原文と全項目の対応を特定できません。');
+            return listItems;
+        },
         rememberCode(node,language){ codeLanguages.set(node,language); },
         rememberImage(node,target){resolvedImages.set(node,target);},
         remember(input, output) {
@@ -257,7 +351,9 @@ export function visualMapping(source, live = false) {
             if (!input.hasAttribute(key)) return;
             const slot = slots.get(Number(input.getAttribute(key)));
             if(live && (slot?.kind==='image'||slot?.kind==='range'))nodes.set(output,slot);
-            else if(live && slot?.kind==='list-text' && oneText(input) && input.textContent===slot.lead+slot.original)nodes.set(output,slot);
+            else if(live && slot?.kind==='list-text' &&
+                (oneText(input)&&input.textContent===slot.lead+slot.original ||
+                 slot.listPrefix&&slot.original==='{empty}'&&input.textContent===slot.lead))nodes.set(output,slot);
             else if(live && slot?.localText)nodes.set(output,slot);
             else if (slot && input.childNodes.length === 1 && input.firstChild.nodeType === Node.TEXT_NODE &&
                 input.textContent === slot.original) nodes.set(output, slot);
@@ -281,7 +377,7 @@ export function visualMapping(source, live = false) {
             // retain their original structure, and a checkbox stays outside the input.
             for (const [node,slot] of [...editableNodes]) {
                 if(slot.kind!=='list-text')continue;
-                const span=document.createElement('span');span.textContent=slot.original;
+                const span=document.createElement('span');span.textContent=slot.listPrefix&&slot.original==='{empty}'?'\u200b':slot.original;
                 node.replaceChildren(slot.lead,span);
                 editableNodes.delete(node);editableNodes.set(span,slot);
             }
@@ -293,10 +389,11 @@ export function visualMapping(source, live = false) {
             }
             for (const [node, slot] of editableNodes) {
                 if (duplicate.has(slot.line + ':' + slot.part)) continue;
-                if(live) {node.dataset.liveRaw=slot.prefix+slot.original;if(slot.tableRange)node.dataset.tableRange='true';if(slot.tableContext)node.dataset.tableContext=JSON.stringify(slot.tableContext);if(slot.imagesDir)node.dataset.imagesDir=slot.imagesDir;if(slot.beforeMetadata)node.dataset.beforeMetadata='true';}
+                if(live) {if(slot.definition)node.dataset.definition='true';node.dataset.liveRaw=slot.prefix+slot.original;if(slot.tableRange)node.dataset.tableRange='true';if(slot.paragraphRange)node.dataset.paragraphRange='true';if(slot.tableContext)node.dataset.tableContext=JSON.stringify(slot.tableContext);if(slot.imagesDir)node.dataset.imagesDir=slot.imagesDir;if(slot.beforeMetadata)node.dataset.beforeMetadata='true';}
                 node.dataset.editPart = String(slot.part);
                 node.dataset.editKind = slot.kind;
                 node.dataset.syntaxPrefix = slot.prefix;
+                if(slot.listPrefix)node.dataset.listPrefix=slot.listPrefix;
                 node.setAttribute('data-edit-line', String(slot.line));
                 result.push(slot);
             }
@@ -398,6 +495,17 @@ export function mountVisual(frame, html, dotnet, generation) {
                 return;
             }
             if (e.data === 'save-document') { dotnet.invokeMethodAsync('SaveLiveDocument', generation).catch(() => {}); return; }
+            if(e.data?.type==='list-structure'){
+                const {line,part,action,start,end,relativeLine,blockRaw,beforeFrame}=e.data;
+                dotnet.invokeMethodAsync('EditLiveList',generation,line,part,action,start,end,relativeLine,blockRaw,beforeFrame)
+                    .then(ok=>{if(ok!==true)port1.postMessage('resume');}).catch(()=>port1.postMessage('resume'));
+                return;
+            }
+            if(e.data?.type==='list-history'){
+                dotnet.invokeMethodAsync('LiveListHistory',generation,e.data.reverse===true,e.data.redo??null,e.data.branchChanged===true)
+                    .then(ok=>{if(ok!==true)port1.postMessage('resume');}).catch(()=>port1.postMessage('resume'));
+                return;
+            }
             if (typeof e.data !== 'boolean') return;
             resolve();
             dotnet.invokeMethodAsync('VisualDirty', generation, e.data).catch(() => {});
@@ -421,6 +529,7 @@ export function mountVisual(frame, html, dotnet, generation) {
             });
         },
         insertElement(kind) { return ready.then(()=>port1.postMessage({type:'insert-element',kind})); },
+        focusListItem(focus,redo=null,beforeFrame=null) { return ready.then(()=>port1.postMessage({type:'focus-list-item',focus,redo,beforeFrame})); },
         resume() { port1.postMessage('resume'); },
         close() {
             window.removeEventListener('message', connect);

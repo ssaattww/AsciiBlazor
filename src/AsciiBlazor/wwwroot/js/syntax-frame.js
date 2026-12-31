@@ -1,9 +1,10 @@
 // Runs inside the opaque preview frame. Only parser-issued source anchors become editable.
 export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, tableSignature) {
     const groups = [], undo = [], redo = [], listRegions = [];
-    let port, active, helper, lastCaret, composing = false, pointerTransfer = false, nextId = 0, revision = 0;
+    let localBranchChanged = false;
+    let port, active, helper, lastCaret, listRequestFocus, composing = false, pointerTransfer = false, listPending = false, nextId = 0, revision = 0;
     const pending = new Map();
-    const names = {heading:'見出し', paragraph:'段落', cell:'表のセル', quote:'引用本文', item:'項目','list-text':'項目本文', code:'コード',image:'画像',range:'原文'};
+    const names = {heading:'見出し', paragraph:'段落', cell:'表のセル', quote:'引用本文', item:'項目','list-text':'項目本文','block-text':'ブロック本文', code:'コード',image:'画像',range:'原文'};
     const insertions = {table:'表',image:'画像',heading:'見出し',ulist:'箇条書き',olist:'番号付きリスト',code:'コードブロック',quote:'引用'};
     const parts = value => value.match(/^(={1,6} |\* |\. )?(.*)$/su);
     const groupValue = g => g.blocks.filter(b=>b.raw.length && b.raw!==b.placeholder).map(b=>b.raw).join('\n\n');
@@ -38,7 +39,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
         b.revision=token;
         if (!port || !b.raw || b.group.literal&&b.group.kind!=='range' || b.raw===b.group.original) return;
         pending.set(b.id,{b,raw:b.raw});
-        port.postMessage({type:'render-block', id:b.id, revision:token, raw:b.raw,imagesDir:b.group.imagesDir,tableExpected:b.tableExpected,tableContext:b.tableExpected||b.group.tableRange||/^\[cols=.*\]\n\|===/.test(b.raw)?b.group.tableContext:null});
+        port.postMessage({type:'render-block', id:b.id, revision:token, raw:b.raw,imagesDir:b.group.imagesDir,tableExpected:b.tableExpected,tableContext:b.group.paragraphRange||b.tableExpected||b.group.tableRange||/^\[cols=.*\]\n\|===/.test(b.raw)?b.group.tableContext:null});
     }
     const off = () => { if (helper) { helper.remove(); helper=null; } };
     function label(b) {
@@ -79,7 +80,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
             // Asciidoctor wraps a reparsed paragraph in "<div>\n<p>…</p>\n</div>".
             // Only the two outer layout newlines are absent from the source.
             const shell=tpl.content.firstChild;
-            if(g.kind==='paragraph' && tpl.content.childNodes.length===1 && shell.tagName==='DIV'){
+            if((g.kind==='paragraph'||g.paragraphRange) && tpl.content.childNodes.length===1 && shell.tagName==='DIV'){
                 const [before,paragraph,after]=shell.childNodes;
                 if(shell.childNodes.length===3 && paragraph.tagName==='P' && before.nodeType===Node.TEXT_NODE &&
                     before.data==='\n' && after.nodeType===Node.TEXT_NODE && after.data==='\n'){
@@ -158,23 +159,45 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
         input.focus({preventScroll:true});if(caret===null)input.select();else input.setSelectionRange(caret,caret);return true;
     }
 
-    const inlineMarkers={STRONG:'*',EM:'_',CODE:String.fromCharCode(96)};
-    // Prove the whole surrounding paragraph from its DOM, keeping element identity.
-    // Equal-looking repeated tokens are distinguished by position, never a text search.
-    function formattedToken(b,target){
-        if(!['heading','paragraph','item'].includes(b.group.kind)||!target)return null;
-        let raw=parts(b.raw)[1]||'', candidate;
+    const tick=String.fromCharCode(96);
+    const inlineMarkers={STRONG:['**','*'],EM:['__','_'],CODE:[tick+tick,tick],MARK:['##','#'],SUP:['^'],SUB:['~']};
+    // Project only markup already identified by Asciidoctor's rendered elements.
+    // Every character and marker must agree with the complete original paragraph;
+    // the DOM positions distinguish equal-looking tokens without a text search.
+    function inlineProjection(b,target=null){
+        if(!['heading','paragraph','item'].includes(b.group.kind)&&!b.group.paragraphRange)return null;
+        let raw=parts(b.raw)[1]?.length||0, visible=0, candidate;
+        const positions=[raw];
+        function consume(value){
+            if(!b.raw.startsWith(value,raw))return false;
+            raw+=value.length;return true;
+        }
         function walk(n){
-            if(n.nodeType===Node.TEXT_NODE){raw+=n.data;return true;}
+            if(n.nodeType===Node.TEXT_NODE){
+                const start=raw;
+                if(!consume(n.data))return false;
+                for(let i=0;i<=n.data.length;i++)positions[visible+i]=start+i;
+                visible+=n.data.length;return true;
+            }
             if(n.nodeType!==Node.ELEMENT_NODE)return false;
-            const marker=inlineMarkers[n.tagName]||'';
-            if(!marker&&!/^(?:P|DIV|SPAN|H[1-6])$/.test(n.tagName))return false;
-            const start=raw.length;raw+=marker;
+            if(n.tagName==='BR')return consume(' +');
+            const role=['underline','line-through'].find(r=>n.classList.contains(r));
+            const choices=inlineMarkers[n.tagName]||(role?['##','#']:null);
+            if(!choices&&!/^(?:P|DIV|SPAN|H[1-6])$/.test(n.tagName))return false;
+            const start=raw, attribute=role?'[.'+role+']':'';
+            if(!consume(attribute))return false;
+            const marker=choices?.find(m=>b.raw.startsWith(m,raw))||'';
+            if(choices&&!marker||!consume(marker))return false;
+            const contentStart=raw;
             if(![...n.childNodes].every(walk))return false;
-            raw+=marker;if(n===target&&marker)candidate={start,end:raw.length,marker};
+            if(!consume(marker))return false;
+            if((n===target||start===target)&&marker)candidate={node:n,start,end:raw,marker:role?'.'+role:marker,opening:attribute+marker,closing:marker,contentStart};
             return true;
         }
-        return [...b.el.childNodes].every(walk)&&raw===b.raw?candidate:null;
+        return [...b.el.childNodes].every(walk)&&raw===b.raw.length?{positions,candidate}:null;
+    }
+    function formattedToken(b,target){
+        return target?inlineProjection(b,target)?.candidate??null:null;
     }
     function editInline(b,node,token,offset){
         const {start,end,marker}=token, original=b.raw.slice(start,end);
@@ -186,7 +209,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
         holder.className='inline-raw';input.className='live-input';input.rows=1;input.spellcheck=false;
         input.setAttribute('aria-label',marker?'文字装飾の AsciiDoc 構文':'画像の AsciiDoc 構文');input.value=original;
         node.replaceWith(holder);holder.append(input);
-        active={block:b,input,initial:original,inline:{start,prefix,suffix,holder,marker}};
+        active={block:b,input,initial:original,inline:{start,prefix,suffix,holder,node,marker,opening:token.opening??marker,closing:token.closing??marker}};
         const width=()=>{input.style.width=(Math.min(72,Math.max(5,[...input.value].length+2)))+'ch';};
         const update=()=>{const old=snapshot(b.group);b.raw=prefix+input.value+suffix;
             if(!composing)record(b.group,old,snapshot(b.group),b.group.blocks.indexOf(b),start+input.selectionStart);width();dirty();};
@@ -208,13 +231,16 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
     function inlineStyleMenu(b,input){
         const part=active.inline, marker=part.marker;
         const sel=document.createElement('select');helper=sel;sel.setAttribute('aria-label','文字の装飾');
-        for(const [m,n] of [['','通常'],['*','太字'],['_','斜体'],[String.fromCharCode(96),'等幅']])sel.add(new Option(n,m));
-        sel.value=marker;sel.size=4;part.holder.append(sel);sel.focus();
+        for(const [m,n] of [['','通常'],['*','太字'],['**','太字（語中）'],['_','斜体'],['__','斜体（語中）'],[tick,'等幅'],[tick+tick,'等幅（語中）'],['#','目印'],['##','目印（語中）'],['~','下付き'],['^','上付き'],['.underline','下線'],['.line-through','取消線']])sel.add(new Option(n,m));
+        sel.value=marker;sel.size=8;part.holder.append(sel);sel.focus();
         sel.addEventListener('change',()=>{
             const value=input.value;
-            if(!value.startsWith(marker)||!value.endsWith(marker)||value.length<2*marker.length){off();input.focus();return;}
-            const inner=marker?value.slice(marker.length,-marker.length):value, next=sel.value;
-            setText(next+inner+next,next.length);part.marker=next;off();input.focus();
+            const {opening,closing}=part;
+            if(!value.startsWith(opening)||!value.endsWith(closing)||value.length<opening.length+closing.length){off();input.focus();return;}
+            const inner=value.slice(opening.length,closing.length?-closing.length:undefined), next=sel.value;
+            part.opening=next.startsWith('.')?'['+next+']#':next;
+            part.closing=next.startsWith('.')?'#':next;
+            setText(part.opening+inner+part.closing,part.opening.length);part.marker=next;off();input.focus();
         });
         sel.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();off();input.focus();}});
         sel.addEventListener('blur',()=>queueMicrotask(()=>{if(helper===sel){off();finishUnfocused();}}));
@@ -296,8 +322,11 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
         el.addEventListener('click',event=>{
             if(helper?.contains(event.target)||active?.block===b&&(active.inline?active.inline.holder.contains(event.target):active.cellStart===undefined||event.target===active.input))return;
             if (!getSelection().isCollapsed) return;
+            // Restore the previous inline token without replacing the newly clicked sibling.
+            if(active?.inline && active.block===b)finish(true);
+            if(g.definition){edit(b,0);return;}
             const cell=event.target.closest('td,th');
-            if(cell){
+            if(cell&&el.contains(cell)){
                 if(cell.closest('table')!==localTable(b))return;
                 const caret=document.caretRangeFromPoint?.(event.clientX,event.clientY);
                 let at=null;if(caret&&cell.contains(caret.startContainer)){
@@ -322,8 +351,14 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
             if(idx!==null&&!parsed[idx][0].startsWith('image::')){
                 const m=parsed[idx];editInline(b,image,{start:m.index,end:m.index+m[0].length,marker:null},m.index);return;
             }
-            const styled=event.target.closest('strong,em,code'), tok=formattedToken(b,styled);
-            if(tok){editInline(b,styled,tok,offset);return;}
+            const styled=event.target.closest('strong,em,code,mark,sub,sup,span.underline,span.line-through'), tok=formattedToken(b,styled);
+            if(tok){
+                if(point&&styled.contains(point.startContainer)&&b.raw.slice(tok.contentStart,tok.end-tok.closing.length)===styled.textContent){
+                    const within=document.createRange();within.selectNodeContents(styled);within.setEnd(point.startContainer,point.startOffset);
+                    offset=tok.contentStart+within.toString().length;
+                }
+                editInline(b,styled,tok,offset);return;
+            }
             if(active?.inline&&active.block===b)finish();
             edit(b,idx!==null?parsed[idx].index:image?null:offset,idx);
         });
@@ -340,7 +375,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
         el.addEventListener('contextmenu',event=>{
             event.preventDefault();
             const cell=event.target.closest('td,th'),table=event.target.closest('table');
-            if(table){if(table===localTable(b))tableMenu(b,cell,table);return;}
+            if(table&&el.contains(table)){if(table===localTable(b))tableMenu(b,cell,table);return;}
             if (active?.block!==b) {
                 const p=document.caretRangeFromPoint?.(event.clientX,event.clientY);
                 edit(b,p&&el.contains(p.startContainer)?(point(p.startContainer,p.startOffset)?.pos??null):0);
@@ -354,8 +389,8 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
     function register(target,tail=false) {
         const original=tail?'':(target.dataset.liveRaw ?? target.dataset.syntaxPrefix+target.textContent);
         const g={line:tail?-1:Number(target.dataset.editLine),part:Number(target.dataset.editPart||0),
-            original,codeFormat:target.dataset.codeFormat ? JSON.parse(target.dataset.codeFormat) : null,tableRange:target.dataset.tableRange==='true',kind:target.dataset.editKind,beforeMetadata:target.dataset.beforeMetadata==='true',sourceOnly:target.dataset.sourceOnly==='true',regionLabel:target.getAttribute('aria-label')||'',tableContext:tail?tailTableContext:(target.dataset.tableContext?JSON.parse(target.dataset.tableContext):null),imagesDir:target.dataset.imagesDir||'',tail,joinBefore:target.dataset.joinBefore==='true',blocks:[],anchor:document.createComment('source')};
-        g.literal=['cell','quote','code','range','list-text'].includes(g.kind);
+            original,definition:target.dataset.definition==='true',codeFormat:target.dataset.codeFormat ? JSON.parse(target.dataset.codeFormat) : null,listPrefix:target.dataset.listPrefix||null,paragraphRange:target.dataset.paragraphRange==='true',tableRange:target.dataset.tableRange==='true',kind:target.dataset.editKind,beforeMetadata:target.dataset.beforeMetadata==='true',sourceOnly:target.dataset.sourceOnly==='true',regionLabel:target.getAttribute('aria-label')||'',tableContext:tail?tailTableContext:(target.dataset.tableContext?JSON.parse(target.dataset.tableContext):null),imagesDir:target.dataset.imagesDir||'',tail,joinBefore:target.dataset.joinBefore==='true',blocks:[],anchor:document.createComment('source')};
+        g.literal=['cell','quote','code','range','list-text','block-text'].includes(g.kind);
         if(g.kind==='cell'){
             // Keep native table rows/cells and their value-based accessible names.
             g.cell=target.closest('td,th');
@@ -396,7 +431,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
     }
     function finish(keepTable=false) {
         if (!active) return;
-        const {block,input,cellStart,inline,cellWarning}=active;
+        const {block,input,cellStart,inline,cellWarning,initial}=active;
         cellWarning?.remove();
         if(cellStart===undefined&&!inline)setRaw(block,input.value);
         lastCaret={block,start:(inline?.start??cellStart??0)+input.selectionStart,end:(inline?.start??cellStart??0)+input.selectionEnd,needsPosition:input.readOnly};
@@ -404,7 +439,20 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
         const anchor=selection&&!selection.isCollapsed ? point(selection.anchorNode,selection.anchorOffset) : null;
         const focus=anchor ? point(selection.focusNode,selection.focusOffset) : null;
         active=null; off();
-        if(keepTable&&inline)inline.holder.replaceWith(document.createTextNode(input.value));
+        if(keepTable&&inline){
+            const node=inline.node, value=input.value;
+            if(value===initial)inline.holder.replaceWith(node);
+            else {
+                // A plain text change inside an unchanged, parser-proven wrapper
+                // can update that node immediately without moving the clicked sibling.
+                const body=inline.marker&&value.startsWith(inline.opening)&&value.endsWith(inline.closing)
+                    ?value.slice(inline.opening.length,value.length-inline.closing.length):null;
+                if(body!==null&&body.length&&/^[\p{L}\p{M}\p{N} ]+$/u.test(body)&&node.childNodes.length===1&&node.firstChild.nodeType===Node.TEXT_NODE){
+                    const updated=node.cloneNode(false);updated.textContent=body;inline.holder.replaceWith(updated);
+                }else inline.holder.replaceWith(document.createTextNode(value));
+                notify(block);
+            }
+        }
         else if(keepTable&&cellStart!==undefined){const cell=input.closest('td,th');input.replaceWith(document.createTextNode(input.value));if(cell)cell.setAttribute('aria-label',cellName(cell,input.value));}else paint(block);
         // An empty, newly split paragraph is only a caret position until the user types.
         if ((!block.raw || block.raw===block.placeholder) && block.group.blocks.length>1) {
@@ -440,6 +488,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
     // A raw edit may change physical lines. Preserve origins of unchanged prefix
     // and suffix lines; changed lines retain their position if the count is stable.
     function setRaw(b,raw){
+        if(b.group.listPrefix&&b.group.blocks.length===1&&b.group.kind==='list-text'&&!raw)raw='{empty}';
         if(active?.block===b&&active.initialState?.raw===raw){restoreBlockState(b,active.initialState);return;}
         if(raw!==b.raw){b.tableExpected=null;b.invalidTable=null;}
         if(b.lineMap&&raw!==b.raw){
@@ -455,6 +504,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
     }
     function remember(changes,index,caret) {
         if (changes.every(({before,after})=>before.length===after.length && before.every((v,i)=>v===after[i]&&sameState(before.states[i],after.states[i]))))return;
+        localBranchChanged=true;
         undo.push({changes,index,caret});if(undo.length>160)undo.shift();redo.length=0;
     }
     function record(g,before,after,index,caret){remember([{g,before,after}],index,caret);}
@@ -462,9 +512,25 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
         for(const b of g.blocks){pending.delete(b.id);b.el.remove();}
         g.blocks=[];values.forEach((v,i)=>add(g,v,i,values.states?.[i]));
     }
+    // A structural undo replaces the frame. Preserve its remaining text redo steps
+    // as data only; group references belong exclusively to this instance of the frame.
+    function exportSteps(steps){
+        return steps.map(({changes,index,caret})=>({index,caret,changes:changes.map(({g,before,after})=>({
+            group:groups.indexOf(g),before:before.states,after:after.states
+        }))}));
+    }
+    function restoreSteps(target,steps){
+        const snapshot=states=>Object.assign(states.map(s=>s.raw),{states});
+        for(const {changes,index,caret} of steps||[])target.push({index,caret,changes:changes.map(c=>({
+            g:groups[c.group],before:snapshot(c.before),after:snapshot(c.after)
+        }))});
+    }
     function history(reverse) {
         const from=reverse?redo:undo,to=reverse?undo:redo,step=from.pop();
-        if (!step)return;
+        if (!step){
+            if(port&&!listPending){listPending=true;document.body.inert=true;port.postMessage({type:'list-history',reverse,redo:reverse?null:exportSteps(redo),branchChanged:localBranchChanged});}
+            return;
+        }
         if(active){const b=active.block;active=null;off();paint(b);}
         for(const {g,before,after} of step.changes)rebuild(g,reverse?after:before);
         const g=step.changes[0].g,b=g.blocks[Math.min(step.index,g.blocks.length-1)];
@@ -498,9 +564,24 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
     }
     function rawOffset(b,offset) {
         // list-text already excludes the marker; its first characters are authored text.
-        if(b.group.kind==='list-text')return b.raw===b.el.textContent?offset:null;
+        if(['block-text','list-text'].includes(b.group.kind))return b.raw===b.el.textContent?offset:null;
         const visible=b.el.textContent.replaceAll('\u200b',''), prefix=parts(b.raw)[1]?.length||0, src=b.raw.slice(prefix);
         if(src===visible)return prefix+offset;
+        const projected=inlineProjection(b);
+        if(projected&&offset<projected.positions.length)return projected.positions[offset];
+        // A rendered explicit line break omits its authored " +". Use the
+        // original source position only when every other character matches.
+        if(b.group.paragraphRange&&b.el.querySelector('br')){
+            const omitted=[...src.matchAll(/ \+(?=\n)/g)].map(m=>m.index);
+            if(omitted.length===b.el.querySelectorAll('br').length&&src.replace(/ \+(?=\n)/g,'')===visible){
+                let index=0,n=0;
+                for(;n<offset&&index<src.length;index++){
+                    if(omitted.includes(index))index++;
+                    else n++;
+                }
+                return prefix+index;
+            }
+        }
         // Only recognize a fully verified sequence of elementary emphasis markers.
         if(src.replace(/[*_`]/g,'')===visible){
             let index=0,n=0;
@@ -566,6 +647,41 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
         record(g,old,snapshot(g),g.blocks.indexOf(b),(active.inline?.start||0)+start);grow(input);dirty();
     }
     function grow(input){if (active?.input===input && active.block.group.codeFormat) requestColor(active.block);input.style.height='auto';input.style.height=input.scrollHeight+'px';}
+    function listCommand(b,input,event){
+        const g=b.group;
+        if(!port||listPending||event.ctrlKey||event.metaKey||event.altKey)return false;
+        const action=event.key==='Tab'?(event.shiftKey?'outdent':'indent'):
+            event.key==='Enter'&&!event.shiftKey&&g.kind==='list-text'?'enter':null;
+        if(!action)return false;
+        const literal=g.kind==='list-text'&&g.listPrefix;
+        const prefix=literal?'':(!g.literal&&!g.tail?input.value.match(/^[*.]+[ \t]+(?:\[[xX *]\][ \t]+)?/)?.[0]:null);
+        if(prefix===null||(!literal&&!prefix)||input.value.includes('\n'))return false;
+        const text=input.value.slice(prefix.length), empty=text==='{empty}'||text==='';
+        const start=empty?0:Math.max(0,input.selectionStart-prefix.length);
+        const end=empty?0:Math.max(0,input.selectionEnd-prefix.length);
+        // A newly split plain-list item is still part of the original flow group.
+        // Give C# the exact occurrence within that pending replacement.
+        let relativeLine=-1;
+        const focus={b,start:input.selectionStart,end:input.selectionEnd};
+        if(!literal){
+            if(empty&&b.raw===b.placeholder){
+                // Materialize the caret-only item only for the pending C# command.
+                // A denied level change restores the original placeholder unchanged.
+                focus.temporary=b.raw;b.raw=prefix+'{empty}';input.value=b.raw;
+            }
+            const blocks=g.blocks.filter(b=>b.raw.length&&b.raw!==b.placeholder);
+            const i=blocks.indexOf(b);if(i<0)return false;
+            relativeLine=blocks.slice(0,i).reduce((n,b)=>n+b.raw.split('\n').length+1,0);
+        }
+        listRequestFocus=focus;
+        const beforeFrame={undo:exportSteps(undo),current:groups.flatMap((g,i)=>{
+            const state=g.blocks.map(blockState);
+            return state.length===1&&state[0].raw===g.original&&!state[0].tableExpected?[]:[{group:i,state}];
+        }),focus:{group:groups.indexOf(g),index:g.blocks.indexOf(b),offset:input.selectionStart}};
+        event.preventDefault();listPending=true;document.body.inert=true;
+        port.postMessage({type:'list-structure',line:g.line,part:g.part,action,start,end,relativeLine,blockRaw:literal?'':b.raw,beforeFrame});
+        return true;
+    }
     function edit(b,offset,imageIndex=null) {
         if(active?.block===b)return;
         finish();
@@ -601,6 +717,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
         input.addEventListener('blur',depart);
         input.addEventListener('keydown',e=>{
             if (composing || e.isComposing || e.keyCode===229 || input.readOnly) return;
+            if(listCommand(b,input,e))return;
             if (e.key==='ContextMenu'||(e.shiftKey&&e.key==='F10')) {e.preventDefault();showHelper();return;}
             if (e.key==='Escape') {e.preventDefault();if(helper){off();input.focus();return;}
                 setText(active.initial,0);finish();b.el.focus();return;}
@@ -933,6 +1050,25 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
                 return;
             }
             if(data?.type==='insert-element'){insertAtCaret(data.kind);return;}
+            if(data?.type==='focus-list-item'){
+                if(data.redo)restoreSteps(redo,data.redo);
+                if(data.beforeFrame){
+                    const prior=data.beforeFrame;
+                    restoreSteps(undo,prior.undo);
+                    for(const {group,state} of prior.current)rebuild(groups[group],Object.assign(state.map(s=>s.raw),{states:state}));
+                    layoutLists();
+                    const b=groups[prior.focus.group]?.blocks[prior.focus.index];
+                    if(b){b.el.scrollIntoView({block:'nearest'});edit(b,prior.focus.offset);}
+                    dirty();return;
+                }
+                const f=data.focus, g=groups.find(g=>g.line===f.line&&(g.listPrefix||g.kind==='paragraph'&&g.original==='{empty}'));
+                const b=g?.blocks[0];if(!b)return;
+                const prefix=g.kind==='item'?g.listPrefix.length:0;
+                b.el.scrollIntoView({block:'nearest'});
+                edit(b,prefix+f.offset);
+                if(f.selectAll&&active?.block===b)active.input.setSelectionRange(prefix,active.input.value.length);
+                return;
+            }
             if(data?.type==='table-invalid'){
                 const item=pending.get(data.id),b=item?.b;
                 if(b&&b.revision===data.revision&&item.raw===b.raw){pending.delete(b.id);b.invalidTable=b.raw;if(active?.block!==b&&b.el.isConnected)paint(b);}
@@ -943,10 +1079,36 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
                 if(b && b.revision===data.revision && item.raw===b.raw){
                     pending.delete(b.id);b.rendered=b.raw;b.html=data.html;
                     if(active?.block!==b && b.el.isConnected)paint(b);
+                    else if(active?.inline?.marker&&!composing&&!helper&&active.block===b&&document.activeElement===active.input){
+                        // Apply the parser's result without ending the new inline edit.
+                        const projected={...b,el:document.createElement('div')};
+                        paintContent(projected);
+                        const selected=inlineProjection(projected,active.inline.start)?.candidate;
+                        if(selected?.end===active.inline.start+active.input.value.length){
+                            const {input,inline}=active,at=input.selectionStart,end=input.selectionEnd,direction=input.selectionDirection;
+                            inline.node=selected.node;
+                            selected.node.replaceWith(inline.holder);
+                            b.el.replaceChildren(...projected.el.childNodes);
+                            input.focus({preventScroll:true});input.setSelectionRange(at,end,direction);
+                        }
+                    }
                 }
                 return;
             }
-            if(data==='resume'){document.body.inert=false;return;}
+            if(data==='resume'){
+                const focus=listRequestFocus;listRequestFocus=null;listPending=false;document.body.inert=false;
+                if(focus?.b.el.isConnected){
+                    if(focus.temporary!==undefined){
+                        focus.b.raw=focus.temporary;
+                        if(active?.block===focus.b)active.input.value=focus.temporary;
+                        else paint(focus.b);
+                        dirty();
+                    }
+                    edit(focus.b,focus.start);
+                    if(active?.block===focus.b){active.input.focus({preventScroll:true});active.input.setSelectionRange(focus.start,focus.end);}
+                }
+                return;
+            }
             const value=changes();document.body.inert=true;ports[0]?.postMessage(value);
         };
         dirty();

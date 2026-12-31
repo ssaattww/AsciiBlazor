@@ -33,6 +33,9 @@ jobs:
           -p:SelfContained=true
           -p:WindowsPackageType=None
           -o artifacts/windows
+      - name: Verify startup document arguments in the Windows app
+        shell: powershell
+        run: ./tests/Verify-StartupDocument.ps1 -ExePath artifacts/windows/AsciiBlazor.exe
       - name: Exercise actual Windows app
         shell: powershell
         run: ./tests/Verify-PluginPackage.ps1 -BuildDirectory artifacts/windows

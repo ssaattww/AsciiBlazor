@@ -16,9 +16,11 @@
     <Compile Include="../../src/AsciiBlazor/Components/Pages/FilePreview*.cs" />
     <Compile Include="../../src/AsciiBlazor/Preview/CodeColoring.cs" />
     <Compile Include="../../src/AsciiBlazor/Preview/DocumentCloseGuard.cs" />
+    <Compile Include="../../src/AsciiBlazor/Preview/StartupDocument.cs" />
     <Compile Include="../../src/AsciiBlazor/Preview/DocumentEditBuffer.cs" />
     <Compile Include="../../src/AsciiBlazor/Preview/DocumentImages.cs" />
     <Compile Include="../../src/AsciiBlazor/Preview/ElementSyntax.cs" />
+    <Compile Include="../../src/AsciiBlazor/Preview/ListStructure.cs" />
     <Compile Include="../../src/AsciiBlazor/Preview/FolderWorkspace.cs" />
     <Compile Include="../../src/AsciiBlazor/Preview/VisualTextEdit.cs" />
     <Compile Include="../../src/AsciiBlazor/Preview/DocumentExport.cs" />

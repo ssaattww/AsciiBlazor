@@ -222,10 +222,11 @@ internal static class ElementSyntax
     }
 
     // Keep all line anchors relative to the frozen source. Later edits cannot move an earlier line.
-    internal static string ApplyLive(string source, VisualDocument view, VisualTextEdit[] edits, List<PlacedTableCheck>? tablePlacements = null)
+    internal static string ApplyLive(string source, VisualDocument view, VisualTextEdit[] edits, List<PlacedTableCheck>? tablePlacements = null,
+        Action<string, VisualTextEdit, int, int, string>? trackReplacement = null)
     {
         var plain = edits.Where(e => e.Operation is null).ToArray();
-        if (plain.Any(e => !view.Slots.Any(s => s.Line == e.Line && s.Part == e.Part && s.Kind is "cell" or "quote" or "list-text")))
+        if (plain.Any(e => !view.Slots.Any(s => s.Line == e.Line && s.Part == e.Part && s.Kind is "cell" or "quote" or "list-text" or "block-text")))
             throw new InvalidDataException("編集位置を確認できません。");
         var result = VisualTextEdits.Apply(source, view.Slots, plain);
         var blocks = edits.Where(e => e.Operation is not null).ToArray();
@@ -236,8 +237,10 @@ internal static class ElementSyntax
         var pending = new List<(int Offset, TableCheck Check)>();
         foreach (var edit in blocks.OrderByDescending(e => e.Operation == "end" ? int.MaxValue : e.Line))
         {
-            result = Apply(result, view.Slots, edit, view.HeaderLine, view.BodyStartLine, byLine, tablePlacements is null ? null : (start, end, replacement) =>
+            result = Apply(result, view.Slots, edit, view.HeaderLine, view.BodyStartLine, byLine, tablePlacements is null && trackReplacement is null ? null : (start, end, replacement) =>
             {
+                trackReplacement?.Invoke(result, edit, start, end, replacement);
+                if (tablePlacements is null) return;
                 for (var i = 0; i < pending.Count; i++)
                 {
                     var (offset, check) = pending[i];
@@ -245,7 +248,7 @@ internal static class ElementSyntax
                     if (offset >= end) pending[i] = (offset + replacement.Length - (end - start), check);
                 }
                 foreach (var check in edit.TableChecks ?? [])
-                    pending.Add((start + PlacedOffset(edit.Text, replacement, check), check));
+                    pending.Add((start + PlacedOffset(edit.Text, replacement, check.Raw, check.RelativeLine), check));
             });
         }
         if (tablePlacements is not null)
@@ -257,9 +260,9 @@ internal static class ElementSyntax
     // Table locations are tracked through the actual C# replacement, not by
     // searching the full output for repeated cell text. Added separators may
     // shift lines; the ordered occurrences within one replacement remain exact.
-    private static int PlacedOffset(string authored, string replacement, TableCheck check)
+    internal static int PlacedOffset(string authored, string replacement, string raw, int relativeLine)
     {
-        var needle = check.Raw.ReplaceLineEndings("\n").Split('\n');
+        var needle = raw.ReplaceLineEndings("\n").Split('\n');
         static int[] Occurrences(string text, string[] needle)
         {
             var lines = text.ReplaceLineEndings("\n").Split('\n');
@@ -268,20 +271,20 @@ internal static class ElementSyntax
         }
         var before = Occurrences(authored, needle);
         var after = Occurrences(replacement, needle);
-        var occurrence = Array.IndexOf(before, check.RelativeLine);
+        var occurrence = Array.IndexOf(before, relativeLine);
         if (occurrence < 0 || before.Length != after.Length)
-            throw new InvalidDataException("変更した表の保存位置を確認できません。");
+            throw new InvalidDataException("変更した要素の保存位置を確認できません。");
         var offset = 0;
         for (var i = 0; i < after[occurrence]; i++)
         {
             var end = replacement.IndexOfAny(['\r', '\n'], offset);
-            if (end < 0) throw new InvalidDataException("変更した表の保存位置を確認できません。");
+            if (end < 0) throw new InvalidDataException("変更した要素の保存位置を確認できません。");
             offset = end + (replacement.AsSpan(end).StartsWith("\r\n") ? 2 : 1);
         }
         return offset;
     }
 
-    private static int PhysicalLine(string source, int offset)
+    internal static int PhysicalLine(string source, int offset)
     {
         var line = 0;
         for (var i = 0; i < offset; i++)

@@ -20,11 +20,73 @@ async function fixture(source,assets={}){
     const key=(key,opts={})=>d.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true,...opts}));
     const input=()=>d.querySelector('textarea');
     const type=v=>{const i=input();i.setRangeText(v,i.selectionStart,i.selectionEnd,'end');i.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText',data:v}));};
-    const focus=(line,n=0)=>{at(line,n).focus();key('Enter');};
+    const focus=(line,n=0)=>{const target=at(line,n), drawer=target.closest('details[data-source-drawer]');if(drawer&&!drawer.open)drawer.querySelector('summary').click();target.focus();key('Enter');};
     async function read(){const edits=await ctrl.read();ctrl.resume();await until(()=>!d.body.inert,'locked on read');return edits;}
     return {d,ctrl,at,key,input,type,focus,read,slots,f,calls};
 }
 try {
+    {
+        const x=await fixture('* Parent\n** Child\n*** Grandchild\n* Sibling\n* Last');
+        const sibling=x.slots.find(s=>s.line===3&&s.listPrefix);
+        check(sibling?.listMarker==='*'&&sibling.listParentLine===null&&sibling.listRootLine===0,'list parser metadata missing');
+        const child=x.slots.find(s=>s.line===1&&s.listPrefix);
+        check(child?.listMarker==='**'&&child.listParentLine===0,'child parser identity');
+        x.focus(3);
+        for(const [key,opts,action] of [['Tab',{},'indent'],['Tab',{shiftKey:true},'outdent'],['Enter',{},'enter']]){
+            x.input().setSelectionRange(1,1);x.key(key,opts);
+            await until(()=>x.calls.some(call=>call[0]==='EditLiveList'&&call[4]===action),'list key did not reach the C# boundary: '+action);
+            const call=x.calls.find(call=>call[0]==='EditLiveList'&&call[4]===action);
+            check(call[2]===3&&call[3]===1&&call[5]===1&&call[6]===1,'wrong list position or caret: '+action);
+            await until(()=>!x.d.body.inert&&x.d.activeElement===x.input(),'list operation did not release its input lock and restore focus');
+        }
+        x.ctrl.close();x.f.remove();
+        const empty=await fixture('* Parent\n** Child\n* {empty}\n* Last');
+        const slot=empty.slots.find(s=>s.line===2&&s.listPrefix);
+        check(slot?.original==='{empty}'&&slot.listMarker==='*'&&slot.listParentLine===null,'Asciidoctor empty item lost its physical marker');
+        await empty.ctrl.focusListItem({line:2,offset:0,selectAll:true});
+        await until(()=>empty.input()?.value==='{empty}','new empty item did not receive focus');
+        check(empty.input().selectionStart===0&&empty.input().selectionEnd===7,'empty item cannot be replaced by first input');
+        empty.type('New');check((await empty.read())[0]?.text==='New','new item label did not accept typing');
+        empty.ctrl.close();empty.f.remove();
+        const pending=await fixture('* First\n* Last');
+        pending.focus(0);pending.input().setSelectionRange(pending.input().value.length,pending.input().value.length);
+        pending.key('Enter');
+        check(pending.input()?.value==='* ','plain-list insert did not create a caret');
+        pending.key('Tab');
+        await until(()=>pending.calls.some(call=>call[0]==='EditLiveList'&&call[4]==='indent'),'unsaved item Tab did not reach C#');
+        const attempted=pending.calls.find(call=>call[0]==='EditLiveList'&&call[4]==='indent');
+        check(attempted[2]===0&&attempted[7]===2&&attempted[8]==='* {empty}','new item identity was not tracked inside the pending source');
+        await until(()=>!pending.d.body.inert&&pending.d.activeElement===pending.input(),'denied indent lost the new caret');
+        check(pending.input().value==='* '&&(await pending.read()).length===0,'a refused indent materialized an empty item');
+        pending.ctrl.close();pending.f.remove();
+    }
+    {
+        const source='= T\r\n\r\n前は *同じ語* を確認。\r\n後は *同じ語* を修正。\r\n\r\n別の段落。 +\r\n明示改行の後。';
+        const x=await fixture(source),paragraph=x.at(2),bold=paragraph?.querySelectorAll('strong');
+        check(x.slots.some(s=>s.line===2&&s.kind==='range'&&s.count===2)&&bold?.length===2,'multi-line paragraph not bound to its rendering');
+        function clickText(node,index){
+            const range=x.d.createRange();range.setStart(node,index);range.collapse(true);
+            const rect=range.getBoundingClientRect();
+            node.parentElement.dispatchEvent(new MouseEvent('click',{bubbles:true,clientX:rect.x+.1,clientY:rect.y+rect.height/2}));
+        }
+        clickText(bold[1].firstChild,1);
+        check(x.input()?.value==='*同じ語*'&&x.input().selectionStart===2&&!x.input().readOnly,'second repeated token caret: '+JSON.stringify([x.input()?.value,x.input()?.selectionStart]));
+        x.type('追');x.input().blur();
+        await until(()=>paragraph.querySelectorAll('strong')[1]?.textContent==='同追じ語','second token did not re-render');
+        check(paragraph.querySelector('strong')?.textContent==='同じ語','first token changed');
+        let edits=await x.read();
+        check(edits.length===1&&edits[0].line===2&&edits[0].operation==='range'&&edits[0].text==='前は *同じ語* を確認。\n後は *同追じ語* を修正。','wrong paragraph source');
+        x.key('z',{ctrlKey:true});check((await x.read()).length===0,'multi-line undo');
+        x.key('y',{ctrlKey:true});check((await x.read())[0].text.includes('*同追じ語*'),'multi-line redo');
+        const hard=x.at(5);check(hard?.querySelector('br'),'hardbreak missing from local paragraph');
+        const walker=x.d.createTreeWalker(hard,NodeFilter.SHOW_TEXT);let n;
+        while(n=walker.nextNode())if(n.data.includes('明示改行の後。'))break;
+        check(n,'hardbreak text missing');clickText(n,n.data.indexOf('明示')+1);
+        check(!x.input()?.readOnly&&x.input()?.selectionStart==='別の段落。 +\n明'.length,'hardbreak caret did not preserve the source break: '+JSON.stringify([x.input()?.value,x.input()?.selectionStart]));
+        x.type('追');edits=await x.read();
+        check(edits.some(e=>e.line===5&&e.text==='別の段落。 +\n明追示改行の後。'),'hardbreak markup changed or lost');
+        x.ctrl.close();x.f.remove();
+    }
     {
         const x=await fixture('* Parent\n** = Title-like\n** . Bullet-like\n** Text');
         for(const [line,text] of [[1,'= Title-like'],[2,'. Bullet-like']]){

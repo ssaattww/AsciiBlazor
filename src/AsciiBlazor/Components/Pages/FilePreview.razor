@@ -7,6 +7,7 @@
 @inject IReadOnlyList<QuotePlugin> Plugins
 @inject IReadOnlyList<ICodeHighlighter> Highlighters
 @inject DocumentCloseGuard CloseGuard
+@inject StartupDocument Startup
 
 <nav class="app-menu" aria-label="メニューバー">
     <div class="menu-group">
@@ -261,14 +262,15 @@ else if (preview is not null)
         await OpenFileAsync(target);
     }
 
-    private async Task OpenFileAsync(FolderTarget? target)
+    private async Task OpenFileAsync(FolderTarget? target, string? startupPath = null)
     {
         busy = true;
         notice = null;
         try
         {
             string nextPath;
-            if (target is null)
+            if (startupPath is not null) nextPath = startupPath;
+            else if (target is null)
             {
                 var picked = await FilePicker.Default.PickAsync(new PickOptions
                 {

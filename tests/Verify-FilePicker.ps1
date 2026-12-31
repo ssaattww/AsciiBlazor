@@ -1,21 +1,6 @@
 ﻿# Called from Verify-WindowsApp.ps1 after the app has opened in its isolated profile.
 param([IntPtr]$AppHandle, [string]$ExportEvidencePath, [switch]$PluginUnavailable)
 
-function Send-OwnedMenuKey([string]$Key) {
-    $focus = [AppSmokeInput]::ForegroundFocus()
-    if ($focus -eq [IntPtr]::Zero -or [AppSmokeInput]::GetForegroundWindow() -ne $AppHandle) {
-        throw "No keyboard focus inside the foreground test app (key=$Key)."
-    }
-    [uint32]$owner = 0
-    $null = [AppSmokeInput]::GetWindowThreadProcessId($focus, [ref]$owner)
-    $owned = @($process.Id) + @(Get-CimInstance Win32_Process -Filter "Name = 'msedgewebview2.exe'" |
-        Where-Object { $_.CommandLine -like "*$userData*" } | ForEach-Object { $_.ProcessId })
-    if ($owner -notin $owned -or ($focus -ne $AppHandle -and -not [AppSmokeInput]::IsChild($AppHandle, $focus)) -or
-        [AppSmokeInput]::GetForegroundWindow() -ne $AppHandle -or [AppSmokeInput]::ForegroundFocus() -ne $focus) {
-        throw "Keyboard target is outside the owned test window (key=$Key hwnd=$focus pid=$owner)."
-    }
-    [System.Windows.Forms.SendKeys]::SendWait($Key)
-}
 function Get-OwnedOpenDialog {
     $root = [System.Windows.Automation.AutomationElement]::FromHandle($AppHandle)
     if ($root.Current.ProcessId -ne $process.Id -or $root.Current.NativeWindowHandle -ne $AppHandle.ToInt64()) {
@@ -462,7 +447,6 @@ try {
     Click-VisibleButton (Wait-Until -Description 'Open GitHub source panel' -Condition { Get-PickerItem 'GitHub からコードを引用' })
     $edit = Wait-Until -Description 'GitHub URL field' -Condition { Get-PickerItem 'GitHub ファイル URL' $true }
     $link = 'https://github.com/ssaattww/AsciiBlazor/blob/main/src/AsciiBlazor/MainPage.xaml.cs#L7'
-    Add-Type -AssemblyName System.Windows.Forms
     # The WebView2 edit has HWND=0 and appears in two UIA trees on Windows CI.
     # Activate/click only the scoped field using the same native ownership checks
     # as the other controls. WebView focus is asynchronous; verify it before Ctrl+V.
@@ -1104,6 +1088,177 @@ try {
     Select-LiveLine '項目本文 33 行目 1 番目' 'Same' -RenderedText
     Write-Host 'PASS: catalog list nesting, numbered/checklist/description/continuation and duplicate labels, undo/redo, exact save and reopen.'
 
+    # Structural keys operate on the real rendered item, not an independent source strip.
+    $structurePath=Join-Path $fixtures.FullName 'list-structure.adoc'
+    $structureSource="= Lists`r`n`r`n* Parent`r`n** Child`n*** Grandchild`r`n* Sibling`r`n* Last"
+    [IO.File]::WriteAllText($structurePath,$structureSource,$withBom)
+    Use-FilePicker $structurePath
+    $siblingLabel='項目本文 6 行目 1 番目'
+    function Get-ListEditorLeft([string]$Label) {
+        $g=Find-RevealedName $Label ([System.Windows.Automation.ControlType]::Group) $true
+        if ($g) { return $g.Current.BoundingRectangle.Left }
+    }
+    Select-LiveLine $siblingLabel 'Sibling' -RenderedText
+    $outerLeft=Get-ListEditorLeft $siblingLabel
+    Send-OwnedMenuKey '{TAB}'
+    $null=Wait-Until -Description 'Focus retained after indenting Sibling' -Condition {
+        (Read-ListEditor $siblingLabel) -ceq 'Sibling' -and (Get-ListEditorLeft $siblingLabel) -gt ($outerLeft+4)
+    }
+    Open-MenuCommand 'ファイル' '文書を保存'
+    $indented=$structureSource.Replace('* Sibling','** Sibling')
+    $null=Wait-Until -Description 'Tab changed the AsciiDoc marker and preserved source bytes' -Condition {
+        [Convert]::ToBase64String([IO.File]::ReadAllBytes($structurePath)) -ceq
+            [Convert]::ToBase64String([byte[]]($withBom.GetPreamble()+$withBom.GetBytes($indented)))
+    }
+    Use-FilePicker $structurePath
+    Select-LiveLine $siblingLabel 'Sibling' -RenderedText
+    $innerLeft=Get-ListEditorLeft $siblingLabel
+    Send-OwnedMenuKey '+{TAB}'
+    $null=Wait-Until -Description 'Focus retained after outdenting Sibling' -Condition {
+        (Read-ListEditor $siblingLabel) -ceq 'Sibling' -and (Get-ListEditorLeft $siblingLabel) -lt ($innerLeft-4)
+    }
+    Send-OwnedMenuKey '^z'
+    $null=Wait-Until -Description 'Structural undo remounted Sibling editor' -Condition {
+        (Read-ListEditor $siblingLabel) -ceq 'Sibling' -and (Get-ListEditorLeft $siblingLabel) -gt ($outerLeft+4)
+    }
+    Send-OwnedMenuKey '^y'
+    $null=Wait-Until -Description 'Structural redo remounted Sibling editor' -Condition {
+        (Read-ListEditor $siblingLabel) -ceq 'Sibling' -and (Get-ListEditorLeft $siblingLabel) -lt ($innerLeft-4)
+    }
+    Send-OwnedMenuKey '{END}{ENTER}'
+    $null=Wait-Until -Description 'Enter inserted a focused empty item before Last' -Condition {
+        (Read-ListEditor '項目本文 7 行目 1 番目') -ceq '{empty}'
+    }
+    Send-OwnedMenuKey 'Added'
+    Open-MenuCommand 'ファイル' '文書を保存'
+    $expectedStructure=$structureSource.Replace("* Sibling`r`n","* Sibling`r`n* Added`r`n")
+    $null=Wait-Until -Description 'Outdent, undo/redo and sibling insertion saved exact bytes' -Condition {
+        [Convert]::ToBase64String([IO.File]::ReadAllBytes($structurePath)) -ceq
+            [Convert]::ToBase64String([byte[]]($withBom.GetPreamble()+$withBom.GetBytes($expectedStructure)))
+    }
+    Use-FilePicker $structurePath
+    Select-LiveLine '項目本文 7 行目 1 番目' 'Added' -RenderedText
+    $pendingPath=Join-Path $fixtures.FullName 'list-structure-pending.adoc'
+    [IO.File]::WriteAllText($pendingPath,"* First`r`n* Last",$withBom)
+    Use-FilePicker $pendingPath
+    Select-LiveLine '項目 1 行目' '* First'
+    Send-OwnedMenuKey '{END}{ENTER}'
+    $null=Wait-Until -Description 'Plain list Enter opened a caret-only item' -Condition {
+        $field=Get-PickerItem '要素の AsciiDoc 構文' $true
+        $field -and $field.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -ceq '* '
+    }
+    Send-OwnedMenuKey '{TAB}'
+    $null=Wait-Until -Description 'Tab indented the unsaved item and retained focus' -Condition {
+        (Read-ListEditor '項目本文 3 行目 1 番目') -ceq '{empty}'
+    }
+    Send-OwnedMenuKey 'Child'
+    Open-MenuCommand 'ファイル' '文書を保存'
+    $expectedPending="* First`r`n`r`n** Child`r`n* Last"
+    $null=Wait-Until -Description 'Unsaved Enter plus Tab persisted the nested marker' -Condition {
+        [Convert]::ToBase64String([IO.File]::ReadAllBytes($pendingPath)) -ceq
+            [Convert]::ToBase64String([byte[]]($withBom.GetPreamble()+$withBom.GetBytes($expectedPending)))
+    }
+    Use-FilePicker $pendingPath
+    Select-LiveLine '項目本文 3 行目 1 番目' 'Child' -RenderedText
+    Write-Host 'PASS: real Windows list structure: Tab and Shift+Tab, structural undo/redo, Enter insert, exact save and reopen.'
+
+    # Enter inserts after the complete attached paragraph.
+    $attachedPath=Join-Path $fixtures.FullName 'list-attached.adoc'
+    $attachedSource="* Start`r`n+`nKept`r`nsecond line`n* Neighbor"
+    [IO.File]::WriteAllText($attachedPath,$attachedSource,$withBom)
+    Use-FilePicker $attachedPath
+    Select-LiveLine '項目本文 1 行目 1 番目' 'Start' -RenderedText
+    Send-OwnedMenuKey '{HOME}{RIGHT 2}{ENTER}'
+    $null=Wait-Until -Description 'Split item opens a sibling after its attached paragraph' -Condition {
+        (Read-ListEditor '項目本文 5 行目 1 番目') -ceq 'art'
+    }
+    Open-MenuCommand 'ファイル' '文書を保存'
+    $expectedAttached="* St`r`n+`nKept`r`nsecond line`n* art`n* Neighbor"
+    $null=Wait-Until -Description 'List continuation and neighboring lines retain exact bytes' -Condition {
+        [Convert]::ToBase64String([IO.File]::ReadAllBytes($attachedPath)) -ceq
+            [Convert]::ToBase64String([byte[]]($withBom.GetPreamble()+$withBom.GetBytes($expectedAttached)))
+    }
+    Use-FilePicker $attachedPath
+    Select-LiveLine '項目本文 5 行目 1 番目' 'art' -RenderedText
+
+    # Two edits before a structural command remain two separate undo steps.
+    $separatePath=Join-Path $fixtures.FullName 'list-history-separate.adoc'
+    $separateSource="* A`r`n* B"
+    [IO.File]::WriteAllText($separatePath,$separateSource,$withBom)
+    Use-FilePicker $separatePath
+    Select-LiveLine '項目 1 行目' '* A'
+    Send-OwnedMenuKey '{END}1'
+    Select-LiveLine '項目 2 行目' '* B'
+    Send-OwnedMenuKey '{END}2{TAB}'
+    $null=Wait-Until -Description 'Two edits before nesting' -Condition {
+        (Read-ListEditor '項目本文 2 行目 1 番目') -ceq 'B2'
+    }
+    Send-OwnedMenuKey '^z'
+    $null=Wait-Until -Description 'Undo nesting retains both separate edits' -Condition {
+        (Read-ListEditor '項目 2 行目') -ceq '* B2'
+    }
+    Send-OwnedMenuKey '^z'
+    $null=Wait-Until -Description 'Undo second text edit' -Condition {
+        (Read-ListEditor '項目 2 行目') -ceq '* B'
+    }
+    Send-OwnedMenuKey '^z'
+    $null=Wait-Until -Description 'Undo first text edit' -Condition {
+        (Read-ListEditor '項目 1 行目') -ceq '* A'
+    }
+    Send-OwnedMenuKey '^y'
+    $null=Wait-Until -Description 'Redo first text edit' -Condition {
+        (Read-ListEditor '項目 1 行目') -ceq '* A1'
+    }
+    Send-OwnedMenuKey '^y'
+    $null=Wait-Until -Description 'Redo second text edit' -Condition {
+        (Read-ListEditor '項目 2 行目') -ceq '* B2'
+    }
+    Send-OwnedMenuKey '^y'
+    $null=Wait-Until -Description 'Redo nesting after both edits' -Condition {
+        (Read-ListEditor '項目本文 2 行目 1 番目') -ceq 'B2'
+    }
+    Open-MenuCommand 'ファイル' '文書を保存'
+    $separateExpected="* A1`r`n** B2"
+    $null=Wait-Until -Description 'Separate edits and nesting save exact bytes' -Condition {
+        [Convert]::ToBase64String([IO.File]::ReadAllBytes($separatePath)) -ceq
+            [Convert]::ToBase64String([byte[]]($withBom.GetPreamble()+$withBom.GetBytes($separateExpected)))
+    }
+    Use-FilePicker $separatePath
+    Select-LiveLine '項目本文 2 行目 1 番目' 'B2' -RenderedText
+
+    # A structural remount must hand the following character edit back to the editor.
+    $mixedPath=Join-Path $fixtures.FullName 'mixed-list-history.adoc'
+    [IO.File]::WriteAllText($mixedPath,$structureSource,$withBom)
+    Use-FilePicker $mixedPath
+    Select-LiveLine $siblingLabel 'Sibling' -RenderedText
+    Send-OwnedMenuKey '{TAB}'
+    $null=Wait-Until -Description 'Mixed history: indent applied' -Condition {
+        (Read-ListEditor $siblingLabel) -ceq 'Sibling' -and (Get-ListEditorLeft $siblingLabel) -gt ($outerLeft+4)
+    }
+    Send-OwnedMenuKey '{END}X'
+    $null=Wait-Until -Description 'Mixed history: local text applied' -Condition { (Read-ListEditor $siblingLabel) -ceq 'SiblingX' }
+    Send-OwnedMenuKey '^z'
+    $null=Wait-Until -Description 'Mixed history: undo text only' -Condition {
+        (Read-ListEditor $siblingLabel) -ceq 'Sibling' -and (Get-ListEditorLeft $siblingLabel) -gt ($outerLeft+4)
+    }
+    Send-OwnedMenuKey '^z'
+    $null=Wait-Until -Description 'Mixed history: undo indent' -Condition {
+        (Read-ListEditor $siblingLabel) -ceq 'Sibling' -and (Get-ListEditorLeft $siblingLabel) -lt ($outerLeft+4)
+    }
+    Send-OwnedMenuKey '^y'
+    $null=Wait-Until -Description 'Mixed history: redo indent only' -Condition {
+        (Read-ListEditor $siblingLabel) -ceq 'Sibling' -and (Get-ListEditorLeft $siblingLabel) -gt ($outerLeft+4)
+    }
+    Send-OwnedMenuKey '^y'
+    $null=Wait-Until -Description 'Mixed history: redo text in the same item' -Condition { (Read-ListEditor $siblingLabel) -ceq 'SiblingX' }
+    Open-MenuCommand 'ファイル' '文書を保存'
+    $mixedExpected=$indented.Replace('** Sibling','** SiblingX')
+    $null=Wait-Until -Description 'Mixed history: save exactly matches both changes' -Condition {
+        [Convert]::ToBase64String([IO.File]::ReadAllBytes($mixedPath)) -ceq
+            [Convert]::ToBase64String([byte[]]($withBom.GetPreamble()+$withBom.GetBytes($mixedExpected)))
+    }
+    Write-Host 'PASS: Windows text and structure undo/redo survive frame changes, exact saved bytes including mixed endings and BOM.'
+
     # Open a copy with a document-relative image, change the image in place, then insert a table at character 4.
     $catalogEdit = Join-Path $fixtures.FullName 'catalog-edit.adoc'
     $svgFixture = Join-Path $PSScriptRoot '../samples/element-catalog/assets/window.svg'
@@ -1342,6 +1497,8 @@ try {
     $original="= Metadata`r`n:station: East`r`n`r`nLoc: {station}`n`n// Same`r`n`r`n// Same`r`n`r`nEnd"
     [IO.File]::WriteAllText($sourceEdit,$original,$withBom)
     Use-FilePicker $sourceEdit
+    $documentSettings=Wait-Until -Description 'Document source disclosure' -Condition { Find-RevealedName '文書設定・非表示の原文' ([System.Windows.Automation.ControlType]::Button) $true }
+    Click-VisibleButton $documentSettings -Pointer
     Select-LiveLine '原文 2 行目' ':station: East'
     Send-OwnedMenuKey '{END}{BACKSPACE 4}West'
     Select-LiveLine '原文 8 行目' '// Same'

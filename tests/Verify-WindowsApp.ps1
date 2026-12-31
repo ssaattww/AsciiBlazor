@@ -1,7 +1,8 @@
-﻿param([Parameter(Mandatory)][string]$ExePath, [switch]$CheckGitHubCredential, [string]$ExportEvidencePath, [switch]$PluginUnavailable)
+﻿param([Parameter(Mandatory)][string]$ExePath, [switch]$CheckGitHubCredential, [string]$ExportEvidencePath, [switch]$PluginUnavailable, [string[]]$StartupArguments, [string[]]$StartupExpected, [switch]$StartupEdit, [string]$StartupWorkingDirectory, [switch]$StartupFailure)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
+Add-Type -AssemblyName System.Windows.Forms
 if (-not ('AppSmokeInput' -as [type])) {
 Add-Type @'
 using System;
@@ -133,6 +134,22 @@ function Click-VisibleButton {
     Write-Host "Clicked owned native button at $($point.X),$($point.Y)."
 }
 
+function Send-OwnedMenuKey([string]$Key) {
+    $focus = [AppSmokeInput]::ForegroundFocus()
+    if ($focus -eq [IntPtr]::Zero -or [AppSmokeInput]::GetForegroundWindow() -ne $AppHandle) {
+        throw "No keyboard focus inside the foreground test app (key=$Key)."
+    }
+    [uint32]$owner = 0
+    $null = [AppSmokeInput]::GetWindowThreadProcessId($focus, [ref]$owner)
+    $owned = @($process.Id) + @(Get-CimInstance Win32_Process -Filter "Name = 'msedgewebview2.exe'" |
+        Where-Object { $_.CommandLine -like "*$userData*" } | ForEach-Object { $_.ProcessId })
+    if ($owner -notin $owned -or ($focus -ne $AppHandle -and -not [AppSmokeInput]::IsChild($AppHandle, $focus)) -or
+        [AppSmokeInput]::GetForegroundWindow() -ne $AppHandle -or [AppSmokeInput]::ForegroundFocus() -ne $focus) {
+        throw "Keyboard target is outside the owned test window (key=$Key hwnd=$focus pid=$owner)."
+    }
+    [System.Windows.Forms.SendKeys]::SendWait($Key)
+}
+
 function Open-MenuCommand([string]$Menu, [string]$Command) {
     $menuButton = Wait-Until -Description "Menu: $Menu" -Condition { Find-VisibleName $Menu }
     Click-VisibleButton $menuButton
@@ -149,8 +166,12 @@ $path = (Resolve-Path -LiteralPath $ExePath).Path
 $userData = Join-Path ([IO.Path]::GetTempPath()) ("AsciiBlazor-WebView2-" + [Guid]::NewGuid().ToString('N'))
 $start = [Diagnostics.ProcessStartInfo]::new()
 $start.FileName = $path
-$start.WorkingDirectory = Split-Path -Parent $path
+$start.WorkingDirectory = if ($StartupWorkingDirectory) { $StartupWorkingDirectory } else { Split-Path -Parent $path }
 $start.UseShellExecute = $false
+if ($StartupArguments) {
+    # Every test argument is a file path without embedded quotation marks.
+    $start.Arguments = ($StartupArguments | ForEach-Object { '"' + $_ + '"' }) -join ' '
+}
 $start.EnvironmentVariables['WEBVIEW2_USER_DATA_FOLDER'] = $userData
 $start.EnvironmentVariables['WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS'] = '--force-renderer-accessibility'
 Write-Host 'Launching the extracted application with an isolated WebView profile.'
@@ -175,6 +196,7 @@ try {
         }
     }
     if ($window.Current.Name -ne 'AsciiBlazor') { throw "Unexpected window title: $($window.Current.Name)" }
+    $AppHandle = [IntPtr]$window.Current.NativeWindowHandle
     Write-Host 'PASS: native AsciiBlazor window opened.'
     foreach ($label in @('ファイル', '表示', '挿入', '設定', 'ヘルプ')) {
         $null = Wait-Until -Description "Visible menu: $label" -Condition { Find-VisibleName $label }
@@ -182,6 +204,46 @@ try {
     if (Find-VisibleName 'GitHub 認証設定') { throw 'GitHub settings must be inside the menu.' }
     if (Find-VisibleName '文書を開く') { throw 'File command must be inside the menu.' }
     Write-Host 'PASS: five menu headings are visible, commands are contained in the menus.'
+    if ($StartupExpected) {
+        foreach ($expected in $StartupExpected) {
+            $null = Wait-Until -Description "Startup: $expected" -Condition { Find-VisibleName $expected }
+        }
+        if ($StartupFailure -and (Find-VisibleName 'Startup title')) { throw 'Rejected startup arguments unexpectedly opened a document.' }
+        if (Find-VisibleName '// OUTSIDE-RANGE') { throw 'Startup quotation included text outside the requested range.' }
+        if ($StartupEdit) {
+            $paragraph=Wait-Until -Description 'Startup document rendered text' -Condition { Find-VisibleName 'Startup body' }
+            Click-VisibleButton $paragraph -Pointer
+            function Read-StartupParagraph {
+                try {
+                    $group=Find-VisibleName '段落 3 行目'
+                    if (!$group) { return }
+                    $condition=[System.Windows.Automation.AndCondition]::new(
+                        [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty,'要素の AsciiDoc 構文'),
+                        [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::Edit))
+                    $field=$group.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$condition)
+                    if ($field -and !$field.Current.IsOffscreen) {
+                        return $field.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
+                    }
+                }
+                catch {
+                    # Only reads can be retried: a replaced WebView provider has no writable lifetime.
+                    if ($_.Exception.GetBaseException() -isnot [System.Windows.Automation.ElementNotAvailableException]) { throw }
+                }
+            }
+            $null=Wait-Until -Description 'Startup paragraph displays its original editable text' -Condition {
+                (Read-StartupParagraph) -ceq 'Startup body'
+            }
+            Send-OwnedMenuKey '^a'
+            Send-OwnedMenuKey 'Saved body'
+            $null=Wait-Until -Description 'Startup paragraph shows typed text before saving' -Condition {
+                (Read-StartupParagraph) -ceq 'Saved body'
+            }
+            Open-MenuCommand 'ファイル' '文書を保存'
+            $null=Wait-Until -Description 'Startup document saved' -Condition { Find-VisibleName '文書を保存しました。' }
+        }
+        Write-Host 'PASS: startup arguments and actual document display.'
+        return
+    }
     if (Find-VisibleName 'アプリケーション情報') { throw 'About content was initially visible.' }
     Open-MenuCommand 'ヘルプ' 'AsciiBlazor について'
     $null = Wait-Until -Description 'About information visible' -Condition { Find-VisibleName 'アプリケーション情報' }

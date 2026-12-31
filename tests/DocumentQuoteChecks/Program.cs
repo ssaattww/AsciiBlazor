@@ -1,5 +1,25 @@
 using AsciiBlazor.Preview;
 
+{
+    var baseDirectory = Path.GetFullPath(Path.GetTempPath());
+    var document = Path.Combine(baseDirectory, "with spaces", "sample.ADOC");
+    if (new StartupDocument([], baseDirectory).Take() != (null, null))
+        throw new InvalidOperationException("Startup without arguments changed behavior.");
+    var startup = new StartupDocument([document], baseDirectory);
+    if (startup.Take() != (document, null) || startup.Take() != (null, null))
+        throw new InvalidOperationException("Absolute startup path or one-time consumption failed.");
+    if (new StartupDocument([Path.Combine("with spaces", "sample.ADOC")], baseDirectory).Take() != (document, null))
+        throw new InvalidOperationException("Relative startup path was not resolved against the launch directory.");
+    foreach (var invalid in new[] { new[] { "" }, new[] { "sample.txt" }, new[] { "one.adoc", "two.adoc" }, new[] { "\0.adoc" } })
+    {
+        var request = new StartupDocument(invalid, baseDirectory).Take();
+        if (request.Path is not null || request.Error is null) throw new InvalidOperationException("Invalid startup arguments accepted.");
+    }
+    if (OperatingSystem.IsWindows() && new StartupDocument(["NUL.adoc"], baseDirectory).Take().Path is not null)
+        throw new InvalidOperationException("A Windows device alias was accepted as a document.");
+    Console.WriteLine("PASS: startup path with spaces, relative path, no arguments, invalid and excess arguments, one-time consumption.");
+}
+
 var fixtures = Path.Combine(AppContext.BaseDirectory, "fixtures");
 var a = new DocumentQuotes(Path.Combine(fixtures, "a/docs/sample.adoc"));
 var b = new DocumentQuotes(Path.Combine(fixtures, "b/docs/sample.adoc"));
@@ -199,6 +219,109 @@ try {
 } catch (InvalidDataException) { }
 
 // The same fixtures are exercised by the real renderer in Verify-ElementSyntax.html.
+{
+    const string source = "= T\r\n\r\n前は *同じ語* を確認。\r\n後は *同じ語* を修正。\n\n別の段落。 +\r\n明示改行の後。\r\n";
+    var view = new VisualDocument("", [
+        new(2, "", "前は *同じ語* を確認。\n後は *同じ語* を修正。", Kind: "range", Count: 2),
+        new(5, "", "別の段落。 +\n明示改行の後。", Kind: "range", Count: 2)], 0, 2);
+    var edited = ElementSyntax.ApplyLive(source, view, [
+        new(2, "前は *同じ語* を確認。\n後は *同追じ語* を修正。", Operation: "range"),
+        new(5, "別の段落。 +\n明追示改行の後。", Operation: "range")]);
+    if (edited != source.Replace("後は *同じ語*", "後は *同追じ語*").Replace("明示改行の後。", "明追示改行の後。"))
+        throw new InvalidDataException("Multi-line paragraph changed adjacent source or mixed newlines.");
+    Console.WriteLine("PASS: multi-line repeated inline edit and hardbreak retain mixed newlines and neighboring text.");
+}
+{
+    const string original = "\uFEFFNOTE: Same\r\n\r\n Same\nNeighbor";
+    var view = new VisualDocument("", [new(0, "", "Same", 1, 6, "block-text"), new(2, "", "Same", 1, 1, "block-text")], null, 0);
+    var result = ElementSyntax.ApplyLive(original, view, [new(0, "Same!", 1), new(2, "Same?", 1)]);
+    if (result != "\uFEFFNOTE: Same!\r\n\r\n Same?\nNeighbor") throw new InvalidDataException("Block editing changed the prefix, line endings or a neighbor.");
+    Console.WriteLine("PASS: one-line parser-owned block bodies preserve their prefix, BOM, line endings and neighbors.");
+}
+{
+    static VisualSlot Item(int line, int? parent, string marker, string text, string? prefix = null, bool continuation = false) =>
+        new(line, "", text, Part: 1, Offset: (prefix ?? marker + " ").Length, Kind: "list-text",
+            ListPrefix: prefix ?? marker + " ", ListMarker: marker, ListRootLine: 0, ListParentLine: parent, ListHasContinuation: continuation);
+    static void Require(bool condition, string message)
+    {
+        if (!condition) throw new InvalidDataException(message);
+    }
+    VisualSlot[] list = [Item(0, null, "*", "A"), Item(1, 0, "**", "B"),
+        Item(2, 1, "***", "C"), Item(3, 0, "**", "D"), Item(4, null, "*", "E")];
+    const string original = "\uFEFF* A\r\n** B\n*** C\r\n** D\n* E";
+    var indent = ListStructure.Apply(original, list, 3, "indent", 1, 1);
+    Require(indent.Source == original.Replace("** D", "*** D") && indent.Focus == new ListFocus(3, 1),
+        "Indent must preserve neighboring lines, CRLF/BOM and caret.");
+    Require(ListStructure.Verify(indent, [list[0],list[1],list[2],Item(3,1,"***","D"),list[4]]), "Indent parent proof");
+    Require(!ListStructure.Verify(indent, list), "Unexpected list structure accepted after indentation");
+    var outdent = ListStructure.Apply(original, list, 1, "outdent", 1, 1);
+    Require(outdent.Source == "\uFEFF* A\r\n** D\n* B\r\n** C\n* E" && outdent.Focus == new ListFocus(2, 1),
+        "Outdent must move the subtree after remaining siblings without changing their ancestry.");
+    Require(ListStructure.Verify(outdent, [list[0],Item(1,0,"**","D"),Item(2,null,"*","B"),Item(3,2,"**","C"),list[4]]),
+        "Outdent parent proof");
+    var enter = ListStructure.Apply(original, list, 1, "enter", 1, 1);
+    Require(enter.Source == "\uFEFF* A\r\n** B\n*** C\r\n** {empty}\r\n** D\n* E" && enter.Focus == new ListFocus(3, 0, true),
+        "Enter inserts after the existing subtree, not before its children.");
+    const string mixed = "\uFEFF* A\r\n* B\n. C\r\n.. D\n+\r\nKept paragraph\n* E";
+    VisualSlot[] tree = [Item(0,null,"*","A"),Item(1,null,"*","B"),Item(2,1,".","C"),Item(3,2,"..","D",continuation:true) with { ListAttachedThrough = 5 },Item(6,null,"*","E")];
+    var deeper = ListStructure.Apply(mixed, tree, 1, "indent", 1, 1);
+    var nestedTree = tree.ToArray();
+    nestedTree[1] = Item(1,0,"**","B");
+    Require(deeper.Source == mixed.Replace("* B","** B") && ListStructure.Verify(deeper, nestedTree),
+        "Tab changes the selected marker while preserving numbered descendants and their continuation.");
+    Require(!ListStructure.Verify(deeper, [..nestedTree[..3],Item(3,2,"..","D"),nestedTree[4]]), "Lost continuation ownership was not detected.");
+    var shallower = ListStructure.Apply(deeper.Source, nestedTree, 1, "outdent", 1, 1);
+    Require(shallower.Source == mixed && ListStructure.Verify(shallower, tree), "Shift+Tab restores the exact mixed list bytes.");
+    const string formatted = "* A\n* Before\n** *bold*\n* C";
+    VisualSlot[] formattedTree = [Item(0,null,"*","A"),Item(1,null,"*","Before"),Item(2,1,"**","*bold*"),Item(3,null,"*","C")];
+    var indented = ListStructure.Apply(formatted, formattedTree, 1, "indent", 2, 2);
+    Require(indented.Source == "* A\n** Before\n*** *bold*\n* C" && ListStructure.Verify(indented,[formattedTree[0],Item(1,0,"**","Before"),Item(2,1,"***","*bold*"),formattedTree[3]]), "Formatted descendant stays under its actual owner.");
+    Require(!ListStructure.Verify(indented,[formattedTree[0],Item(1,0,"**","Before"),Item(2,0,"**","*bold*"),formattedTree[3]]), "Changed parent of noneditable formatted descendant was accepted.");
+    var split = ListStructure.Apply(formatted, formattedTree, 1, "enter", 2, 2);
+    Require(split.Source == "* A\n* Be\n** *bold*\n* fore\n* C" && ListStructure.Verify(split,[formattedTree[0],Item(1,null,"*","Be"),formattedTree[2],Item(3,null,"*","fore"),Item(4,null,"*","C")]), "Enter preserves formatted child under the first item.");
+    const string owned = "Term:: Detail\n* A\n* B";
+    var ownA = Item(1,null,"*","A") with { ListRootLine=1, ListOwnerLine=0 };
+    var ownB = Item(2,null,"*","B") with { ListRootLine=1, ListOwnerLine=0 };
+    var ownIndent = ListStructure.Apply(owned,[ownA,ownB],2,"indent",1,1);
+    Require(ListStructure.Verify(ownIndent,[ownA,ownB with { ListParentLine=1,ListMarker="**",ListPrefix="** " }]),"An ordered or unordered sublist of a description item has an external owner.");
+    Require(!ListStructure.Verify(ownIndent,[ownA,ownB with { ListParentLine=1,ListMarker="**",ListPrefix="** ",ListOwnerLine=null }]),"Detached description owner accepted.");
+    const string attached = "\uFEFF* Start\r\n+\nKept\r\nsecond line\n* Neighbor";
+    var attachment = Item(0,null,"*","Start",continuation:true) with { ListAttachedThrough = 3 };
+    var continuation = ListStructure.Apply(attached, [attachment,Item(4,null,"*","Neighbor")], 0, "enter", 2, 2);
+    Require(continuation.Source == "\uFEFF* St\r\n+\nKept\r\nsecond line\n* art\n* Neighbor" &&
+        ListStructure.Verify(continuation, [attachment with { Original = "St" },Item(4,null,"*","art"),Item(5,null,"*","Neighbor")]) &&
+        continuation.Focus == new ListFocus(4,0), "Enter inserts the next sibling after the exact attached paragraph.");
+    var task = ListStructure.Apply("* [x] Done", [Item(0,null,"*","Done","* [x] ")], 0, "enter", 4, 4);
+    Require(task.Source == "* [x] Done\n* [ ] {empty}", "The new checklist item must be unchecked.");
+    var exit = ListStructure.Apply("* A\r\n* {empty}\r\n", [Item(0,null,"*","A"), Item(1,null,"*","{empty}")], 1, "enter", 0, 0);
+    Require(exit.Source == "* A\r\n\r\n{empty}\r\n" && exit.Focus == new ListFocus(2,0,true), "Exit empty list item.");
+    Require(ListStructure.RebaseLine(3, "A\r\nB\nC\r\n* D", 0, 1, "A\r\nSecond") == 4, "Track item through preceding block insertion.");
+    Require(ListStructure.RebaseLine(3, "A\r\nB\nC\r\n* D", 8, 11, "* D revised") == 3, "Track unchanged physical list line.");
+    var draftSource = "* First\r\n* Last";
+    var draftView = new VisualDocument("", [
+        new(0, "* ", "First", Kind: "item"), new(1, "* ", "Last", Kind: "item")], null, 0);
+    var trackedLine = -1;
+    var draft = ElementSyntax.ApplyLive(draftSource, draftView, [
+        new(0, "* First\n\n* {empty}", Operation: "replace")], trackReplacement: (before, edit, from, to, text) =>
+        trackedLine = ElementSyntax.PhysicalLine(before, from) +
+            ElementSyntax.PhysicalLine(text, ElementSyntax.PlacedOffset(edit.Text, text, "* {empty}", 2)));
+    Require(draft == "* First\r\n\r\n* {empty}\r\n* Last" && trackedLine == 2, "Locate an unsaved newly inserted item.");
+    var draftIndent = ListStructure.Apply(draft, [
+        Item(0,null,"*","First"),Item(2,null,"*","{empty}"),Item(3,null,"*","Last")], trackedLine, "indent", 0, 0);
+    Require(draftIndent.Source == draft.Replace("* {empty}", "** {empty}") && draftIndent.Focus == new ListFocus(2,0,true),
+        "Tab applies to the newly created empty item, not the original item.");
+    foreach (var invalid in new[] { "indent", "outdent" })
+    {
+        try { ListStructure.Apply(original, list, 0, invalid, 0, 0); throw new Exception("Unsupported level edit accepted."); }
+        catch (InvalidDataException) { }
+    }
+    try {
+        ListStructure.Apply("* A\n+\nText\n* B", [Item(0,null,"*","A",continuation:true),Item(3,null,"*","B")], 0, "enter", 1, 1);
+        throw new Exception("Unproven continuation range accepted.");
+    } catch (InvalidDataException) { }
+    Console.WriteLine("PASS: structural list edit, subtree/indent/outdent/checklist/empty exit/caret/source and parser topology.");
+}
+
 void VerifyLiveList(string source, string expected, params VisualTextEdit[] edits)
 {
     var slots = source.Split('\n').Select((line,i) => (line,i)).Where(x=>x.line.Length>0).Select(x =>
