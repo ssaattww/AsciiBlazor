@@ -66,11 +66,12 @@ foreach (var item in cases) {
     while (diff < Math.Min(left.Length, right.Length) && left[diff] == right[diff]) diff++;
     var equalDom = diff == left.Length && diff == right.Length;
     var equalText = VisibleText(a) == VisibleText(b);
-    var expectedDifferencesOnly = equalDom || ((item.Name is "table" or "catalog") && MatchesKnownDifferences(a, b));
+    var expectedDifferencesOnly = ExpectedDifferencesOnly(item.Name, a, b);
+    var rejectedDifferences = expectedDifferencesOnly ? RejectUnknownDifferences(item.Name, a, html, parser) : [];
     if (!okRef || csProbe != item.Expected || !linesOk || !equalText || !expectedDifferencesOnly || result.HasErrors) failedChecks++;
     evidence.Add(new { item.Name, chars = item.Source!.Length, equalDom, equalText, jsProbe, csProbe,
         item.Expected, oracleProbe = okRef, csProbeOk = item.Selector == null ? (bool?)null : csProbe == item.Expected,
-        linesOk, expectedDifferencesOnly, jsNodes = a.QuerySelectorAll("*").Length, csNodes = b.QuerySelectorAll("*").Length,
+        linesOk, expectedDifferencesOnly, rejectedDifferences, jsNodes = a.QuerySelectorAll("*").Length, csNodes = b.QuerySelectorAll("*").Length,
         firstDomDifference = equalDom ? null : new { token = diff, js = left.ElementAtOrDefault(diff), cs = right.ElementAtOrDefault(diff) },
         jsParagraphLines = reference.ParagraphLines, csParagraphRanges = positions, jsMs = reference.Samples,
         csMs = samples, jsTiming = Timing(reference.Samples), csTiming = Timing(samples), diagnostics = result.Diagnostics.Select(d => d.ToString()) });
@@ -103,22 +104,73 @@ static object? Timing(double[] samples) {
     return new { median = (sorted[24] + sorted[25]) / 2, p95 = sorted[47] };
 }
 
-// 報告済みの差だけを正規化したコピーでもう一度全文を比較する。
-static bool MatchesKnownDifferences(IElement left, IElement candidate) {
-    var right = (IElement)candidate.Clone(true);
-    foreach (var col in right.QuerySelectorAll("col[style='width: 50%;']")) {
-        col.RemoveAttribute("style");
-        col.SetAttribute("width","50%");
+// 候補のDOMは変更せず、基準側に既知の差だけを加えた期待DOMと比較する。
+static bool ExpectedDifferencesOnly(string name, IElement reference, IElement candidate) {
+    if (Dom(reference).SequenceEqual(Dom(candidate))) return true;
+    if (name is not ("table" or "catalog")) return false;
+    var expected = (IElement)reference.Clone(true);
+    var cols = expected.QuerySelectorAll("colgroup > col[width='50%']");
+    if (cols.Length != (name == "table" ? 2 : 12)) return false;
+    foreach (var col in cols) {
+        col.RemoveAttribute("width");
+        col.SetAttribute("style", "width: 50%;");
     }
-    foreach (var div in right.QuerySelectorAll("div[style='page-break-after: always;']")) {
-        div.RemoveAttribute("style");
-        div.ClassList.Add("page-break");
+    if (name == "catalog") {
+        var pageBreaks = expected.QuerySelectorAll("div[class='page-break']");
+        if (pageBreaks.Length != 1) return false;
+        pageBreaks[0].RemoveAttribute("class");
+        pageBreaks[0].SetAttribute("style", "page-break-after: always;");
+        // 固定カタログで観測された2箇所のみ。別の行や子要素の追加は一致しない。
+        if (!AddKnownHighlight(expected, "public record Reading(string Station, int Temperature);", 1) ||
+            !AddKnownHighlight(expected, "var city = \"東京\";\n// ここは注目する行\n\nvar markup = \"<駅>🚃\";\nreturn city + markup;", 2))
+            return false;
     }
-    foreach (var span in right.QuerySelectorAll("pre code > span.highlight")) {
-        span.Replace(right.Owner!.CreateTextNode(span.TextContent));
+    expected.Normalize();
+    return Dom(expected).SequenceEqual(Dom(candidate));
+}
+
+static bool AddKnownHighlight(IElement expected, string codeText, int lineNumber) {
+    var matches = expected.QuerySelectorAll("pre > code")
+        .Where(code => code.TextContent == codeText && code.ChildNodes.Length == 1 && code.FirstChild is IText).ToArray();
+    if (matches.Length != 1) return false;
+    var code = matches[0];
+    var lines = codeText.Split('\n');
+    int start = lines.Take(lineNumber - 1).Sum(line => line.Length + 1);
+    int end = start + lines[lineNumber - 1].Length;
+    var owner = code.Owner!;
+    var span = owner.CreateElement("span");
+    span.ClassList.Add("highlight");
+    span.TextContent = codeText[start..end];
+    code.TextContent = "";
+    if (start > 0) code.AppendChild(owner.CreateTextNode(codeText[..start]));
+    code.AppendChild(span);
+    if (end < codeText.Length) code.AppendChild(owner.CreateTextNode(codeText[end..]));
+    return true;
+}
+
+// 候補DOMそのものから未知の差が取り除かれないことを実際の出力で検証する。
+static string[] RejectUnknownDifferences(string name, IElement reference, string html, HtmlParser parser) {
+    var variants = new List<(string Label, string Html)>();
+    if (name == "table") {
+        variants.Add(("unknown-element", html + "<hr>"));
+        variants.Add(("additional-column-width", ReplaceOnce(html, "<col style=\"width: 50%;\">", "<col style=\"width: 50%;\" width=\"17%\">")));
+    } else if (name == "catalog") {
+        variants.Add(("highlight-child", ReplaceOnce(html, "<span class=\"highlight\">// ここは注目する行</span>", "<span class=\"highlight\"><em>// ここは注目する行</em></span>")));
+        var unmarked = ReplaceOnce(html, "<span class=\"highlight\">// ここは注目する行</span>", "// ここは注目する行");
+        variants.Add(("highlight-moved", ReplaceOnce(unmarked, "var markup = \"&lt;駅&gt;🚃\";", "<span class=\"highlight\">var markup = \"&lt;駅&gt;🚃\";</span>")));
     }
-    right.Normalize();
-    return Dom(right).SequenceEqual(Dom(left));
+    foreach (var (label, alteredHtml) in variants) {
+        var altered = parser.ParseDocument(alteredHtml).Body!;
+        if (VisibleText(reference) != VisibleText(altered) || ExpectedDifferencesOnly(name, reference, altered))
+            throw new InvalidOperationException($"構造差の検出に失敗: {label}");
+    }
+    return variants.Select(v => v.Label).ToArray();
+}
+
+static string ReplaceOnce(string source, string before, string after) {
+    var index = source.IndexOf(before, StringComparison.Ordinal);
+    if (index < 0) throw new InvalidOperationException($"差分検証の前提となるHTMLがありません: {before}");
+    return source[..index] + after + source[(index + before.Length)..];
 }
 
 static string? Probe(IElement body, Input item) => item.Selector == null ? null : body.QuerySelector(item.Selector)?.TextContent.Trim();
