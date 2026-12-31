@@ -66,20 +66,53 @@ try{
     check((await x.read())[0].text===changed,'wrong duplicate or empty cell');
     await until(()=>first(x.d)?.rows[2]?.cells[2]?.textContent.trim()==='Second','text not rendered');
     let items=menu(first(x.d).rows[2].cells[1],true);
-    check(items.map(b=>b.textContent).join('/')==='AsciiDoc構文を編集/3 行目を削除/2 列目を削除','context on logical cell');
-    items[1].click();await expectTable(3,3);
+    check(items.map(b=>b.textContent).join('/')==='3 行目を削除/2 列目を削除','context on logical cell');
+    items[0].click();await expectTable(3,3);
     key(x.d.activeElement,'z',{ctrlKey:true});check((await x.read())[0].text===changed,'row delete undo');
     key(x.d.activeElement,'y',{ctrlKey:true});check(!(await x.read())[0].text.includes('Second'),'row delete redo');
-    x.d.activeElement.blur();await expectTable(3,3);items=menu(first(x.d).rows[1].cells[1]);items[2].click();await expectTable(3,2);
+    x.d.activeElement.blur();await expectTable(3,3);items=menu(first(x.d).rows[1].cells[1]);items[1].click();await expectTable(3,2);
     check(expectedHead().join('|')==='Same|Value','header drift after delete column');
-    items=menu(first(x.d).rows[0].cells[0]);check(items[1].disabled,'header deletion enabled');items[0].click();
+    items=menu(first(x.d).rows[0].cells[0]);check(items[0].disabled,'header deletion enabled');key(x.d.activeElement,'Escape');first(x.d).closest('.live-block').click();
     let input=x.d.activeElement;check(input.tagName==='TEXTAREA'&&input.value.includes('|===')&&!input.value.includes('Intro'),'raw target wrong');
     input.value=input.value.replace('Value','Label');input.dispatchEvent(new Event('input'));input.blur();
     await until(()=>first(x.d)?.tHead?.textContent.includes('Label'),'raw -> rendered');
     check(tables(x.d)[1].textContent.includes('Same')&&x.d.body.textContent.includes('Tail'),'neighbor lost');x.close();
+    // From an open cell, a click on the same table's gutter must enter its
+    // raw source directly, keeping the completed cell edit and its history.
+    x=await fixture(prefix+bodyTable+tail);t=first(x.d);
+    const otherTable=tables(x.d)[1].outerHTML;
+    const cellInput=set(t.rows[1].cells[1],'New');
+    cellInput.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}));
+    cellInput.value='観測';
+    cellInput.dispatchEvent(new InputEvent('input',{bubbles:true,isComposing:true}));
+    cellInput.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true,data:'観測'}));
+    const last=t.rows[0].cells[1].getBoundingClientRect(),gx=last.right+10,gy=last.top+last.height/2;
+    const hit=x.d.elementFromPoint(gx,gy);
+    check(hit===t.closest('.live-block'),'raw source gutter is not a physical pointer target');
+    hit.dispatchEvent(new MouseEvent('click',{bubbles:true,clientX:gx,clientY:gy}));
+    const localRaw=x.d.activeElement;
+    check(localRaw.ariaLabel==='要素の AsciiDoc 構文'&&localRaw.value===bodyTable.replace('|Same |Same','|Same |観測'),'active cell to raw lost the edited content');
+    key(localRaw,'Escape');
+    await until(()=>first(x.d)?.rows[1]?.cells[1]?.textContent.trim()==='観測','Escape from raw lost the committed cell value');
+    const proof=await x.read();
+    check(await fullCandidate(x,proof)&&proof[0].text===bodyTable.replace('|Same |Same','|Same |観測'),'active cell to raw lost table proof');
+    key(x.d.activeElement,'z',{ctrlKey:true});key(x.d.activeElement,'Escape');
+    await until(()=>first(x.d)?.rows[1]?.cells[1]?.textContent.trim()==='New','raw transfer broke IME undo');
+    key(x.d.activeElement,'y',{ctrlKey:true});key(x.d.activeElement,'Escape');
+    await until(()=>first(x.d)?.rows[1]?.cells[1]?.textContent.trim()==='観測','raw transfer broke IME redo');
+    check(tables(x.d)[1].outerHTML===otherTable,'raw transfer changed another table');
+    x.close();
     // First and last physical grid boundaries, including unheaded tables.
     x=await fixture('|===\n|A|B\n|C|D\n|===');t=first(x.d);
-    hover(t.rows[0].cells[0],'top').click();await expectTable(3,2);
+    const move=(x,y)=>{const d=t.ownerDocument,hit=d.elementFromPoint(x,y);
+        check(hit,'pointer is outside the fixture');hit.dispatchEvent(new PointerEvent('pointermove',{bubbles:true,clientX:x,clientY:y}));
+        return d.querySelector('.table-boundary');};
+    const z=t.rows[0].cells[0].getBoundingClientRect(),mid=z.left+z.width/2;
+    let plus=move(mid,z.top-3);check(plus?.ariaLabel==='1 行目に空行を挿入','outer top hover missing');
+    check(move(mid,z.top)===plus,'crossing onto + lost the button');
+    check(!move(mid,z.top+z.height/2),'moving away kept + visible');
+    plus=move(mid,z.top-3);check(t.ownerDocument.elementFromPoint(mid,z.top)===plus,'visible + cannot receive pointer');
+    plus.click();await expectTable(3,2);
     hover(first(x.d).rows[2].cells[0],'bottom').click();await expectTable(4,2);
     hover(first(x.d).rows[0].cells[0],'left').click();await expectTable(4,3);
     hover(first(x.d).rows[0].cells[2],'right').click();await expectTable(4,4);
@@ -93,7 +126,7 @@ try{
         const source='[cols="1,1"]\n|===\n|A|B\n|C|D\n\n\n|E|F\n\n|G|H\n|===';
         x=await fixture(prefix+source+tail);t=first(x.d);check(!t.tHead,'original table unexpectedly headed');
         const neighbor=tables(x.d)[1].outerHTML;
-        menu(t.rows[row].cells[0])[1].click();await expectTable(3,2);
+        menu(t.rows[row].cells[0])[0].click();await expectTable(3,2);
         check(!first(x.d).tHead&&first(x.d).tBodies[0].rows.length===3,'row deletion invented a heading');
         const changed=source.replace(row===0?'|A|B\n':'|C|D\n','').replace('\n\n\n|E','\n|E');
         const edit=(await x.read())[0];check(edit.text===changed,'unrelated gap changed on row deletion');
@@ -141,7 +174,7 @@ try{
     x=await fixture(prefix+plain+tail);t=first(x.d);
     let unsafe=set(t.rows[0].cells[0],'C:'+String.fromCharCode(92));
     check(unsafe.value==='Left','unsafe single backslash accepted');
-    check(unsafe.parentElement.querySelector('[role=status]:not([hidden])')?.textContent.includes('AsciiDoc構文を編集'),'unsafe input lacks a recovery instruction');
+    check(unsafe.parentElement.querySelector('[role=status]:not([hidden])')?.textContent.includes('表全体の原文'),'unsafe input lacks a recovery instruction');
     for(const value of ['C:'+String.fromCharCode(92).repeat(2),'Left|Extra']){
         unsafe.value=value;unsafe.dispatchEvent(new InputEvent('input',{bubbles:true}));
         check(unsafe.value==='Left','unsafe delimiter accepted');
@@ -156,10 +189,10 @@ try{
     const weightedPlus=hover(t.rows[1].cells[0],'right');check(weightedPlus,'equal weights did not expose column insert');
     weightedPlus.click();await expectTable(3,3);
     check((await x.read())[0].text.startsWith('[cols="2,2,2",options="header"]'),'weight or header attribute lost');
-    menu(first(x.d).rows[1].cells[1])[2].click();await expectTable(3,2);
+    menu(first(x.d).rows[1].cells[1])[1].click();await expectTable(3,2);
     check((await x.read()).length===0,'column insert/remove did not restore original weight');
     check(first(x.d).tHead.rows[0].cells[1].textContent==='Value','equal-weight header changed');
-    menu(first(x.d).rows[1].cells[1])[2].click();await expectTable(3,1);
+    menu(first(x.d).rows[1].cells[1])[1].click();await expectTable(3,1);
     check((await x.read())[0].text.startsWith('[cols="1",options="header"]'),'one column must declare column count, not relative weight');
     check(first(x.d).tHead.rows[0].cells[0].textContent==='Same','single-column heading changed');
     hover(first(x.d).rows[0].cells[0],'right').click();await expectTable(3,2);
@@ -203,7 +236,7 @@ try{
     editAttribute(3,':unused: New');
     check(await fullCandidate(x,await x.read()),'unreferenced attribute unnecessarily blocked');x.close();
     // A deliberate raw table change can coexist with an attribute change.
-    x=await fixture(withAttributes);editAttribute(1,':project: Jupiter');menu(first(x.d).rows[0].cells[0])[0].click();
+    x=await fixture(withAttributes);editAttribute(1,':project: Jupiter');first(x.d).closest('.live-block').click();
     const explicit=x.d.activeElement;explicit.value=explicit.value.replace('Left','RawAfter');explicit.dispatchEvent(new InputEvent('input',{bubbles:true}));explicit.blur();
     check(await fullCandidate(x,await x.read()),'explicit local raw source edit unnecessarily blocked');x.close();
     // The authoritative save gate parses the final document, including attribute

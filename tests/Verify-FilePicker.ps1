@@ -1448,7 +1448,7 @@ try {
         $point.X=[int]($area.Left+($minX+$maxX)/2);$point.Y=[int]($area.Top+($minY+$maxY)/2)
         return $point
     }
-    function Invoke-GridBoundary([string]$Cell,[string]$Neighbor,[string]$Label,[switch]$Top) {
+    function Invoke-GridBoundary([string]$Cell,[string]$Neighbor,[string]$Label,[switch]$Top,[switch]$OuterRight) {
         Add-Type -AssemblyName System.Drawing
         $client=[AppSmokeInput+RECT]::new();$origin=[AppSmokeInput+POINT]::new()
         if (![AppSmokeInput]::GetClientRect($AppHandle,[ref]$client) -or ![AppSmokeInput]::ClientToScreen($AppHandle,[ref]$origin)) {throw 'Could not measure the app client area.'}
@@ -1462,12 +1462,14 @@ try {
         $cellRect=$cellItem.Current.BoundingRectangle;$otherRect=$otherItem.Current.BoundingRectangle
         Write-Host "Grid boundary $Label : $Cell=$cellRect, $Neighbor=$otherRect, visible=$area scale=$scale"
         $axis=if($Top){'row'}else{'column'}
-        foreach ($side in 0,1) {
+        $sides=if($OuterRight){@(0)}else{@(0,1)}
+        foreach ($side in $sides) {
             $item=if ($side -eq 0) {$cellItem} else {$otherItem}
             $rect=$item.Current.BoundingRectangle
             if ($rect.IsEmpty -or !$area.Contains($rect) -or $item.Current.IsOffscreen) { throw 'Boundary cell is not fully visible.' }
-            # Preserve the already examined 1..5 px boundary range; change only the input and evidence.
-            foreach ($offset in 1,2,3,4,5) {
+            # For the outside edge, move directly from the cell centre to the gutter.
+            $offsets=if($OuterRight){@([int][Math]::Max(2,[Math]::Round(3*$scale)))}else{@(1,2,3,4,5)}
+            foreach ($offset in $offsets) {
                 $center=[AppSmokeInput+POINT]::new()
                 $center.X=[int]($rect.Left+$rect.Width/2);$center.Y=[int]($rect.Top+$rect.Height/2)
                 $point=[AppSmokeInput+POINT]::new();$point.X=$center.X;$point.Y=$center.Y
@@ -1477,7 +1479,7 @@ try {
                     $point.Y=$edge.Y+$(if($side -eq 0){$offset}else{-$offset})
                 } else {
                     $edge.X=if ($side -eq 0) {[int]$rect.Right} else {[int]$rect.Left}
-                    $point.X=$edge.X+$(if($side -eq 0){-$offset}else{$offset})
+                    $point.X=$edge.X+$(if($OuterRight){$offset}elseif($side -eq 0){-$offset}else{$offset})
                 }
                 if($item.Current.BoundingRectangle -ne $rect){throw 'Boundary cell moved before native input.'}
                 Move-GridPointer $center $area $ownedPids
@@ -1513,6 +1515,14 @@ try {
         }
         throw "Native hover exposed neither an accessible nor a visually proven $Label on either adjoining cell."
     }
+    Invoke-GridBoundary 'Right' 'Right' '3 列目に空列を挿入' -OuterRight
+    $null=Get-GridCell '空のセル (2 行 3 列)'
+    Send-OwnedMenuKey '^z'
+    $null=Wait-Until -Description 'Undo restored the two-column table source' -Condition {
+        $raw=Get-PickerItem '要素の AsciiDoc 構文' $true
+        $raw -and $raw.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value.Contains('|Name|Value')
+    }
+    Send-OwnedMenuKey '{ESC}'
     Invoke-GridBoundary 'Left' 'Right' '2 列目に空列を挿入'
     $null=Get-GridCell '空のセル (2 行 2 列)'
     Invoke-GridBoundary 'Left' 'Name' '2 行目に空行を挿入' -Top
@@ -1544,8 +1554,15 @@ try {
         $edit=Get-PickerItem '3 行 3 列のセル' $true
         $edit -and $edit.Current.HasKeyboardFocus -and $edit.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -ceq 'RightX'
     }
-    Send-OwnedMenuKey '+{F10}'
-    Click-VisibleButton (Wait-Until -Description 'Edit only the selected table source' -Condition {Get-PickerItem 'AsciiDoc構文を編集'}) -Pointer
+    # Click the table's gutter beyond the 6 CSS px insertion zone to edit the whole table.
+    $last=(Get-GridCell 'Value').Current.BoundingRectangle
+    $point=[AppSmokeInput+POINT]::new();$scale=[AppSmokeInput]::GetDpiForWindow($AppHandle)/96.0
+    $point.X=[int]($last.Right+10*$scale);$point.Y=[int]($last.Top+$last.Height/2)
+    $area=(Find-VisibleName '文書のプレビュー').Current.BoundingRectangle
+    $pids=@($process.Id)+@(Get-CimInstance Win32_Process -Filter "Name = 'msedgewebview2.exe'" | Where-Object { $_.CommandLine -like "*$userData*" } | ForEach-Object { $_.ProcessId })
+    Move-GridPointer $point $area $pids
+    [AppSmokeInput]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
+    [AppSmokeInput]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
     $raw=Wait-Until -Description 'Local source contains the selected table' -Condition {Get-PickerItem '要素の AsciiDoc 構文' $true}
     $rawValue=$raw.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
     if ($rawValue -notmatch [regex]::Escape('|Left||RightX') -or $rawValue.Contains('Neighbor')) { throw 'Raw action opened the wrong source extent.' }
@@ -1553,7 +1570,7 @@ try {
     Assert-GridBytes ($gridEmpty.Replace('Right','RightX').Replace('|||','||New|'))
     Use-FilePicker $gridPath
     $null=Get-GridCell 'RightX'
-    Write-Host 'PASS: native table boundary +, empty-column save/reopen, direct cell input, keyboard context/local source and exact bytes.'
+    Write-Host 'PASS: native table boundary +, empty-column save/reopen, direct cell input, outside and inside hover, direct local source and exact bytes.'
 
     # A hidden attribute and duplicate comments are physical source in the same editor.
     $sourceEdit=Join-Path $fixtures.FullName 'catalog-local-source.adoc'
