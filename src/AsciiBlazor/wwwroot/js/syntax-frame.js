@@ -1,5 +1,5 @@
 // Runs inside the opaque preview frame. Only parser-issued source anchors become editable.
-export function syntaxFrame({headerLine, empty}, tableGrid, tableSignature) {
+export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, tableSignature, tableAttributeConflict) {
     const groups = [], undo = [], redo = [], listRegions = [];
     let port, active, helper, lastCaret, composing = false, pointerTransfer = false, nextId = 0, revision = 0;
     const pending = new Map();
@@ -11,7 +11,7 @@ export function syntaxFrame({headerLine, empty}, tableGrid, tableSignature) {
         return groups.filter(g => groupValue(g)!==g.original).map(g => ({
             line:g.line, part:g.part, text:groupValue(g),
             ...(g.tableRange&&g.blocks[0]?.lineMap?{lineMap:g.blocks[0].lineMap}:{}),
-            ...(g.blocks.some(b=>b.tableExpected)?{tableChecks:g.blocks.filter(b=>b.tableExpected).map(b=>({raw:b.raw,expected:b.tableExpected}))}:{}),
+            ...(g.blocks.some(b=>b.tableExpected)?{tableChecks:g.blocks.filter(b=>b.tableExpected).map(b=>({raw:b.raw,expected:b.tableExpected,context:g.tableContext}))}:{}),
             operation:g.tail ? 'end' : !g.blocks.length ? 'join' : g.kind==='code' ? 'code' : g.kind==='image'?(g.blocks.length>1?'image-blocks':'image'):g.kind==='range'?'range':g.literal ? null : 'replace'
         }));
     }
@@ -21,7 +21,7 @@ export function syntaxFrame({headerLine, empty}, tableGrid, tableSignature) {
         b.revision=token;
         if (!port || !b.raw || b.group.literal&&b.group.kind!=='range' || b.raw===b.group.original) return;
         pending.set(b.id,{b,raw:b.raw});
-        port.postMessage({type:'render-block', id:b.id, revision:token, raw:b.raw,imagesDir:b.group.imagesDir,tableExpected:b.tableExpected});
+        port.postMessage({type:'render-block', id:b.id, revision:token, raw:b.raw,imagesDir:b.group.imagesDir,tableExpected:b.tableExpected,tableContext:b.tableExpected||b.group.tableRange||/^\[cols=.*\]\n\|===/.test(b.raw)?b.group.tableContext:null});
     }
     const off = () => { if (helper) { helper.remove(); helper=null; } };
     function label(b) {
@@ -95,6 +95,16 @@ export function syntaxFrame({headerLine, empty}, tableGrid, tableSignature) {
         if(!b.group.tableRange&&(b.group.literal||!/^\[cols="1(?:,1)*"\]\n\|===\n/.test(b.raw)))return null;
         return b.el.querySelector('table');
     }
+    function contextConflict(b){
+        return tableAttributeConflict(b.raw,groups.map(g=>({line:g.tail?Number.MAX_SAFE_INTEGER:g.line,before:g.original,after:groupValue(g)})),b.group.line);
+    }
+    function explainContextConflict(b){
+        b.el.querySelector('.table-context-warning')?.remove();
+        const warning=document.createElement('small');warning.className='table-context-warning';warning.setAttribute('role','status');
+        warning.textContent='参照属性が未保存です。属性変更を先に保存して開き直すか、AsciiDoc構文を編集してください。';
+        const button=document.createElement('button');button.type='button';button.textContent='AsciiDoc構文を編集';
+        button.onclick=e=>{e.stopPropagation();edit(b,0);};warning.append(button);b.el.append(warning);
+    }
     function editInsertedCell(b,cell,caret=null){
         if(!cell)return false;
         const table=cell.closest('table');
@@ -102,6 +112,8 @@ export function syntaxFrame({headerLine, empty}, tableGrid, tableSignature) {
         const ri=cell.parentElement.rowIndex,ci=cell.cellIndex;
         const found=tableGrid(b.raw,table)?.cellAt(ri,ci);
         if(!found)return false;
+        if(contextConflict(b)){explainContextConflict(b);return true;}
+        b.el.querySelector('.table-context-warning')?.remove();
         const {start,value}=found;
         finish(active?.block===b&&active.cellStart!==undefined);
         if(!cell.isConnected)return false;
@@ -205,6 +217,7 @@ export function syntaxFrame({headerLine, empty}, tableGrid, tableSignature) {
     let boundary;
     function clearBoundary(){boundary?.button.remove();boundary=null;}
     function tableChange(b,table,axis,index,remove){
+        if(contextConflict(b)){off();clearBoundary();explainContextConflict(b);return;}
         const grid=tableGrid(b.raw,table),next=grid?.change(axis,index,remove);
         if(next==null)return;
         finish(active?.block===b);off();clearBoundary();
@@ -336,7 +349,7 @@ export function syntaxFrame({headerLine, empty}, tableGrid, tableSignature) {
     function register(target,tail=false) {
         const original=tail?'':(target.dataset.liveRaw ?? target.dataset.syntaxPrefix+target.textContent);
         const g={line:tail?-1:Number(target.dataset.editLine),part:Number(target.dataset.editPart||0),
-            original,tableRange:target.dataset.tableRange==='true',kind:target.dataset.editKind,beforeMetadata:target.dataset.beforeMetadata==='true',sourceOnly:target.dataset.sourceOnly==='true',regionLabel:target.getAttribute('aria-label')||'',imagesDir:target.dataset.imagesDir||'',tail,joinBefore:target.dataset.joinBefore==='true',blocks:[],anchor:document.createComment('source')};
+            original,tableRange:target.dataset.tableRange==='true',kind:target.dataset.editKind,beforeMetadata:target.dataset.beforeMetadata==='true',sourceOnly:target.dataset.sourceOnly==='true',regionLabel:target.getAttribute('aria-label')||'',tableContext:tail?tailTableContext:(target.dataset.tableContext?JSON.parse(target.dataset.tableContext):null),imagesDir:target.dataset.imagesDir||'',tail,joinBefore:target.dataset.joinBefore==='true',blocks:[],anchor:document.createComment('source')};
         g.literal=['cell','quote','code','range','list-text'].includes(g.kind);
         if(g.kind==='cell'){
             // Keep native table rows/cells and their value-based accessible names.

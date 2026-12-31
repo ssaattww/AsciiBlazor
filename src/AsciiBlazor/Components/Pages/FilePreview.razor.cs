@@ -173,7 +173,7 @@ public partial class FilePreview : IAsyncDisposable
             {
                 await using var module = await JS.InvokeAsync<IJSObjectReference>("import", "./js/file-preview.js");
                 if (!await module.InvokeAsync<bool>("verifyTableRanges", edits, visual.Slots))
-                    throw new InvalidDataException("表の構造・セル・開始終了行を確認してください。取り消すか、AsciiDoc構文を編集してください。");
+                    throw new InvalidDataException("表の構造・セル・参照属性を確認してください。取り消すか、AsciiDoc構文を編集してください。属性変更は先に保存して開き直してください。");
             }
             var literals = syntaxMode ? edits.Where(e => e.Operation is null).ToArray() : edits;
             if (literals.Length > 0)

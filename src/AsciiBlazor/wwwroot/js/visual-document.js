@@ -1,4 +1,4 @@
-import { tableGrid, tableSignature } from './table-grid.js';
+import { tableGrid, tableSignature, tableAttributeConflict } from './table-grid.js';
 import { attachSourceRegions } from './source-regions.js';
 import { syntaxFrame } from './syntax-frame.js';
 import { Html5Converter } from '../vendor/asciidoctor-4.4.0/index.js';
@@ -68,12 +68,21 @@ export function visualMapping(source, live = false) {
         target.setAttribute(key,register({line,part,offset,original,prefix:'',kind:'list-text',lead}));
         return true;
     }
+    // AbstractBlock.convert has replayed the document's attributes for this
+    // exact block. Keep a scalar snapshot, not a reference to the mutable
+    // document-wide map (later blocks can redefine or unset attributes).
+    function tableContext(node) {
+        return Object.fromEntries(Object.entries(node.document.getAttributes())
+            .filter(([key,value])=>/^[a-z0-9][a-z0-9_-]*$/.test(key)&&
+                !['constructor','prototype'].includes(key)&&['string','number'].includes(typeof value))
+            .map(([key,value])=>[key,String(value)]));
+    }
     function register(slot) {
         const id = slots.size;
         slots.set(id, slot);
         return id;
     }
-    function mark(html, tag, index, heading, node) {
+    function mark(html, tag, index, heading, node, context=null) {
         const line = lines[index];
         const quote = !heading && node.parent?.context === 'quote' &&
             lines[node.parent.sourceLocation?.lineno - 1] === '____';
@@ -86,7 +95,7 @@ export function visualMapping(source, live = false) {
         const id = register({ line: index, prefix, original, part: 0, offset: 0,
             kind: quote ? 'quote' : heading ? 'heading' : 'paragraph' });
         if (live && !quote && (heading || node.lines?.length===1 && node.lines[0]===line && !/^include::/.test(line)))slots.get(id).localText=true;
-        if (live && node.getAttribute) slots.get(id).imagesDir=node.document.getAttribute('imagesdir','');
+        if (live && node.getAttribute) {slots.get(id).imagesDir=node.document.getAttribute('imagesdir','');slots.get(id).tableContext=context??tableContext(node);}
         return html.replace(tag, match => match + ' ' + key + '="' + id + '"');
     }
     class MappedHtml extends Html5Converter {
@@ -108,15 +117,18 @@ export function visualMapping(source, live = false) {
                 while (line < stop && lines[line]?.trim() !== '') line++;
                 structure.bodyStartLine = line < stop ? line + 1 : firstBody ? null : lines.length;
             }
+            const context=live?tableContext(n):null;
             const html = await super.convert_embedded(n);
-            return n.hasHeader() ? mark(html, /^<h1\b/, n.header?.sourceLocation?.lineno - 1, true, n) : html;
+            if(live)structure.tailTableContext=tableContext(n);
+            return n.hasHeader() ? mark(html, /^<h1\b/, n.header?.sourceLocation?.lineno - 1, true, n,context) : html;
         }
         async convert_section(n) {
-            return mark(await super.convert_section(n), /<h[1-6]\b/, n.sourceLocation?.lineno - 1, true, n);
+            const context=live?tableContext(n):null;
+            return mark(await super.convert_section(n), /<h[1-6]\b/, n.sourceLocation?.lineno - 1, true, n,context);
         }
-        async convert_ulist(n) { return this.mapItems(n,await super.convert_ulist(n)); }
-        async convert_olist(n) { return this.mapItems(n,await super.convert_olist(n)); }
-        mapItems(n,html) {
+        async convert_ulist(n) { const context=live?tableContext(n):null;return this.mapItems(n,await super.convert_ulist(n),context); }
+        async convert_olist(n) { const context=live?tableContext(n):null;return this.mapItems(n,await super.convert_olist(n),context); }
+        mapItems(n,html,context) {
             if (!live || !localList(n)) return html;
             const tpl=document.createElement('template');tpl.innerHTML=html;
             const list=tpl.content.firstElementChild?.querySelector(':scope > ol, :scope > ul'), parsed=n.getItems();
@@ -132,7 +144,7 @@ export function visualMapping(source, live = false) {
                 if (!raw || !it.marker || it.sourceLocation?.file || label?.tagName!=='P')return;
                 const m=raw.match(/^(\s*)(\S+)([ \t]+)(?:\[([xX *])\]([ \t]+))?/u);
                 if (!m || m[2]!==it.marker || raw.slice(m[0].length)!==it.text)return;
-                if (simple)label.setAttribute(key,register({line,prefix:m[0],original:it.text,kind:'item',part:0,offset:0}));
+                if (simple)label.setAttribute(key,register({line,prefix:m[0],original:it.text,kind:'item',part:0,offset:0,tableContext:context}));
                 else listLabel(label,line,1,m[0].length,it.text,m[4]?(it.hasAttribute('checked')?'✓ ':'❏ '):'');
             });
             return tpl.innerHTML;
@@ -163,11 +175,12 @@ export function visualMapping(source, live = false) {
             return tpl.innerHTML;
         }
         async convert_image(n) {
+            const context=live?tableContext(n):null;
             const html=await super.convert_image(n);
             if (!live || !local(n)) return html;
             const line=n.sourceLocation?.lineno-1,original=lines[line];
             if(!/^image::[^\n]+\[.*\]$/u.test(original??''))return html;
-            const id=register({line,part:0,offset:0,prefix:'',original,kind:'image',beforeMetadata:/^(?:\[|\.[^\s.])/.test(lines[line-1]||''),imagesDir:n.document.getAttribute('imagesdir','')});
+            const id=register({line,part:0,offset:0,prefix:'',original,kind:'image',tableContext:context,beforeMetadata:/^(?:\[|\.[^\s.])/.test(lines[line-1]||''),imagesDir:n.document.getAttribute('imagesdir','')});
             return html.replace(/^<div\b/,m=>m+' '+key+'="'+id+'"');
         }
         async convert_listing(n) {
@@ -187,6 +200,7 @@ export function visualMapping(source, live = false) {
             return tpl.innerHTML;
         }
         async convert_table(n) {
+            const context=live?tableContext(n):null;
             const html = await super.convert_table(n);
             if (!local(n)) return html;
 
@@ -202,7 +216,7 @@ export function visualMapping(source, live = false) {
                 let from=open;
                 while(from>0&&(/^(?:\[[^\r\n]+\]|\.[^\s.].*)$/.test(lines[from-1])))from--;
                 const original=lines.slice(from,last+1).join('\n');
-                table.setAttribute(key,register({line:from,count:last-from+1,part:0,offset:0,prefix:'',original,kind:'range',tableRange:true}));
+                table.setAttribute(key,register({line:from,count:last-from+1,part:0,offset:0,prefix:'',original,kind:'range',tableRange:true,tableContext:context,imagesDir:context?.imagesdir||''}));
                 return template.innerHTML;
             }
             const ranges=tableSlots(n,lines,allowed);
@@ -219,6 +233,7 @@ export function visualMapping(source, live = false) {
             return template.innerHTML;
         }
         async convert_paragraph(n) {
+            const context=live?tableContext(n):null;
             const html = await super.convert_paragraph(n);
             if(live && n.parent?.context==='list_item' && localList(n) && n.lines?.length===1){
                 const line=n.sourceLocation?.lineno-1;
@@ -226,7 +241,7 @@ export function visualMapping(source, live = false) {
                 if(lines[line]===n.lines[0] && listLabel(tpl.content.querySelector('p'),line,1,0,lines[line]))return tpl.innerHTML;
             }
             return n.lines?.length === 1 && !n.hasTitle()
-                ? mark(html, /<p\b/, n.sourceLocation?.lineno - 1, false, n) : html;
+                ? mark(html, /<p\b/, n.sourceLocation?.lineno - 1, false, n,context) : html;
         }
     }
     const nodes = new Map(), resolvedImages = new WeakMap();
@@ -275,7 +290,7 @@ export function visualMapping(source, live = false) {
             }
             for (const [node, slot] of editableNodes) {
                 if (duplicate.has(slot.line + ':' + slot.part)) continue;
-                if(live) {node.dataset.liveRaw=slot.prefix+slot.original;if(slot.tableRange)node.dataset.tableRange='true';if(slot.imagesDir)node.dataset.imagesDir=slot.imagesDir;if(slot.beforeMetadata)node.dataset.beforeMetadata='true';}
+                if(live) {node.dataset.liveRaw=slot.prefix+slot.original;if(slot.tableRange)node.dataset.tableRange='true';if(slot.tableContext)node.dataset.tableContext=JSON.stringify(slot.tableContext);if(slot.imagesDir)node.dataset.imagesDir=slot.imagesDir;if(slot.beforeMetadata)node.dataset.beforeMetadata='true';}
                 node.dataset.editPart = String(slot.part);
                 node.dataset.editKind = slot.kind;
                 node.dataset.syntaxPrefix = slot.prefix;
@@ -342,7 +357,7 @@ export function editableDocument(sourceTree, baseCss, policy, mapping, syntax = 
         '.live-block{position:relative;min-height:1.25em}.live-block:focus-visible{outline:1px dotted currentColor}.live-block:last-of-type:empty{min-height:1.5em}.live-input{display:block;box-sizing:border-box;width:100%;min-height:1.5em;border:0;padding:0;margin:0;resize:none;overflow:hidden;background:transparent;color:inherit;font:inherit;line-height:inherit}.live-input:focus{outline:0}.inline-raw{position:relative;display:inline;vertical-align:baseline}.inline-raw>.live-input{display:inline-block;vertical-align:middle;max-width:100%;outline:1px dotted currentColor}.inline-raw>select,.inline-raw>.image-options{position:absolute;top:100%;left:0;z-index:3;background:Canvas;color:CanvasText}.live-block:has(>select){z-index:1}.live-block>select{position:absolute;top:100%;left:0;font:menu;z-index:2}.live-block p:only-child{margin-block:.4em}' +
         '.live-block td,.live-block th{height:1.5em;min-width:1.5em}.table-boundary{position:absolute;z-index:4;transform:translate(-50%,-50%);padding:0;width:1.35rem;height:1.35rem;border:1px solid ButtonText;border-radius:50%;font:menu;background:ButtonFace;color:ButtonText;line-height:1}.table-cell-menu{position:absolute;z-index:5;display:grid;padding:.22rem;background:Canvas;border:1px solid GrayText}.table-cell-menu button{text-align:start}.live-block td:focus-visible,.live-block th:focus-visible{outline:2px solid Highlight}' +
         '[contenteditable]:focus{outline:2px solid #467ab2;outline-offset:2px}</style></head><body>' + clean.innerHTML +
-        '<script nonce="' + nonce + '">(' + (syntax ? syntaxFrame : frameEditor).toString() + ')(' + (syntax ? JSON.stringify(mapping.structure)+','+tableGrid.toString()+','+tableSignature.toString() : '') + ')</' + 'script></body></html>';
+        '<script nonce="' + nonce + '">(' + (syntax ? syntaxFrame : frameEditor).toString() + ')(' + (syntax ? JSON.stringify(mapping.structure).replaceAll('<','\\u003c')+','+tableGrid.toString()+','+tableSignature.toString()+','+tableAttributeConflict.toString() : '') + ')</' + 'script></body></html>';
     return { html, slots, headerLine: mapping.structure.headerLine, bodyStartLine: mapping.structure.bodyStartLine };
 }
 
@@ -359,7 +374,7 @@ export function mountVisual(frame, html, dotnet, generation) {
                 const {id,revision,raw}=e.data;
                 if (typeof raw!=='string' || !Number.isSafeInteger(id) || !Number.isSafeInteger(revision)) return;
                 import('./file-preview.js').then(async ({prepareDocument,tableMatches})=>{
-                    const prepared=await prepareDocument(raw,false,false,typeof e.data.imagesDir==='string'?e.data.imagesDir:'');
+                    const prepared=await prepareDocument(raw,false,false,typeof e.data.imagesDir==='string'?e.data.imagesDir:'',e.data.tableContext);
                     const targets=prepared.imageTargets();
                     const images=targets.length?await dotnet.invokeMethodAsync('ReadLiveImages',generation,targets):[];
                     const parsed=new DOMParser().parseFromString(await prepared.render(images,[],true),'text/html');

@@ -154,6 +154,47 @@ try{
     check(!hover(t.rows[0].cells[1],'right'),'weighted columns expose a destructive layout change');
     set(t.rows[0].cells[1],'Changed');const decorated=await x.read();check(decorated[0].text.includes('|*Bold* |Changed')&&await verifyTableRanges(decorated,x.v.slots),'safe cell blocked by unrelated formatting');
     x.close();
+    // Attributes are replayed at each table, not global final document state.
+    const scopedTable='[cols="1,1"]\n|===\n|Left|*{project}*\n|Other|Right\n|===';
+    const scoped='= T\n:project: Mercury\n\n'+scopedTable+'\n\n:project: Venus\n\n'+scopedTable+'\n\nTail';
+    x=await fixture(scoped);
+    check(tables(x.d).map(t=>t.querySelector('strong')?.textContent).join('/')==='Mercury/Venus','attribute scope fixture rendered incorrectly');
+    set(tables(x.d)[0].rows[0].cells[0],'After');
+    set(tables(x.d)[1].rows[0].cells[0],'Later').blur();
+    const scopedEdits=await x.read();
+    check(scopedEdits.length===2&&await verifyTableRanges(scopedEdits,x.v.slots),'scoped table attributes lost on saving');
+    await until(()=>tables(x.d).length===2&&tables(x.d)[0].rows[0].cells[0].textContent.trim()==='After'&&tables(x.d)[1].rows[0].cells[0].textContent.trim()==='Later','attribute table redraw refused');
+    check(tables(x.d).map(t=>t.querySelector('strong')?.textContent).join('/')==='Mercury/Venus','attribute redefinition was mixed between tables');
+    check(scopedEdits.every(e=>e.text.includes('*{project}*')),'attribute reference was replaced with rendered value');
+    const wrongContext=x.v.slots.map(slot=>slot.tableRange?{...slot,tableContext:{...slot.tableContext,project:'Wrong'}}:slot);
+    check(!await verifyTableRanges(scopedEdits,wrongContext),'incorrect source attribute context accepted');
+    x.close();
+    // Attribute edits and dependent cell edits may not share a stale snapshot.
+    const withAttributes='= T\n:project: Mercury\n:customer: Venus\n:unused: Old\n\n'+scopedTable+'\n\n'+scopedTable.replace('project','customer')+'\n\nTail';
+    const editAttribute=(line,value)=>{const block=x.d.querySelector('[data-live-line="'+line+'"]');check(block,'attribute raw region absent');block.click();const input=block.querySelector('textarea');check(input,'attribute input absent');input.value=value;input.dispatchEvent(new InputEvent('input',{bubbles:true}));input.blur()};
+    x=await fixture(withAttributes);editAttribute(1,':project: Jupiter');
+    first(x.d).rows[0].cells[0].click();
+    check(!first(x.d).querySelector('textarea')&&x.d.querySelector('.table-context-warning')?.textContent.includes('先に保存'),'dependent cell has no context warning');
+    // An independent reference is still editable and can be saved.
+    set(tables(x.d)[1].rows[0].cells[0],'Independent').blur();
+    check(await verifyTableRanges(await x.read(),x.v.slots),'independent table unnecessarily blocked');x.close();
+    // Opposite order: the save gate must detect the stale snapshot.
+    x=await fixture(withAttributes);set(first(x.d).rows[0].cells[0],'After').blur();
+    await until(()=>first(x.d)?.rows[0].cells[0].textContent.trim()==='After','cell did not rerender');
+    editAttribute(1,':project: Jupiter');
+    check(!await verifyTableRanges(await x.read(),x.v.slots),'later attribute change bypassed table proof');
+    key(x.d.activeElement,'z',{ctrlKey:true});x.d.activeElement.blur();
+    check(await verifyTableRanges(await x.read(),x.v.slots),'undo attribute change did not restore safe table save');
+    editAttribute(3,':unused: New');
+    check(await verifyTableRanges(await x.read(),x.v.slots),'unreferenced attribute unnecessarily blocked');x.close();
+    // A deliberate raw table change can coexist with an attribute change.
+    x=await fixture(withAttributes);editAttribute(1,':project: Jupiter');first(x.d).rows[0].cells[0].click();
+    x.d.querySelector('.table-context-warning button').click();
+    const explicit=x.d.activeElement;explicit.value=explicit.value.replace('Left','RawAfter');explicit.dispatchEvent(new InputEvent('input',{bubbles:true}));explicit.blur();
+    check(await verifyTableRanges(await x.read(),x.v.slots),'explicit local raw source edit unnecessarily blocked');x.close();
+    // A user value resembling markup must remain in the attribute metadata, not the frame program.
+    x=await fixture('= T\n:project: <\/script>\n\n'+bodyTable);
+    check(tables(x.d).length===1,'attribute value damaged the editing frame');x.close();
     const span='.結合\n[cols="1,1"]\n|===\n2+|Across\n|L |R\n|===';
     x=await fixture(prefix+span+tail);t=first(x.d);
     check(!hover(t.rows[0].cells[0],'bottom'),'span exposed grid controls');

@@ -1,6 +1,6 @@
 import { convert } from '../vendor/asciidoctor-4.4.0/index.js';
 import { createQuoteSlots } from './quote-slots.js';
-import { tableSignature } from './table-grid.js';
+import { tableSignature, tableAttributeConflict } from './table-grid.js';
 import { visualMapping, editableDocument } from './visual-document.js';
 
 // 許可するのは文書の構造だけ。URL、イベント、スタイル等の入力属性はコピーしない。
@@ -73,10 +73,23 @@ function copyStructure(input, output, images, mapping) {
     }
 }
 
-export async function prepareDocument(source, visual = false, live = false, imagesDir = '') {
+// Supply scalar substitutions actually referenced in this fragment. Never use
+// document attributes to override conversion mode, file/URI permissions or paths.
+function fragmentAttributes(source,context){
+    const reserved=new Set(['allow-uri-read','docfile','docdir','docname','docfilesuffix','max-include-depth','backend','doctype',
+        'safe-mode-name','safe-mode-level','safe-mode-secure','outdir','outfile','outfilesuffix','showtitle','imagesdir','attribute-missing',
+        'attribute-undefined','linkcss','stylesheet','stylesdir','webfonts','data-uri','docinfo','docinfodir','source-highlighter','constructor','prototype']);
+    const attrs={};
+    for(const [,key] of source.matchAll(/\{([a-z0-9][a-z0-9_-]*)\}/gi)){
+        const name=key.toLowerCase();
+        if(!reserved.has(name)&&context&&Object.hasOwn(context,name)&&typeof context[name]==='string')attrs[name]=context[name];
+    }
+    return attrs;
+}
+export async function prepareDocument(source, visual = false, live = false, imagesDir = '', context=null) {
     const quoteSlots = createQuoteSlots();
     const mapping = visual ? visualMapping(source, live) : null;
-    const html = await convert(source, { ...(mapping && { converter: mapping.converter, sourcemap: true }), extension_registry: quoteSlots.registry, safe: 'secure', standalone: false, attributes: { showtitle: '', ...(imagesDir && {imagesdir:imagesDir}) } });
+    const html = await convert(source, { ...(mapping && { converter: mapping.converter, sourcemap: true }), extension_registry: quoteSlots.registry, safe: 'secure', standalone: false, attributes: { ...fragmentAttributes(source,context), showtitle: '', ...(imagesDir && {imagesdir:imagesDir}) } });
     // template は非活性。取得したノードをライブ文書へ移さず、許可した要素を新規作成する。
     const input = document.createElement('template');
     input.innerHTML = html;
@@ -147,16 +160,21 @@ export function tableMatches(document,expected){
 
 export async function verifyTableRanges(edits,slots){
     const starts=new Set(slots.filter(s=>s.tableRange).map(s=>s.line));
+    const bySlot=new Map(slots.map(s=>[s.line+':'+(s.part??0),s]));
+    const byEdit=new Map(edits.map(e=>[e.line+':'+(e.part??0),e]));
+    const entries=slots.map(s=>({line:s.line,before:s.prefix+s.original,after:byEdit.get(s.line+':'+(s.part??0))?.text??(s.prefix+s.original)}));
+    if(edits.some(e=>e.line===-1))entries.push(...edits.filter(e=>e.line===-1).map(e=>({line:Number.MAX_SAFE_INTEGER,before:'',after:e.text})));
     for(const edit of edits){
+        const context=bySlot.get(edit.line+':'+(edit.part??0))?.tableContext;
         for(const check of edit.tableChecks??[]){
-            if(!edit.text.includes(check.raw))return false;
+            if(!edit.text.includes(check.raw)||tableAttributeConflict(check.raw,entries,edit.line))return false;
             try{
-                const parsed=new DOMParser().parseFromString(await (await prepareDocument(check.raw)).render([]),'text/html');
+                const parsed=new DOMParser().parseFromString(await (await prepareDocument(check.raw,false,false,'',context??check.context)).render([]),'text/html');
                 if(!tableMatches(parsed,check.expected))return false;
             }catch{return false;}
         }
         if(!starts.has(edit.line))continue;
-        const local=await prepareDocument(edit.text,true,true);
+        const local=await prepareDocument(edit.text,true,true,'',context);
         const owned=local.editable(true).slots;
         if(owned.length!==1||!owned[0].tableRange||owned[0].line!==0||owned[0].original!==edit.text)return false;
     }
