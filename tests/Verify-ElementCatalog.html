@@ -33,7 +33,7 @@ try{
     const again=doc.editable(true);
     if(again.slots.length!==doc.editable(true).slots.length)throw Error('編集面の再生成で原文帯が重複');
     const exported=await doc.render([],[]);
-    if(/data-(?:live-raw|edit-line|source-only)|条件が偽のときにだけ見える段落です。/.test(exported))throw Error('編集専用情報がHTML出力に混入');
+    if(/data-(?:live-raw|edit-line|source-only|source-drawer)|条件が偽のときにだけ見える段落です。/.test(exported))throw Error('編集専用情報がHTML出力に混入');
     const frame=document.createElement('iframe');
     frame.style='width:900px;height:500px';
     frame.allow='focus-without-user-activation *';
@@ -130,10 +130,20 @@ try{
     const candidate=source.replace('** レンズを拭く','** レンズを確認する').replace('温度:: 摂氏で記録します。','室温:: 摂氏で測る').replace('方向:: 東','方角:: 東').replace('距離:: 五歩','距離:: 十歩');
     if(!await verifyVisual(candidate,listEdits,again.slots))throw Error('保存直前の再解析が入れ子・用語・説明を拒否');
     if(await verifyVisual(candidate.replace('室温:: 摂氏で測る','室温 摂氏で測る'),listEdits,again.slots))throw Error('用語の区切り消失を受理');
+    const editSource=new DOMParser().parseFromString(again.html,'text/html');
+    if([...editSource.querySelectorAll('[data-source-only]')].some(el=>!el.closest('details[data-source-drawer]')))throw Error('本文に独立した原文帯が残る');
+    for(const [drawer,expected] of [['element',[14,23,34,43,74,79,105,122,129,134,139,146,147,149,151,164,167,169,175,176,181,222,223,226,231,236,273,277,278,281,286]],['document',[2,4,5,6,7,8,200,201,206,208,210,212,213,214,216,218,220]]]){
+        for(const line of expected)if(!editSource.querySelector('details[data-source-drawer="'+drawer+'"] [data-edit-line="'+(line-1)+'"]'))throw Error('属性・非表示原文の入口違い: '+line);
+    }
+    const documentSource=d.querySelector('details[data-source-drawer="document"]');
+    if(!documentSource||documentSource.open||!documentSource.querySelector('[data-live-line="212"]'))throw Error('偽条件の本文は文書の非表示原文で扱う');
+    const metadata=d.querySelector('[data-live-line="104"]')?.closest('details');
+    if(!metadata||metadata.open||metadata.dataset.sourceDrawer!=='element'||!(metadata.nextElementSibling?.matches('[data-live-line="105"]')||metadata.nextElementSibling?.querySelector('[data-live-line="105"]')))throw Error('図の見出しは画像の位置から操作する');
     for(const slot of again.slots){
         const byLine=Array.from(d.querySelectorAll('[data-live-line="'+slot.line+'"]'));
         const host=slot.part?byLine.find(b=>b.getAttribute('aria-label').endsWith(' '+slot.part+' 番目')):byLine[0];
         if(!host)throw Error('操作可能な箇所がない: '+slot.kind+' '+slot.line+':'+slot.part);
+        const drawer=host.closest('details[data-source-drawer]');if(drawer&&!drawer.open)drawer.querySelector('summary').click();
         host.focus();key(host,'Enter');
         const input=host.querySelector('textarea'), initial=slot.prefix+slot.original;
         if(!input||input.value!==initial)throw Error('別の要素が開いた: '+slot.kind+' '+slot.line);

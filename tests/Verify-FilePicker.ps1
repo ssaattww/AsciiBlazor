@@ -1449,6 +1449,8 @@ try {
     $original="= Metadata`r`n:station: East`r`n`r`nLoc: {station}`n`n// Same`r`n`r`n// Same`r`n`r`nEnd"
     [IO.File]::WriteAllText($sourceEdit,$original,$withBom)
     Use-FilePicker $sourceEdit
+    $documentSettings=Wait-Until -Description 'Document source disclosure' -Condition { Find-RevealedName '文書設定・非表示の原文' -PreviewOnly $true }
+    Click-VisibleButton $documentSettings -Pointer
     Select-LiveLine '原文 2 行目' ':station: East'
     Send-OwnedMenuKey '{END}{BACKSPACE 4}West'
     Select-LiveLine '原文 8 行目' '// Same'

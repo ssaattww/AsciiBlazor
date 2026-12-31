@@ -1,6 +1,6 @@
 // The parser knows block start lines, not the source of every rendered character.
 // Partition the actual local file first; an uncertain visual match gets a labelled
-// inline source strip, never a guessed write to the line that resembles its text.
+// source disclosure, never a guessed write to the line that resembles its text.
 const fence=/^(?:--|-{4,}|\.{4,}|_{4,}|\*{4,}|={4,}|\+{4,}|\/{4,}|[|!,:]={3,})$/;
 const directive=/^(?:\/[\/]|:[^\s:]+:|(?:include|ifn?def|ifeval|endif|toc)::|\[.*\]$|\.[^\s.])/;
 function physicalUnits(lines) {
@@ -47,7 +47,38 @@ export function attachSourceRegions(root,lines,nodes,slots,anchors){
     for(const slot of slots)occupied.fill(1,slot.line,slot.line+(slot.count||1));
     for(const [node,slot] of nodes)if(root.contains(node))places.push({node,line:slot.line,context:null});
     places.sort((a,b)=>a.line-b.line);
-    let lastFallback;
+    // Keep source that has no visual text reachable without adding a second
+    // always-visible copy to the document. Only an immediately adjacent parser
+    // owner receives element metadata. Other source stays in the document drawer.
+    const drawers=new Map(),metadata=line=>/^(?:\[[^\n]*\]|\.[^\s.].*)$/.test(line);
+    function nearestOwner(line,from,to){
+        let target;
+        if(lines[line]==='+'){
+            target=places.find(p=>p.line===line-1&&p.node.closest('li'));
+        }else if(metadata(lines[line])){
+            let body=line+1;while(body<lines.length&&metadata(lines[body]))body++;
+            target=places.find(p=>p.line===body);
+            if(!target&&fence.test(lines[body]||''))
+                target=places.find(p=>p.line===body+1);
+        }else if(fence.test(lines[line])&&to>from+1){
+            target=places.find(p=>p.line>=from&&p.line<to);
+        }
+        if(!target)return null;
+        let outer=safeNeighbor(target.node);
+        // No disclosure under a paragraph, a table row or a future editable clone.
+        for(let p=outer.parentElement;p&&p!==root;p=p.parentElement)
+            if(p.matches('table,ul,ol,dl,li,blockquote,figure,pre,p,[data-edit-line]'))outer=p;
+        return outer;
+    }
+    function drawer(owner){
+        if(drawers.has(owner))return drawers.get(owner);
+        const el=document.createElement('details'), label=document.createElement('summary');
+        el.dataset.sourceDrawer=owner?'element':'document';
+        label.textContent=owner?'この要素の属性・区切り':'文書設定・非表示の原文';
+        el.append(label);
+        if(owner)owner.before(el);else root.append(el);
+        drawers.set(owner,el);return el;
+    }
     for(const [from,to] of units){
         for(let start=from;start<to;){
             if(occupied[start]||!lines[start].trim()){start++;continue;}
@@ -62,11 +93,7 @@ export function attachSourceRegions(root,lines,nodes,slots,anchors){
             if(!candidate){
                 node.dataset.sourceOnly='true';
                 node.setAttribute('aria-label',end===start+1?'原文 '+(line+1)+' 行目':'原文 '+(line+1)+'–'+end+' 行目');
-                const next=places.find(a=>a.line>=line);
-                if(next)safeNeighbor(next.node).before(node);
-                else if(lastFallback?.isConnected||lastFallback&&root.contains(lastFallback))lastFallback.after(node);
-                else root.append(node);
-                lastFallback=next?null:node;
+                drawer(nearestOwner(line,from,to)).append(node);
             }
             node.dataset.editLine=String(line);node.dataset.editKind='range';node.dataset.editPart='0';
             node.dataset.liveRaw=original;node.dataset.syntaxPrefix='';
