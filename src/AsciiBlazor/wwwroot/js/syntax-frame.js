@@ -158,23 +158,45 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
         input.focus({preventScroll:true});if(caret===null)input.select();else input.setSelectionRange(caret,caret);return true;
     }
 
-    const inlineMarkers={STRONG:'*',EM:'_',CODE:String.fromCharCode(96)};
-    // Prove the whole surrounding paragraph from its DOM, keeping element identity.
-    // Equal-looking repeated tokens are distinguished by position, never a text search.
-    function formattedToken(b,target){
-        if((!['heading','paragraph','item'].includes(b.group.kind)&&!b.group.paragraphRange)||!target)return null;
-        let raw=parts(b.raw)[1]||'', candidate;
+    const tick=String.fromCharCode(96);
+    const inlineMarkers={STRONG:['**','*'],EM:['__','_'],CODE:[tick+tick,tick],MARK:['##','#'],SUP:['^'],SUB:['~']};
+    // Project only markup already identified by Asciidoctor's rendered elements.
+    // Every character and marker must agree with the complete original paragraph;
+    // the DOM positions distinguish equal-looking tokens without a text search.
+    function inlineProjection(b,target=null){
+        if(!['heading','paragraph','item'].includes(b.group.kind)&&!b.group.paragraphRange)return null;
+        let raw=parts(b.raw)[1]?.length||0, visible=0, candidate;
+        const positions=[raw];
+        function consume(value){
+            if(!b.raw.startsWith(value,raw))return false;
+            raw+=value.length;return true;
+        }
         function walk(n){
-            if(n.nodeType===Node.TEXT_NODE){raw+=n.data;return true;}
+            if(n.nodeType===Node.TEXT_NODE){
+                const start=raw;
+                if(!consume(n.data))return false;
+                for(let i=0;i<=n.data.length;i++)positions[visible+i]=start+i;
+                visible+=n.data.length;return true;
+            }
             if(n.nodeType!==Node.ELEMENT_NODE)return false;
-            const marker=inlineMarkers[n.tagName]||'';
-            if(!marker&&!/^(?:P|DIV|SPAN|H[1-6])$/.test(n.tagName))return false;
-            const start=raw.length;raw+=marker;
+            if(n.tagName==='BR')return consume(' +');
+            const role=['underline','line-through'].find(r=>n.classList.contains(r));
+            const choices=inlineMarkers[n.tagName]||(role?['##','#']:null);
+            if(!choices&&!/^(?:P|DIV|SPAN|H[1-6])$/.test(n.tagName))return false;
+            const start=raw, attribute=role?'[.'+role+']':'';
+            if(!consume(attribute))return false;
+            const marker=choices?.find(m=>b.raw.startsWith(m,raw))||'';
+            if(choices&&!marker||!consume(marker))return false;
+            const contentStart=raw;
             if(![...n.childNodes].every(walk))return false;
-            raw+=marker;if(n===target&&marker)candidate={start,end:raw.length,marker};
+            if(!consume(marker))return false;
+            if(n===target&&marker)candidate={start,end:raw,marker:role?'.'+role:marker,opening:attribute+marker,closing:marker,contentStart};
             return true;
         }
-        return [...b.el.childNodes].every(walk)&&raw===b.raw?candidate:null;
+        return [...b.el.childNodes].every(walk)&&raw===b.raw.length?{positions,candidate}:null;
+    }
+    function formattedToken(b,target){
+        return target?inlineProjection(b,target)?.candidate??null:null;
     }
     function editInline(b,node,token,offset){
         const {start,end,marker}=token, original=b.raw.slice(start,end);
@@ -186,7 +208,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
         holder.className='inline-raw';input.className='live-input';input.rows=1;input.spellcheck=false;
         input.setAttribute('aria-label',marker?'文字装飾の AsciiDoc 構文':'画像の AsciiDoc 構文');input.value=original;
         node.replaceWith(holder);holder.append(input);
-        active={block:b,input,initial:original,inline:{start,prefix,suffix,holder,marker}};
+        active={block:b,input,initial:original,inline:{start,prefix,suffix,holder,node,marker,opening:token.opening??marker,closing:token.closing??marker}};
         const width=()=>{input.style.width=(Math.min(72,Math.max(5,[...input.value].length+2)))+'ch';};
         const update=()=>{const old=snapshot(b.group);b.raw=prefix+input.value+suffix;
             if(!composing)record(b.group,old,snapshot(b.group),b.group.blocks.indexOf(b),start+input.selectionStart);width();dirty();};
@@ -208,13 +230,16 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
     function inlineStyleMenu(b,input){
         const part=active.inline, marker=part.marker;
         const sel=document.createElement('select');helper=sel;sel.setAttribute('aria-label','文字の装飾');
-        for(const [m,n] of [['','通常'],['*','太字'],['_','斜体'],[String.fromCharCode(96),'等幅']])sel.add(new Option(n,m));
-        sel.value=marker;sel.size=4;part.holder.append(sel);sel.focus();
+        for(const [m,n] of [['','通常'],['*','太字'],['**','太字（語中）'],['_','斜体'],['__','斜体（語中）'],[tick,'等幅'],[tick+tick,'等幅（語中）'],['#','目印'],['##','目印（語中）'],['~','下付き'],['^','上付き'],['.underline','下線'],['.line-through','取消線']])sel.add(new Option(n,m));
+        sel.value=marker;sel.size=8;part.holder.append(sel);sel.focus();
         sel.addEventListener('change',()=>{
             const value=input.value;
-            if(!value.startsWith(marker)||!value.endsWith(marker)||value.length<2*marker.length){off();input.focus();return;}
-            const inner=marker?value.slice(marker.length,-marker.length):value, next=sel.value;
-            setText(next+inner+next,next.length);part.marker=next;off();input.focus();
+            const {opening,closing}=part;
+            if(!value.startsWith(opening)||!value.endsWith(closing)||value.length<opening.length+closing.length){off();input.focus();return;}
+            const inner=value.slice(opening.length,closing.length?-closing.length:undefined), next=sel.value;
+            part.opening=next.startsWith('.')?'['+next+']#':next;
+            part.closing=next.startsWith('.')?'#':next;
+            setText(part.opening+inner+part.closing,part.opening.length);part.marker=next;off();input.focus();
         });
         sel.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();off();input.focus();}});
         sel.addEventListener('blur',()=>queueMicrotask(()=>{if(helper===sel){off();finishUnfocused();}}));
@@ -296,6 +321,8 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
         el.addEventListener('click',event=>{
             if(helper?.contains(event.target)||active?.block===b&&(active.inline?active.inline.holder.contains(event.target):active.cellStart===undefined||event.target===active.input))return;
             if (!getSelection().isCollapsed) return;
+            // Restore the previous inline token without replacing the newly clicked sibling.
+            if(active?.inline && active.block===b)finish(true);
             const cell=event.target.closest('td,th');
             if(cell){
                 if(cell.closest('table')!==localTable(b))return;
@@ -322,8 +349,14 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
             if(idx!==null&&!parsed[idx][0].startsWith('image::')){
                 const m=parsed[idx];editInline(b,image,{start:m.index,end:m.index+m[0].length,marker:null},m.index);return;
             }
-            const styled=event.target.closest('strong,em,code'), tok=formattedToken(b,styled);
-            if(tok){editInline(b,styled,tok,offset);return;}
+            const styled=event.target.closest('strong,em,code,mark,sub,sup,span.underline,span.line-through'), tok=formattedToken(b,styled);
+            if(tok){
+                if(point&&styled.contains(point.startContainer)&&b.raw.slice(tok.contentStart,tok.end-tok.closing.length)===styled.textContent){
+                    const within=document.createRange();within.selectNodeContents(styled);within.setEnd(point.startContainer,point.startOffset);
+                    offset=tok.contentStart+within.toString().length;
+                }
+                editInline(b,styled,tok,offset);return;
+            }
             if(active?.inline&&active.block===b)finish();
             edit(b,idx!==null?parsed[idx].index:image?null:offset,idx);
         });
@@ -396,7 +429,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
     }
     function finish(keepTable=false) {
         if (!active) return;
-        const {block,input,cellStart,inline,cellWarning}=active;
+        const {block,input,cellStart,inline,cellWarning,initial}=active;
         cellWarning?.remove();
         if(cellStart===undefined&&!inline)setRaw(block,input.value);
         lastCaret={block,start:(inline?.start??cellStart??0)+input.selectionStart,end:(inline?.start??cellStart??0)+input.selectionEnd,needsPosition:input.readOnly};
@@ -404,7 +437,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
         const anchor=selection&&!selection.isCollapsed ? point(selection.anchorNode,selection.anchorOffset) : null;
         const focus=anchor ? point(selection.focusNode,selection.focusOffset) : null;
         active=null; off();
-        if(keepTable&&inline)inline.holder.replaceWith(document.createTextNode(input.value));
+        if(keepTable&&inline)inline.holder.replaceWith(input.value===initial?inline.node:document.createTextNode(input.value));
         else if(keepTable&&cellStart!==undefined){const cell=input.closest('td,th');input.replaceWith(document.createTextNode(input.value));if(cell)cell.setAttribute('aria-label',cellName(cell,input.value));}else paint(block);
         // An empty, newly split paragraph is only a caret position until the user types.
         if ((!block.raw || block.raw===block.placeholder) && block.group.blocks.length>1) {
@@ -505,6 +538,8 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
         if(b.group.kind==='list-text')return b.raw===b.el.textContent?offset:null;
         const visible=b.el.textContent.replaceAll('\u200b',''), prefix=parts(b.raw)[1]?.length||0, src=b.raw.slice(prefix);
         if(src===visible)return prefix+offset;
+        const projected=inlineProjection(b);
+        if(projected&&offset<projected.positions.length)return projected.positions[offset];
         // A rendered explicit line break omits its authored " +". Use the
         // original source position only when every other character matches.
         if(b.group.paragraphRange&&b.el.querySelector('br')){

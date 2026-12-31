@@ -11,6 +11,7 @@ const discarded = new Set('script style template head base meta link noscript'.s
 const css = 'body{font:1rem/1.5 system-ui,sans-serif;color:#233347;overflow-wrap:anywhere}' +
     '.code-mark{background:#fff0a8;color:inherit}.code-mark:empty::before{content:"";display:inline-block;width:.75ch;height:.85em;background:#fff0a8}' +
     '.tok-keyword,.tok-directive{color:#6336a0}.tok-string{color:#94350e}.tok-number{color:#145a94}.tok-comment{color:#35623b}' +
+    'mark.underline,span.underline{text-decoration:underline;background:transparent;color:inherit}mark.line-through,span.line-through{text-decoration:line-through;background:transparent;color:inherit}' +
     'pre{background:#f1f4f8;padding:.6rem;overflow:auto}table{border-collapse:collapse}' +
     'th,td{border:1px solid #aab7c7;padding:.25rem .6rem}li p,td p{margin:0}img{max-width:100%}';
 const policy = "default-src 'none'; base-uri 'none'; form-action 'none'; style-src 'unsafe-inline'; img-src data:";
@@ -56,6 +57,9 @@ function copyStructure(input, output, images, mapping, code) {
             output.append(document.createTextNode('［参照先の読み込みは後続対応］'));
         } else if (elements.has(tag)) {
             const element = document.createElement(tag);
+            // Only the two built-in text roles are presentational; never copy arbitrary author classes.
+            if(tag==='mark'||tag==='span')for(const role of ['underline','line-through'])
+                if(node.classList.contains(role))element.classList.add(role);
             if (tag === "code" && node.hasAttribute(code.key))
                 code.set(element, code.formats[Number(node.getAttribute(code.key))]);
             // 表の結合は数値に限定する。入力属性の名前・文字列は出力に渡さない。

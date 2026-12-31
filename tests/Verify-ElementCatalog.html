@@ -35,6 +35,7 @@ try{
     const exported=await doc.render([],[]);
     if(/data-(?:live-raw|edit-line|source-only)|条件が偽のときにだけ見える段落です。/.test(exported))throw Error('編集専用情報がHTML出力に混入');
     const frame=document.createElement('iframe');
+    frame.style='width:900px;height:500px';
     frame.allow='focus-without-user-activation *';
     frame.sandbox.add('allow-scripts','allow-same-origin');
     document.body.append(frame);
@@ -58,9 +59,35 @@ try{
         if(!host?.querySelector('p')||host.textContent.startsWith('原文'))throw Error('複数行段落の表示から編集できない: '+line);
     }
     const paragraph=d.querySelector('[data-live-line="38"]');
-    paragraph.querySelectorAll('mark')[1].click();
-    if(!paragraph.querySelector('textarea'))throw Error('カタログの強調表示から局所編集を開けない');
-    await readEdits();
+    const marked=[...paragraph.querySelectorAll('mark')].find(n=>n.textContent==='一箇所だけ');
+    if(!marked)throw Error('カタログの目印がない');
+    marked.scrollIntoView({block:'center'});
+    const caret=d.createRange();caret.setStart(marked.firstChild,1);caret.collapse(true);
+    const bounds=caret.getBoundingClientRect();
+    marked.dispatchEvent(new MouseEvent('click',{bubbles:true,clientX:bounds.x+.1,clientY:bounds.y+bounds.height/2}));
+    const markInput=paragraph.querySelector('textarea');
+    if(markInput?.value!=='#一箇所だけ#'||markInput.selectionStart!==2||markInput.readOnly)
+        throw Error('カタログの目印から指定文字を直接編集できない: '+JSON.stringify([markInput?.value,markInput?.selectionStart]));
+    markInput.setRangeText('追',2,2,'end');markInput.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText',data:'追'}));
+    const markEdits=await readEdits();
+    const expectedMark=lines.slice(38,41).join('\n').replace('#一箇所だけ#','#一追箇所だけ#');
+    if(markEdits.length!==1||markEdits[0].line!==38||markEdits[0].text!==expectedMark)
+        throw Error('別の装飾や段落が変更された: '+JSON.stringify(markEdits));
+    key(d.activeElement,'z',{ctrlKey:true});
+    if((await readEdits()).length)throw Error('目印の編集を取り消せない');
+    // Undo returns the caret to the block. Move to another block to view it again.
+    d.querySelector('[data-live-line="0"]').focus();await Promise.resolve();
+    for(const [selector,label,raw] of [['strong','太字','*太字*'],['em','斜体','_斜体_'],['code','等幅','`等幅`'],
+        ['.underline','下線','[.underline]#下線#'],['.line-through','取消線','[.line-through]#取消線#'],
+        ['sub','2','~2~'],['sup','2','^2^'],['strong','b','**b**'],['em','b','__b__'],['code','b','``b``']]){
+        const host=d.querySelector('[data-live-line="38"]');
+        const target=[...host.querySelectorAll(selector)].find(n=>n.textContent===label);
+        if(!target)throw Error('インライン表示の要素がない: '+raw);
+        target.scrollIntoView({block:'center'});
+        target.click();
+        if(host.querySelector('textarea')?.value!==raw)throw Error('その装飾の局所原文が開かない: '+raw);
+        await readEdits();
+    }
     // This is the pre-save check the real FilePreview host uses for literal edits.
     const listEdits=[{line:57,part:1,text:'レンズを確認する'},{line:69,part:1,text:'室温'},{line:69,part:2,text:'摂氏で測る'}];
     const candidate=source.replace('** レンズを拭く','** レンズを確認する').replace('温度:: 摂氏で記録します。','室温:: 摂氏で測る');
