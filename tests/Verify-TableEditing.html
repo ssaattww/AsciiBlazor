@@ -77,6 +77,31 @@ try{
     input.value=input.value.replace('Value','Label');input.dispatchEvent(new Event('input'));input.blur();
     await until(()=>first(x.d)?.tHead?.textContent.includes('Label'),'raw -> rendered');
     check(tables(x.d)[1].textContent.includes('Same')&&x.d.body.textContent.includes('Tail'),'neighbor lost');x.close();
+    // From an open cell, a click on the same table's gutter must enter its
+    // raw source directly, keeping the completed cell edit and its history.
+    x=await fixture(prefix+bodyTable+tail);t=first(x.d);
+    const otherTable=tables(x.d)[1].outerHTML;
+    const cellInput=set(t.rows[1].cells[1],'New');
+    cellInput.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}));
+    cellInput.value='観測';
+    cellInput.dispatchEvent(new InputEvent('input',{bubbles:true,isComposing:true}));
+    cellInput.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true,data:'観測'}));
+    const last=t.rows[0].cells[1].getBoundingClientRect(),gx=last.right+10,gy=last.top+last.height/2;
+    const hit=x.d.elementFromPoint(gx,gy);
+    check(hit===t.closest('.live-block'),'raw source gutter is not a physical pointer target');
+    hit.dispatchEvent(new MouseEvent('click',{bubbles:true,clientX:gx,clientY:gy}));
+    const localRaw=x.d.activeElement;
+    check(localRaw.ariaLabel==='要素の AsciiDoc 構文'&&localRaw.value===bodyTable.replace('|Same |Same','|Same |観測'),'active cell to raw lost the edited content');
+    key(localRaw,'Escape');
+    await until(()=>first(x.d)?.rows[1]?.cells[1]?.textContent.trim()==='観測','Escape from raw lost the committed cell value');
+    const proof=await x.read();
+    check(await fullCandidate(x,proof)&&proof[0].text===bodyTable.replace('|Same |Same','|Same |観測'),'active cell to raw lost table proof');
+    key(x.d.activeElement,'z',{ctrlKey:true});key(x.d.activeElement,'Escape');
+    await until(()=>first(x.d)?.rows[1]?.cells[1]?.textContent.trim()==='New','raw transfer broke IME undo');
+    key(x.d.activeElement,'y',{ctrlKey:true});key(x.d.activeElement,'Escape');
+    await until(()=>first(x.d)?.rows[1]?.cells[1]?.textContent.trim()==='観測','raw transfer broke IME redo');
+    check(tables(x.d)[1].outerHTML===otherTable,'raw transfer changed another table');
+    x.close();
     // First and last physical grid boundaries, including unheaded tables.
     x=await fixture('|===\n|A|B\n|C|D\n|===');t=first(x.d);
     const move=(x,y)=>{const d=t.ownerDocument,hit=d.elementFromPoint(x,y);

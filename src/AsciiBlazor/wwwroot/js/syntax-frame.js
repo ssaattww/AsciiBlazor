@@ -370,6 +370,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
                 }
                 if(editInsertedCell(b,cell,at))return;
             }
+            if(!cell&&localTable(b)){edit(b,0);return;}
             const point=document.caretRangeFromPoint?.(event.clientX,event.clientY);
             let offset=0;
             if (point && el.contains(point.startContainer)) {
@@ -757,7 +758,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
         return true;
     }
     function edit(b,offset,imageIndex=null) {
-        if(active?.block===b)return;
+        if(active?.block===b&&(active.cellStart===undefined||composing))return;
         finish();
         const input=document.createElement('textarea');input.rows=1;input.spellcheck=false;
         input.className='live-input';

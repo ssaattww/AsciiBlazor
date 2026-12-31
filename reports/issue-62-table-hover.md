@@ -16,3 +16,11 @@
 検証環境は Linux 上の製品 FilePreview（Razor/C#、起動引数で文書指定）と Chromium。ボタンの出現・移動・挿入は実際のマウス入力で確認した。`tests/Verify-TableEditing.html` には枠外のヒット確認、Windows実アプリ用 `tests/Verify-FilePicker.ps1` には枠外からのマウス操作と保存までの回帰試験を追加した。Windows実機での手動確認は別途。
 
 回帰確認では `DocumentImageChecks`・`DocumentQuoteChecks`・`QuoteHostChecks` の3プロジェクトをReleaseビルドし実行した（警告・エラー各0、すべて成功）。生成されたC#照合データを使い、Windows CIと同じ9つのブラウザ試験をChromiumで実行し、全件成功。Windows用PowerShellの構文検査も通過した。
+
+## セル編集中に同じ表の原文を開く操作の再検証
+
+[初回Windows CI](https://github.com/ssaattww/AsciiBlazor/actions/runs/52988858369/job/164066049288)では、外枠の空列追加、取り消し、内部の空列・空行追加、保存・再読込、セルへの直接入力までは成功。その後、セルに `RightX` を入力した状態で同じ表の右側の余白をクリックしても表全体の原文を開けず、試験がタイムアウトした。
+
+同じ文書・手順をLinuxの実Razor/C#ホストとChromiumの実ポインターイベントで再現した。クリックは表の余白に届いていたが、編集中のブロックが同じだと全体原文への切替を止める条件が、セル編集中にも適用されていた。セルの入力確定後は同じ表全体の原文へ移れるよう条件を限定し、余白をクリックした場合は原文の冒頭を開く。
+
+修正版では同じ操作で `New` と `RightX` を保持した表全体の原文が開き、保存ファイルの全バイトと再読込結果が一致した。さらに別表を含む文書で入力変換（ChromiumのIMEイベント）、Esc、Ctrl+Z、Ctrl+Yを挟んだ場合も、入力済みセルの内容・履歴・別表・BOM・混在する改行を保持した。該当する回帰試験を追加し、既存のWindows実操作試験は維持。9件のブラウザ回帰試験は再度すべて成功した。Windows修正版の結果は新しいCIで確認する。
