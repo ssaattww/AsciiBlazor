@@ -1075,13 +1075,13 @@ try {
         $null = Wait-Until -Description "Physical input reached $label" -Condition { (Read-ListEditor $label) -ceq $after }
         Write-Host "PASS: real click, focus and keyboard text in $label."
         if ($line -eq 32) {
-            if ((Read-ListEditor '項目本文 33 行目 1 番目') -ceq '*** SameX') { throw 'Wrong sibling accepted the focus check.' }
+            if ((Read-ListEditor '項目本文 33 行目 1 番目') -ceq '* SameX') { throw 'Wrong sibling accepted the focus check.' }
             Write-Host 'PASS: the same text in the other row fails the row-specific focus check.'
         }
         $listLines[$line-1] = $listLines[$line-1].Replace($before,${before}+'X')
     }
     Send-OwnedMenuKey '^z'
-    Select-LiveLine '項目本文 32 行目 1 番目' '** Same'
+    Select-LiveLine '項目本文 32 行目 1 番目' '*** Same'
     Send-OwnedMenuKey '^y'
     Open-MenuCommand 'ファイル' '文書を保存'
     $want = [byte[]]($withBom.GetPreamble() + $withBom.GetBytes((Join-TestList $listLines)))
@@ -1089,8 +1089,8 @@ try {
         [Convert]::ToBase64String([IO.File]::ReadAllBytes($listPath)) -ceq [Convert]::ToBase64String($want)
     }
     Use-FilePicker $listPath
-    Select-LiveLine '項目本文 32 行目 1 番目' 'SameX' -RenderedText -Raw '** SameX'
-    Select-LiveLine '項目本文 33 行目 1 番目' 'Same' -RenderedText -Raw '*** Same'
+    Select-LiveLine '項目本文 32 行目 1 番目' 'SameX' -RenderedText -Raw '*** SameX'
+    Select-LiveLine '項目本文 33 行目 1 番目' 'Same' -RenderedText -Raw '* Same'
     Write-Host 'PASS: catalog list nesting, numbered/checklist/description/continuation and duplicate labels, undo/redo, exact save and reopen.'
 
     # Structural keys operate on the real rendered item, not an independent source strip.
