@@ -326,7 +326,7 @@ try {
                 $text.Current.Name
             }
         }
-        $names -join "`n"
+        ($names -join "`n") + "`n" + ($names -join '')
     }
     function Assert-PreviewText([string[]]$Present, [string[]]$Absent) {
         $actual = Wait-Until -Description ("Actual preview: " + ($Present -join ', ')) -Condition {
@@ -351,8 +351,7 @@ try {
         @{ Name = '項目'; Type = [System.Windows.Automation.ControlType]::DataItem },
         @{ Name = '値'; Type = [System.Windows.Automation.ControlType]::DataItem },
         @{ Name = '件数'; Type = [System.Windows.Automation.ControlType]::DataItem },
-        @{ Name = '2'; Type = [System.Windows.Automation.ControlType]::DataItem },
-        @{ Name = 'var message = "<tag>";'; Type = [System.Windows.Automation.ControlType]::Text }
+        @{ Name = '2'; Type = [System.Windows.Automation.ControlType]::DataItem }
     )
     foreach ($node in $expectedNodes) {
         $null = Wait-Until -Description "Visible document element: $($node.Type.ProgrammaticName) $($node.Name)" -Condition {
@@ -360,6 +359,7 @@ try {
         }
         Write-Host "PASS: document element $($node.Type.ProgrammaticName) $($node.Name)."
     }
+    Assert-PreviewText @('var message = "<tag>";') @()
     Write-Host "PASS: standard AsciiDoc fixture opened through the production native file picker."
 
     $quotes = Join-Path $PSScriptRoot 'fixtures/quotes'
@@ -547,13 +547,20 @@ try {
     Use-FilePicker $pickedDoc
     Assert-PreviewText @('public MainPage()') @()
     Write-Host 'PASS: selected repository, commit, nested file and range in registered GitHub UI, previewed, saved and reopened.'
+    # Export the just-created and reopened GUI quote, not a substitute handwritten include.
+    Open-MenuCommand "ファイル" "HTML として保存"
+    $pickedHtml = [IO.Path]::ChangeExtension($pickedDoc,'.html')
+    Set-PickerInput 'HTML の保存先' $pickedHtml
+    Use-PickerItem 'この場所に HTML を保存'
+    $null = Wait-Until -Description 'Export reopened GUI-selected GitHub quote' -Condition { Find-RevealedName 'プレビューを HTML に保存しました。' }
+    if ([IO.File]::ReadAllText($pickedHtml) -notmatch '<span class="tok-keyword">public</span> MainPage\(\)') { throw 'Pinned GUI quote did not use C# highlighting.' }
     # Public, synthetic document: normal UI controls create the file that Edge opens.
     $exportDoc = Join-Path $fixtures.FullName 'export.adoc'
     Copy-Item (Join-Path $images 'first/figures') $fixtures.FullName -Recurse
     Copy-Item (Join-Path $quotes 'a/src/Example.cs') $fixtures.FullName
     $manifest = "= 書き出しの確認`n:imagesdir: figures`n`n保存した本文。`n`n"
     $manifest += "image:mark.svg[赤い印] image:plan.dio.svg[縦長の図] image:tile.png[共通のタイル] image:photo.jpg[写真]`n`n"
-    $manifest += "[source]`n----`ninclude::Example.cs[tag=example]`n----`n`n[source]`n----`ninclude::${historical}[lines=20]`n----`n"
+    $manifest += "[source,highlight=1]`n----`ninclude::Example.cs[tag=example]`n----`n`n[source]`n----`ninclude::${historical}[lines=20]`n----`n"
     $manifest += "`n[source]`n----`ninclude::${historical}?token=fixture_redaction_canary[lines=20]`n----`n"
     $manifest += ("`nスクロール確認の段落。`n" * 36) + "`nスクロール確認の末尾。`n"
     [IO.File]::WriteAllText($exportDoc, $manifest)

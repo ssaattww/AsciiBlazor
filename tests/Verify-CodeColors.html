@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="ja"><meta charset="utf-8"><title>コードの色と注目行</title>
+<body><output>RUNNING</output><script type="module">
+import {prepareDocument,verifyVisual} from '../src/AsciiBlazor/wwwroot/js/file-preview.js';
+import {mountVisual} from '../src/AsciiBlazor/wwwroot/js/visual-document.js';
+const status=document.querySelector('output'), until=async f=>{for(let n=0;n<180;n++){if(f())return;await new Promise(r=>setTimeout(r,10));}throw Error('timeout: '+f);};
+try{
+    // Produced by the real .NET host using the installed DLL during QuoteHostChecks.
+    const values=await (await fetch('../artifacts/verification/code-colors.json')).json();
+    const git='https://raw.githubusercontent.com/a/b/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/src/sample.cs';
+    const listing=(attr,body)=>'['+attr+']\n----\n'+body+'\n----';
+    const documentText=['= 色の検証',listing('source,csharp,start=10,highlight="10,12..13"',values.source),
+        listing('source,highlight=1','include::local.cs[tag=sample]'),listing('source','include::'+git+'[lines=7]'),
+        listing('source,text','include::local.cs[tag=sample]'),listing('source','include::local.cs[tag=sample]\nlocal text')].join('\n\n');
+    const prepared=await prepareDocument(documentText,true,true);
+    const excerpts=['public record Reading;','return 42;','public record Reading;','public record Reading;'];
+    const args=prepared.codeListings(excerpts), requests=prepared.quoteTargets();
+    if(args.length!==5||args[0].text!==values.source||args[0].highlight!=='10,12..13'||String(args[0].start)!=='10'||
+       args[0].language!=='csharp'||args[1].soleQuoteTarget!=='local.cs'||args[2].soleQuoteTarget!==git||
+       args[3].language!=='text'||args[4].soleQuoteTarget!==null||requests[0].value!=='sample'||requests[1].value!=='7')throw Error('render inputs: '+JSON.stringify(args));
+    const def=await prepareDocument('= Demo\n:source-language: csharp\n\n'+listing('source','return 1;')+'\n\n'+listing('source,text','return 2;'));
+    if(def.codeListings([]).map(a=>a.language).join()!=='csharp,text')throw Error('document default vs explicit language');
+    const html=await prepared.render([],excerpts,false,[values.a,values.local,values.git,null,null]);
+    const dom=new DOMParser().parseFromString(html,'text/html'), cells=[...dom.querySelectorAll('pre code')];
+    if(cells.some((c,i)=>c.textContent!==args[i].text)||cells[0].querySelectorAll('.code-mark').length!==3||
+       cells[1].querySelector('.code-mark .tok-keyword')?.textContent!=='public'||cells[2].querySelector('.tok-keyword')?.textContent!=='return'||
+       cells[3].querySelector('span')||cells[4].querySelector('span')||/data-code-format|<script|<tag>|raw\.githubusercontent/.test(html))throw Error('decorated export');
+    const view=prepared.editable(true), frame=document.createElement('iframe');
+    frame.width='810';frame.height='420';frame.sandbox.add('allow-scripts','allow-same-origin');
+    frame.allow='focus-without-user-activation *';document.body.append(frame);
+    const control=mountVisual(frame,view.html,{invokeMethodAsync:async (method,...p)=>{
+        if(method!=='ColorLiveCode') return null;
+        const a=p[1]; if(a.language!=='csharp'||a.highlight!=='10,12..13')throw Error('lost code metadata');
+        return a.text===values.source?values.a:a.text===values.changed?values.b:null;
+    }},1);
+    await control.read();control.resume();
+    await until(()=>!frame.contentDocument.body.inert && frame.contentDocument.querySelector('.live-block code .tok-string'));
+    const d=frame.contentDocument, block=d.querySelector('.live-block code .tok-string').closest('.live-block');
+    const key=(e,k,options={})=>e.dispatchEvent(new KeyboardEvent('keydown',{key:k,bubbles:true,cancelable:true,...options}));
+    if(location.search){status.textContent='READY';window.probe={frame,block,values,control,view};}else{
+        block.focus();key(block,'Enter');
+        await until(()=>block.querySelector('.colored-input') && block.querySelector('.code-mirror .code-mark'));
+        let input=block.querySelector('textarea');
+        if(input.value!==values.source)throw Error('focus changed source');
+        input.value=values.changed;input.setSelectionRange(5,7);input.dispatchEvent(new InputEvent('input',{bubbles:true}));
+        await until(()=>block.querySelector('.code-mirror')?.textContent===values.changed);
+        if(input.selectionStart!==5||input.selectionEnd!==7||d.activeElement!==input)throw Error('coloring moved selection: '+JSON.stringify([input.selectionStart,input.selectionEnd,d.activeElement.tagName,d.body.inert]));
+        key(input,'z',{ctrlKey:true});await until(()=>block.parentElement===null||d.querySelector('textarea')?.value===values.source);
+        const changes=await control.read();control.resume();if(changes.length)throw Error('Undo left edits');
+        await until(()=>!d.body.inert);key(d.activeElement,'y',{ctrlKey:true});
+        const edits=await control.read();control.resume();
+        if(edits.length!==1||edits[0].text!==values.changed||edits[0].operation!=='code')throw Error('redo/source mapping');
+        const editedDoc=documentText.replace(values.source,values.changed),reopen=await prepareDocument(editedDoc,true,true);
+        if(reopen.codeListings(excerpts)[0].text!==values.changed)throw Error('reopen');
+        status.textContent='PASS';
+    }
+}catch(e){status.textContent='FAIL: '+e.message;}
+</script></body></html>

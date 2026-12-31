@@ -35,6 +35,7 @@ internal static class CodeColoring
         }
         var ranges = MarkedRanges(listing.Highlight);
         if (tokens is null && ranges.Count == 0) return null;
+        var handled = tokens is not null;
         tokens ??= [];
         var html = new StringBuilder();
         var first = Number(listing.Start, out var n) ? n : 1;
@@ -65,7 +66,7 @@ internal static class CodeColoring
             if (text[at] == '\r') AppendTo(at + 1);
             if (at < text.Length && text[at] == '\n') AppendTo(at + 1);
         }
-        return tokens.Count != 0 || markedAny || highlighters.Count > 0 && listing.Language is not null ? html.ToString() : null;
+        return handled || markedAny ? html.ToString() : null;
 
         void AppendTo(int end)
         {

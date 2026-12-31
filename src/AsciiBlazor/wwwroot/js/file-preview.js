@@ -145,8 +145,8 @@ export async function prepareDocument(source, visual = false, live = false, imag
                 const html = colored[i++];
                 // The managed host escapes every source character and emits only its fixed token spans.
                 // Preserve AsciiDoc callouts and other authored inline structure.
-                if (typeof html === 'string' && !node.childElementCount) {
-                    node.innerHTML = html;
+                if (!node.childElementCount && (typeof html === 'string' || format.highlight)) {
+                    if (typeof html === 'string') node.innerHTML = html;
                     mapping?.rememberCode(node, format);
                 }
             }
