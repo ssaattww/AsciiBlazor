@@ -86,6 +86,7 @@ try{
     x=await fixture(prefix+plain+tail);t=first(x.d);
     let unsafe=set(t.rows[0].cells[0],'C:'+String.fromCharCode(92));
     check(unsafe.value==='Left','unsafe single backslash accepted');
+    check(unsafe.parentElement.querySelector('[role=status]:not([hidden])')?.textContent.includes('AsciiDoc構文を編集'),'unsafe input lacks a recovery instruction');
     for(const value of ['C:'+String.fromCharCode(92).repeat(2),'Left|Extra']){
         unsafe.value=value;unsafe.dispatchEvent(new InputEvent('input',{bubbles:true}));
         check(unsafe.value==='Left','unsafe delimiter accepted');

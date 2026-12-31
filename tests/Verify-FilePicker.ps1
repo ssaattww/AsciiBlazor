@@ -1116,6 +1116,7 @@ try {
     }
     $add=Hover-GridBoundary 'Left' 'Right' '2 列目に空列を挿入'
     Click-VisibleButton $add -Pointer
+    $null=Get-GridCell '空のセル (2 行 2 列)'
     $add=Hover-GridBoundary 'Left' 'Name' '2 行目に空行を挿入' -Top
     Click-VisibleButton $add -Pointer
     Open-MenuCommand 'ファイル' '文書を保存'
