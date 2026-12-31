@@ -1,1 +1,3 @@
 AsciiBlazor.GitHub
+
+AsciiBlazor.SyntaxHighlighting
