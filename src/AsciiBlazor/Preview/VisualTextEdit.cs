@@ -35,7 +35,8 @@ internal static class VisualTextEdits
         {
             if (!available.ContainsKey((edit.Line, edit.Part)) || !pending.TryAdd((edit.Line, edit.Part), edit))
                 throw new InvalidDataException("編集箇所を確認できません。いったん元に戻してソース表示で編集してください。");
-            if (string.IsNullOrEmpty(edit.Text) || !IsPlainText(edit.Text))
+            if (string.IsNullOrWhiteSpace(edit.Text) || (available[(edit.Line, edit.Part)].Kind == "list-text"
+                    ? edit.Text.IndexOfAny(['\r', '\n']) >= 0 : !IsPlainText(edit.Text)))
                 throw new InvalidDataException($"{edit.Line + 1} 行目は一行の通常の文章を入力してください。記法や改行はソース表示で編集できます。");
         }
         var changes = pending.Values.ToLookup(edit => edit.Line);

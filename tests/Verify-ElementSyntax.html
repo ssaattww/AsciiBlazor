@@ -26,6 +26,20 @@ async function fixture(source,assets={}){
 }
 try {
     {
+        const x=await fixture('* Parent\n** = Title-like\n** . Bullet-like\n** Text');
+        for(const [line,text] of [[1,'= Title-like'],[2,'. Bullet-like']]){
+            const el=x.at(line), walker=x.d.createTreeWalker(el,NodeFilter.SHOW_TEXT);
+            let n;while(n=walker.nextNode())if(n.data===text)break;
+            check(n,'original list text missing');
+            const range=x.d.createRange();range.setStart(n,1);range.collapse(true);
+            const rect=range.getBoundingClientRect();
+            n.parentElement.dispatchEvent(new MouseEvent('click',{bubbles:true,clientX:rect.x+.1,clientY:rect.y+rect.height/2}));
+            check(x.input()?.value===text && x.input().selectionStart===1 && !x.input().readOnly,'list label starting in markup lost caret: '+text);
+            x.key('Escape');
+        }
+        x.ctrl.close();x.f.remove();
+    }
+    {
         const svg='data:image/svg+xml;base64,'+btoa('<svg xmlns="http://www.w3.org/2000/svg" width="16" height="8"/>');
         const assets={'fig/a.svg':svg,'fig/b.svg':svg};
         const source='= 画像\n:imagesdir: fig\n\n.観測窓\nimage::a.svg[一枚目,24,12]\n\n手前 image:a.svg[左] と image:b.svg[右] 奥';
@@ -136,7 +150,13 @@ try {
         bold[1].click();
         check(x.input().value==='*Same*'&&p.querySelector('strong')===bold[0]&&p.querySelector('em')&&p.textContent.includes('Before '),'editing bold replaced its paragraph');
         x.input().setSelectionRange(1,5);x.type('Other');
+        x.input().blur();
+        await until(()=>p.querySelectorAll('strong')[1]?.textContent==='Other','edited second bold text did not render');
         check((await x.read())[0].text===source.replace('and *Same*','and *Other*'),'edited first of two equal strings');
+        // Reading locks the frame and may dismiss its focused editor. Start
+        // the next interaction from the actual second rendered word.
+        p.querySelectorAll('strong')[1].click();
+        check(x.input()?.value==='*Other*' && x.d.activeElement===x.input() && p.querySelector('strong')?.textContent==='Same','second bold word did not reopen in place');
         x.input().dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}));
         const menu=p.querySelector('[aria-label="文字の装飾"]');check(menu?.value==='*','inline context GUI missing');menu.value='_';menu.dispatchEvent(new Event('change'));
         check(x.input().value==='_Other_'&&(await x.read())[0].text===source.replace('and *Same*','and _Other_'),'inline GUI rewrote neighbor');
@@ -147,9 +167,10 @@ try {
         const x=await fixture('= T\n\nimage::a.svg[Photo]\n\nFollowing');
         x.focus(2);const input=x.input(),offset=where==='after'?input.value.length:where==='before'?0:3;
         input.setSelectionRange(offset,offset);await x.ctrl.insertElement('heading');await wait(20);
+        if(!op)check(x.at(2).querySelector('[role=status]'),'mid-macro insertion did not explain its position');
         const result=await x.read();
         if(op){check(result.length===1&&result[0].operation===op&&result[0].text===(where==='before'?'== 見出し\n\nimage::a.svg[Photo]':'image::a.svg[Photo]\n\n== 見出し'),'wrong image boundary '+where);}
-        else check(!result.length&&x.at(2).querySelector('[role=status]'),'mid-macro insertion changed source');
+        else check(!result.length,'mid-macro insertion changed source');
         x.ctrl.close();x.f.remove();
     }
     for(const route of ['menu','context']){

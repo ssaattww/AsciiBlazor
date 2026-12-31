@@ -251,7 +251,7 @@ try {
     # (30x10 -> 31x11, 14x28 -> 15x29, 24x12 -> 25x13, 21x14 -> 22x15).
     # Check both dimensions with a two-pixel rounding allowance, not aspect ratio
     # or an accessible label alone. Edge checks decoded pixels separately.
-    function Scroll-OwnedPreview {
+    function Scroll-OwnedPreview([switch]$Up) {
         # Fallback for iframe images: Chromium's text range does not expose them.
         # Send a wheel notch only within the visible part of the application's preview.
         $frame = Find-VisibleName '文書のプレビュー'
@@ -272,7 +272,7 @@ try {
             Where-Object { $_.CommandLine -like "*$userData*" } | ForEach-Object { $_.ProcessId })
         if ($owner -notin $ownedPids) { throw 'Preview wheel point is outside the owned app.' }
         if (![AppSmokeInput]::SetCursorPos($point.X, $point.Y)) { throw 'Cannot position the cursor over the preview.' }
-        [AppSmokeInput]::ScrollMouseWheelDown()
+        if ($Up) { [AppSmokeInput]::mouse_event(0x0800,0,0,120,[UIntPtr]::Zero) } else { [AppSmokeInput]::ScrollMouseWheelDown() }
         Write-Host "Scrolled the owned preview at $($point.X),$($point.Y), PID=$owner."
     }
     function Assert-PaintedImage([string]$Name, [int]$Width, [int]$Height) {
@@ -865,8 +865,47 @@ try {
     $syntaxOriginal = "= Heading`r`n`r`nLeftRight`n`nAfter"
     [IO.File]::WriteAllText($syntaxPath, $syntaxOriginal, $withBom)
     Use-FilePicker $syntaxPath
-    function Select-LiveLine([string]$Label,[string]$Expected = '') {
-        $item=Wait-Until -Description $Label -Condition { Find-RevealedName $Label ([System.Windows.Automation.ControlType]::Group) $true }
+    # The Windows provider can mark partly clipped text visible. Compare the
+    # full glyph box to the actual preview/client area before physical input.
+    function Find-PaintedListText([string]$Label,[string]$Expected) {
+        $frame = Find-VisibleName '文書のプレビュー'
+        $group = Find-RevealedName $Label ([System.Windows.Automation.ControlType]::Group) $true
+        if (!$frame -or !$group) { return }
+        $textNode = Find-DialogControl $group ([System.Windows.Automation.AutomationElement]::NameProperty) $Expected
+        if (!$textNode -or $textNode.Current.ControlType -ne [System.Windows.Automation.ControlType]::Text) { return }
+        $client = [AppSmokeInput+RECT]::new()
+        $origin = [AppSmokeInput+POINT]::new()
+        if (![AppSmokeInput]::GetClientRect($AppHandle,[ref]$client) -or ![AppSmokeInput]::ClientToScreen($AppHandle,[ref]$origin)) {
+            throw 'Could not measure the app client area.'
+        }
+        $area = [System.Windows.Rect]::new($origin.X,$origin.Y,$client.Right-$client.Left,$client.Bottom-$client.Top)
+        $work = [Windows.Forms.Screen]::FromHandle($AppHandle).WorkingArea
+        $workRect = [System.Windows.Rect]::new($work.Left,$work.Top,$work.Width,$work.Height)
+        $area.Intersect($workRect)
+        $area.Intersect($frame.Current.BoundingRectangle)
+        $area.Inflate(-1,-1)
+        $glyph = $textNode.Current.BoundingRectangle
+        if ($area.IsEmpty -or $glyph.IsEmpty) { return }
+        Write-Host "List $Label / $Expected : text=$glyph, visible preview=$area"
+        if ($glyph.Bottom -gt $area.Bottom) { Scroll-OwnedPreview; return }
+        if ($glyph.Top -lt $area.Top) { Scroll-OwnedPreview -Up; return }
+        if (!$textNode.Current.IsOffscreen -and $area.Contains($glyph)) { return $textNode }
+    }
+    function Read-ListEditor([string]$Label) {
+        foreach ($root in @(Get-PreviewRoots)) {
+            $g=Find-DialogControl $root ([System.Windows.Automation.AutomationElement]::NameProperty) $Label
+            if (!$g) { continue }
+            $field=Find-DialogControl $g ([System.Windows.Automation.AutomationElement]::NameProperty) '要素の AsciiDoc 構文'
+            if ($field -and !$field.Current.IsOffscreen -and $field.Current.ControlType -eq [System.Windows.Automation.ControlType]::Edit) {
+                return $field.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
+            }
+        }
+    }
+    function Select-LiveLine([string]$Label,[string]$Expected = '',[switch]$RenderedText) {
+        $item=Wait-Until -Description $Label -Condition {
+            if ($RenderedText) { Find-PaintedListText $Label $Expected }
+            else { Find-RevealedName $Label ([System.Windows.Automation.ControlType]::Group) $true }
+        }
         Click-VisibleButton $item -Pointer
         $null=Wait-Until -Description "Inline source focused in $Label" -Condition {
             $current=Find-RevealedName $Label ([System.Windows.Automation.ControlType]::Group) $true
@@ -920,6 +959,55 @@ try {
         [IO.File]::ReadAllText($syntaxPath).StartsWith('= Headingab')
     }
     Write-Host 'PASS: on-open editing, caret split, heading shortcut, blur, unchanged neighbors, BOM, save, reopen and safe export.'
+
+    # Click the actual rendered labels (including nested ones), then save/reopen with the production app.
+    $listPath = Join-Path $fixtures.FullName 'list-inline.adoc'
+    $sample = [IO.File]::ReadAllLines((Join-Path $PSScriptRoot '../samples/element-catalog/element-catalog.adoc'))
+    $listLines = @($sample[54..79]) + @('', '//', '', '* Same', '** Same', '*** Same', '* Same', '** = Title-like', '** . Bullet-like')
+    function Join-TestList($rows) {
+        $buffer = [Text.StringBuilder]::new()
+        for ($i=0; $i -lt $rows.Count; $i++) {
+            if ($i) { [void]$buffer.Append($(if ($i % 2) { "`r`n" } else { "`n" })) }
+            [void]$buffer.Append($rows[$i])
+        }
+        return $buffer.ToString()
+    }
+    [IO.File]::WriteAllText($listPath,(Join-TestList $listLines),$withBom)
+    Use-FilePicker $listPath
+    $cases = @(
+        @(3,1,'観測開始'), @(4,1,'レンズを拭く'), @(5,1,'照度を確かめる'), @(6,1,'記録'),
+        @(8,1,'電源を入れる'), @(11,1,'二回目'), @(13,1,'終了したこと'), @(14,1,'これからすること'),
+        @(16,1,'温度'), @(16,2,'摂氏で記録します。'), @(18,2,'起床時に測ります。'),
+        @(21,1,'いつ測りますか？'), @(21,2,'毎朝です。'), @(24,1,'継続付き項目'), @(26,1,'項目に属する二つ目の段落です。'),
+        @(34,1,'= Title-like'), @(35,1,'. Bullet-like'), @(32,1,'Same')
+    )
+    foreach ($case in $cases) {
+        $line,$part,$before = $case
+        $label = "項目本文 $line 行目 $part 番目"
+        Select-LiveLine $label $before -RenderedText
+        # Focus evidence is the result of real input inside this exact row/part,
+        # even across duplicate provider roots. No programmatic value assignment.
+        Send-OwnedMenuKey '{END}X'
+        $null = Wait-Until -Description "Physical input reached $label" -Condition { (Read-ListEditor $label) -ceq ($before+'X') }
+        Write-Host "PASS: real click, focus and keyboard text in $label."
+        if ($line -eq 32) {
+            if ((Read-ListEditor '項目本文 33 行目 1 番目') -ceq 'SameX') { throw 'Wrong sibling accepted the focus check.' }
+            Write-Host 'PASS: the same text in the other row fails the row-specific focus check.'
+        }
+        $listLines[$line-1] = $listLines[$line-1].Replace($before,${before}+'X')
+    }
+    Send-OwnedMenuKey '^z'
+    Select-LiveLine '項目本文 32 行目 1 番目' 'Same'
+    Send-OwnedMenuKey '^y'
+    Open-MenuCommand 'ファイル' '文書を保存'
+    $want = [byte[]]($withBom.GetPreamble() + $withBom.GetBytes((Join-TestList $listLines)))
+    $null = Wait-Until -Description 'Only selected list text changed; BOM and each newline survive' -Condition {
+        [Convert]::ToBase64String([IO.File]::ReadAllBytes($listPath)) -ceq [Convert]::ToBase64String($want)
+    }
+    Use-FilePicker $listPath
+    Select-LiveLine '項目本文 32 行目 1 番目' 'SameX' -RenderedText
+    Select-LiveLine '項目本文 33 行目 1 番目' 'Same' -RenderedText
+    Write-Host 'PASS: catalog list nesting, numbered/checklist/description/continuation and duplicate labels, undo/redo, exact save and reopen.'
 
     # Open a copy with a document-relative image, change the image in place, then insert a table at character 4.
     $catalogEdit = Join-Path $fixtures.FullName 'catalog-edit.adoc'
