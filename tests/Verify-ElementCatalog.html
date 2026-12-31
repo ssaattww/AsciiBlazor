@@ -19,7 +19,7 @@ try{
        preview.images[0].width!==160||preview.images[1].width!==48||
        ![...preview.querySelectorAll('code')].some(el=>el.textContent===snippet)||
        preview.body.textContent.includes('引用範囲の外です。')||
-       !preview.body.textContent.includes('条件が真のときの段落です。')||preview.body.textContent.includes('条件が偽のときにだけ見える段落です。')||
+       preview.body.textContent.includes(':mode!:')||!preview.body.textContent.includes('条件が真のときの段落です。')||preview.body.textContent.includes('条件が偽のときにだけ見える段落です。')||
        preview.querySelectorAll('table').length<5)throw Error('要素・ローカル素材の再現');
     if(!doc.editable(true).slots.length)throw Error('編集モードに切替');
     out.textContent='PASS';

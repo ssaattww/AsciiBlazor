@@ -204,15 +204,19 @@ x^2 + y^2 = r^2
 ////
 
 :mode: manual
+
 ifdef::mode[]
 条件が真のときの段落です。
 endif::[]
+
 ifndef::mode[]
 条件が偽のときにだけ見える段落です。
 endif::[]
+
 ifeval::["{mode}" == "manual"]
 手動モードの記録です。
 endif::[]
+
 :mode!:
 
 [#sample-block.sample-role]
