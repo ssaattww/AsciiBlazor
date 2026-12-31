@@ -1,0 +1,33 @@
+name: Editing interop benchmark
+on:
+  pull_request:
+    paths:
+      - 'tests/EditingInteropProbe/**'
+      - 'tests/Measure-EditingInterop.ps1'
+      - '.github/workflows/editing-interop-benchmark.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  benchmark:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.405'
+      - name: Install MAUI Windows workload
+        run: dotnet workload install maui-windows --skip-manifest-update
+      - name: Measure actual BlazorWebView table operation
+        shell: pwsh
+        run: ./tests/Measure-EditingInterop.ps1
+      - name: Save measurement
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: editing-interop-measurement
+          path: artifacts/verification/editing-interop.json
+          if-no-files-found: error
+          retention-days: 7
