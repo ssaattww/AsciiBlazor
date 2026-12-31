@@ -26,6 +26,20 @@ async function fixture(source,assets={}){
 }
 try {
     {
+        const x=await fixture('* Parent\n** = Title-like\n** . Bullet-like\n** Text');
+        for(const [line,text] of [[1,'= Title-like'],[2,'. Bullet-like']]){
+            const el=x.at(line), walker=x.d.createTreeWalker(el,NodeFilter.SHOW_TEXT);
+            let n;while(n=walker.nextNode())if(n.data===text)break;
+            check(n,'original list text missing');
+            const range=x.d.createRange();range.setStart(n,1);range.collapse(true);
+            const rect=range.getBoundingClientRect();
+            n.parentElement.dispatchEvent(new MouseEvent('click',{bubbles:true,clientX:rect.x+.1,clientY:rect.y+rect.height/2}));
+            check(x.input()?.value===text && x.input().selectionStart===1 && !x.input().readOnly,'list label starting in markup lost caret: '+text);
+            x.key('Escape');
+        }
+        x.ctrl.close();x.f.remove();
+    }
+    {
         const svg='data:image/svg+xml;base64,'+btoa('<svg xmlns="http://www.w3.org/2000/svg" width="16" height="8"/>');
         const assets={'fig/a.svg':svg,'fig/b.svg':svg};
         const source='= 画像\n:imagesdir: fig\n\n.観測窓\nimage::a.svg[一枚目,24,12]\n\n手前 image:a.svg[左] と image:b.svg[右] 奥';

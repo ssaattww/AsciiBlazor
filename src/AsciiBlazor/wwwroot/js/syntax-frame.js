@@ -323,6 +323,8 @@ export function syntaxFrame({headerLine, empty}) {
         layoutLists();edit(left.group.blocks[i],start+text.length);dirty();return true;
     }
     function rawOffset(b,offset) {
+        // list-text already excludes the marker; its first characters are authored text.
+        if(b.group.kind==='list-text')return b.raw===b.el.textContent?offset:null;
         const visible=b.el.textContent.replaceAll('\u200b',''), prefix=parts(b.raw)[1]?.length||0, src=b.raw.slice(prefix);
         if(src===visible)return prefix+offset;
         // Only recognize a fully verified sequence of elementary emphasis markers.

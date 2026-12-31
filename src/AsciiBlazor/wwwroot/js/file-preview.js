@@ -123,10 +123,13 @@ export async function prepareDocument(source, visual = false, live = false, imag
 
 // Reparse without resolving a single file or network resource. A literal edit must remain its original block kind.
 export async function verifyVisual(source, edits, previous) {
-    const prepared = await prepareDocument(source, true);
-    const slots = prepared.editable().slots;
     const key = slot => slot.line + ':' + (slot.part ?? 0);
     const before = new Map(previous.map(slot => [key(slot), slot]));
+    // List labels exist only in the live parser map. Reproduce that map for their
+    // save check; the one-line editor keeps its original literal-only contract.
+    const live = edits.some(edit => before.get(key(edit))?.kind === 'list-text');
+    const prepared = await prepareDocument(source, true, live);
+    const slots = prepared.editable(live).slots;
     const after = new Map(slots.map(slot => [key(slot), slot]));
     return edits.every(edit => {
         const old = before.get(key(edit)), slot = after.get(key(edit));

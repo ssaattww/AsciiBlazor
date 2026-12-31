@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="ja"><meta charset="utf-8"><title>通常の文書として開く要素見本</title>
 <body><output>RUNNING</output><script type="module">
-import { prepareDocument } from '../src/AsciiBlazor/wwwroot/js/file-preview.js';
+import { prepareDocument, verifyVisual } from '../src/AsciiBlazor/wwwroot/js/file-preview.js';
 import {mountVisual} from '../src/AsciiBlazor/wwwroot/js/visual-document.js';
 const out=document.querySelector('output');
 try{
@@ -51,6 +51,11 @@ try{
         if(actual.length!==parts||actual.some(s=>s.kind!=='list-text')||d.querySelector('[data-live-line="'+(line-1)+'"]')?.closest('ul,ol,dl')==null)
             throw Error('リスト項目が表示位置から編集できない: '+line+' '+JSON.stringify(actual));
     }
+    // This is the pre-save check the real FilePreview host uses for literal edits.
+    const listEdits=[{line:57,part:1,text:'レンズを確認する'},{line:69,part:1,text:'室温'},{line:69,part:2,text:'摂氏で測る'}];
+    const candidate=source.replace('** レンズを拭く','** レンズを確認する').replace('温度:: 摂氏で記録します。','室温:: 摂氏で測る');
+    if(!await verifyVisual(candidate,listEdits,again.slots))throw Error('保存直前の再解析が入れ子・用語・説明を拒否');
+    if(await verifyVisual(candidate.replace('室温:: 摂氏で測る','室温 摂氏で測る'),listEdits,again.slots))throw Error('用語の区切り消失を受理');
     for(const slot of again.slots){
         const byLine=Array.from(d.querySelectorAll('[data-live-line="'+slot.line+'"]'));
         const host=slot.part?byLine.find(b=>b.getAttribute('aria-label').endsWith(' '+slot.part+' 番目')):byLine[0];
