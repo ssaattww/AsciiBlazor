@@ -401,6 +401,22 @@ if (OperatingSystem.IsWindows())
         placed.Any(p=>string.Join("\n",placementLines.Skip(p.Line).Take(4))!=changed))
         throw new InvalidOperationException("Repeated table placements did not retain exact final line identity");
 
+    var context = new Dictionary<string,string> { ["project"] = "Mercury" };
+    placementSlots[1] = placementSlots[1] with { TableContext = context };
+    var plan = TableVerification.For(actual, placementSlots, edits, placed);
+    if (plan is null || plan.Candidate != actual || !plan.Placements.Select(p => p.Line).Order().SequenceEqual([4,11])
+        || !plan.Ranges.SequenceEqual([new TableFragment(changed,context), new TableFragment(changed,null)]))
+        throw new InvalidOperationException("Table verification lost the final candidate, placement, or scoped context");
+    var rawOnly = TableVerification.For(actual, placementSlots, [edits[1] with { TableChecks = null }], []);
+    if (rawOnly is not { Candidate: null, Placements.Length: 0, Ranges.Length: 1 } ||
+        rawOnly.Ranges[0] != new TableFragment(changed,context) ||
+        TableVerification.For(actual, placementSlots, [edits[0]], []) is not null)
+        throw new InvalidOperationException("Unrelated edits or the full document were sent for a local range check");
+    foreach (var broken in new[] { placed.Take(1).ToList(), new List<PlacedTableCheck> { placed[0], placed[0] } })
+    {
+        try { TableVerification.For(actual,placementSlots,edits,broken); throw new InvalidOperationException("Incomplete or duplicate table proof accepted"); }
+        catch (InvalidDataException) { }
+    }
     // Two equal new tables within one replacement: only the second has a proof.
     var inserted = "Before\n\n"+changed+"\n\n"+changed+"\n\nAfter";
     placed.Clear();

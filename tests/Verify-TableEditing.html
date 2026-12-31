@@ -24,15 +24,16 @@ function menu(cell,keyboard=false){
 // These fixtures use only local range replacements; production computes these
 // final placements from the actual C# source edits (including added separators).
 function fullCandidate(x,edits){
-    const lines=x.source.split('\n'),placements=[];let delta=0;
+    const lines=x.source.split('\n'),placements=[],ranges=[];let delta=0;
     for(const edit of [...edits].sort((a,b)=>a.line-b.line)){
         const slot=x.v.slots.find(s=>s.line===edit.line&&s.part===edit.part);
         check(slot&&edit.operation==='range','unexpected fixture operation');
         const replacement=edit.text.split('\n'),start=edit.line+delta,count=slot.count??1;
-        for(const proof of edit.tableChecks??[])placements.push({line:start+proof.relativeLine,check:proof});
+        for(const proof of edit.tableChecks??[])placements.push({line:start+proof.relativeLine,raw:proof.raw,expected:proof.expected});
+        if(slot.tableRange)ranges.push({raw:edit.text,context:slot.tableContext});
         lines.splice(start,count,...replacement);delta+=replacement.length-count;
     }
-    return verifyTableRanges(edits,x.v.slots,lines.join('\n'),placements);
+    return verifyTableRanges({candidate:lines.join('\n'),placements,ranges});
 }
 const tables=d=>[...d.querySelectorAll('table')], first=d=>tables(d)[0];
 const bodyTable='[cols="1,1",options="header"]\n|===\n|Same |Value\n|Same |Same\n|Same |Same\n|===';
@@ -179,7 +180,7 @@ try{
     await until(()=>tables(x.d).length===2&&tables(x.d)[0].rows[0].cells[0].textContent.trim()==='After'&&tables(x.d)[1].rows[0].cells[0].textContent.trim()==='Later','attribute table redraw refused');
     check(tables(x.d).map(t=>t.querySelector('strong')?.textContent).join('/')==='Mercury/Venus','attribute redefinition was mixed between tables');
     check(scopedEdits.every(e=>e.text.includes('*{project}*')),'attribute reference was replaced with rendered value');
-    check(!await verifyTableRanges(scopedEdits,x.v.slots),'table proof accepted without the final document');
+    check(!await verifyTableRanges({candidate:null,placements:[{line:0}],ranges:[]}),'table proof accepted without the final document');
     x.close();
     // Attribute edits and dependent cell edits may not share a stale snapshot.
     const withAttributes='= T\n:project: Mercury\n:customer: Venus\n:unused: Old\n\n'+scopedTable+'\n\n'+scopedTable.replace('project','customer')+'\n\nTail';

@@ -9,6 +9,25 @@ internal sealed record VisualSlot(int Line, string Prefix, string Original, int 
 internal sealed record VisualTextEdit(int Line, string Text, int Part = 0, string? Operation = null, int[]? LineMap = null, TableCheck[]? TableChecks = null);
 internal sealed record TableCheck(string Raw, JsonElement Expected, Dictionary<string,string>? Context = null, int RelativeLine = 0);
 internal sealed record PlacedTableCheck(int Line, TableCheck Check);
+internal sealed record ExpectedTableAt(int Line, string Raw, JsonElement Expected);
+internal sealed record TableFragment(string Raw, Dictionary<string,string>? Context);
+internal sealed record TableVerification(string? Candidate, ExpectedTableAt[] Placements, TableFragment[] Ranges)
+{
+    internal static TableVerification? For(string candidate, VisualSlot[] slots, VisualTextEdit[] edits, List<PlacedTableCheck> placed)
+    {
+        if (edits.Length == 0) return null;
+        if (edits.Sum(e => e.TableChecks?.Length ?? 0) != placed.Count || placed.DistinctBy(p => p.Line).Count() != placed.Count)
+            throw new InvalidDataException("変更した表の保存位置を確認できません。");
+        var tables = slots.Where(s => s.TableRange).ToDictionary(s => (s.Line, s.Part));
+        var ranges = new List<TableFragment>();
+        foreach (var edit in edits)
+            if (tables.TryGetValue((edit.Line, edit.Part), out var table))
+                ranges.Add(new(edit.Text, table.TableContext));
+        return ranges.Count == 0 && placed.Count == 0 ? null : new(
+            placed.Count == 0 ? null : candidate,
+            placed.Select(p => new ExpectedTableAt(p.Line, p.Check.Raw, p.Check.Expected)).ToArray(), ranges.ToArray());
+    }
+}
 internal sealed record VisualDocument(string Html, VisualSlot[] Slots, int? HeaderLine, int? BodyStartLine);
 
 internal static class VisualTextEdits
