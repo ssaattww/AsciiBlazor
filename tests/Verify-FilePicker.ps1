@@ -868,13 +868,11 @@ try {
     function Select-LiveLine([string]$Label,[string]$Expected = '',[switch]$RenderedText) {
         $item=Wait-Until -Description $Label -Condition { Find-RevealedName $Label ([System.Windows.Automation.ControlType]::Group) $true }
         if ($RenderedText) {
-            $port = @(Get-ChildItem -LiteralPath $userData -Filter DevToolsActivePort -File -Recurse)
-            if ($port.Count -ne 1) { throw 'Expected one loopback endpoint in the test profile.' }
             $data = @{ label=$Label; text=$Expected } | ConvertTo-Json -Compress
             $encoded = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($data))
             $ready = Join-Path $fixtures.FullName ([guid]::NewGuid().ToString('N')+'.json')
             $observer = Start-Process -FilePath 'node' -ArgumentList @(
-                ('"{0}"' -f (Join-Path $PSScriptRoot 'Observe-ListPointer.mjs')), ('"{0}"' -f $port[0].FullName), $encoded, ('"{0}"' -f $ready)
+                ('"{0}"' -f (Join-Path $PSScriptRoot 'Observe-ListPointer.mjs')), $observerPort, $encoded, ('"{0}"' -f $ready)
             ) -NoNewWindow -PassThru
             try {
                 $null=Wait-Until -Seconds 20 -Description "DOM hit before clicking $Label" -Condition {

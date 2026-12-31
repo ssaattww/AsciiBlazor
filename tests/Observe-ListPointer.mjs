@@ -1,11 +1,15 @@
 // Test-only observer for the WebView in the smoke test's isolated, loopback profile.
 // Scroll the rendered text into view. Only the Windows driver sends pointer/keyboard input.
-import {readFileSync, writeFileSync} from 'node:fs';
-const [portFile, encoded, readyFile] = process.argv.slice(2);
-const {label, text} = JSON.parse(Buffer.from(encoded, 'base64').toString('utf8'));
-const [port, path] = readFileSync(portFile,'utf8').trim().split(/\r?\n/);
-if (!/^\d+$/.test(port) || !/^\/devtools\/browser\/[\w-]+$/.test(path)) throw Error('Invalid test-profile endpoint');
-const socket = new WebSocket('ws://127.0.0.1:' + port + path);
+import {writeFileSync} from 'node:fs';
+const [port, encoded, readyFile] = process.argv.slice(2);
+const preflight = encoded === '--preflight';
+const {label, text} = preflight ? {} : JSON.parse(Buffer.from(encoded, 'base64').toString('utf8'));
+if (!/^\d+$/.test(port) || +port < 1 || +port > 65535) throw Error('Invalid loopback port');
+const endpoint = new URL((await (await fetch('http://127.0.0.1:'+port+'/json/version',{signal:AbortSignal.timeout(3000)})).json()).webSocketDebuggerUrl);
+if(endpoint.protocol!=='ws:' || !['localhost','127.0.0.1'].includes(endpoint.hostname) || endpoint.port!==port ||
+   !/^\/devtools\/browser\/[\w-]+$/.test(endpoint.pathname)) throw Error('Unexpected WebView endpoint');
+// Windows verified listener ownership for this runner's isolated WebView profile.
+const socket = new WebSocket('ws://127.0.0.1:' + port + endpoint.pathname);
 const deadline = setTimeout(() => { console.error('Timed out observing the real pointer.'); process.exit(1); }, 20000);
 const pending = new Map(); let seq = 0;
 socket.onmessage = ({data}) => { const m = JSON.parse(data); if (pending.has(m.id)) {
@@ -45,6 +49,11 @@ try {
     const {targetInfos} = await call('Target.getTargets');
     for (const t of targetInfos.filter(t=>['page','webview','iframe'].includes(t.type))) {
         const {sessionId:s} = await call('Target.attachToTarget',{targetId:t.targetId,flatten:true});
+        if(preflight) {
+            const check=await call('Runtime.evaluate',{expression:"document.title==='AsciiBlazor' && !!document.querySelector('nav.app-menu[aria-label=メニューバー]')",returnByValue:true},s);
+            if(check.result?.value===true){found=true;break}
+            continue;
+        }
         const {frameTree} = await call('Page.getFrameTree',{},s);
         const frames = n => [n.frame,...(n.childFrames??[]).flatMap(frames)];
         for(const f of frames(frameTree).filter(f=>f.url==='about:srcdoc')) {
@@ -55,10 +64,15 @@ try {
         }
         if(found)break;
     }
+    if(preflight) {
+        if(!found)throw Error('AsciiBlazor menu not found in application endpoint');
+        console.log('PASS: loopback connection reached the actual AsciiBlazor menu.');
+    } else {
     if(!found)throw Error('Rendered text missing in the test document: '+label);
     writeFileSync(readyFile, JSON.stringify(found.layout));
     const result=await call('Runtime.evaluate',{contextId:found.contextId,expression:'gesture',awaitPromise:true,returnByValue:true},found.s);
     const v=result.result.value;
     if(!v || v.events.length!==3 || v.events.some(e=>!e.trusted||e.hit!==label) || v.focus!==label || v.value!==text) throw Error('Unexpected real target or focus: '+JSON.stringify(v));
     console.log('PASS native pointer (down/up/click/focus): '+JSON.stringify(v.events[0]));
+    }
 } finally {clearTimeout(deadline);socket.close()}

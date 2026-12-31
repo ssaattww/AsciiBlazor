@@ -32,6 +32,8 @@ function Test-InstalledApp {
     Write-Host "PASS: extracted Windows app ($Mode)."
 }
 try {
+    Write-Host 'START: independent WebView pointer preflight before the full GUI checks.'
+    & "$PSScriptRoot/Verify-WindowsApp.ps1" -ExePath $exe -PointerPreflight
     [IO.File]::WriteAllText($manifest, '')
     Test-InstalledApp -Mode 'disabled' -Unavailable
     Remove-Item -LiteralPath $installed

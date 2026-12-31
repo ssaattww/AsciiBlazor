@@ -1,4 +1,4 @@
-﻿param([Parameter(Mandatory)][string]$ExePath, [switch]$CheckGitHubCredential, [string]$ExportEvidencePath, [switch]$PluginUnavailable)
+﻿param([Parameter(Mandatory)][string]$ExePath, [switch]$CheckGitHubCredential, [string]$ExportEvidencePath, [switch]$PluginUnavailable, [switch]$PointerPreflight)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
@@ -152,8 +152,11 @@ $start.WorkingDirectory = Split-Path -Parent $path
 $start.UseShellExecute = $false
 $start.EnvironmentVariables['WEBVIEW2_USER_DATA_FOLDER'] = $userData
 $start.EnvironmentVariables['WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS'] = '--force-renderer-accessibility'
+$observerOwned = $false
 if (!$PluginUnavailable) {
-    $start.EnvironmentVariables['WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS'] += ' --remote-debugging-address=127.0.0.1 --remote-debugging-port=0'
+    $reserve = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+    try { $reserve.Start(); $observerPort = $reserve.LocalEndpoint.Port } finally { $reserve.Stop() }
+    $start.EnvironmentVariables['WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS'] += " --remote-debugging-address=127.0.0.1 --remote-debugging-port=$observerPort"
 }
 Write-Host 'Launching the extracted application with an isolated WebView profile.'
 $process = [Diagnostics.Process]::Start($start)
@@ -176,10 +179,46 @@ try {
             [System.Windows.Automation.AutomationElement]::FromHandle($process.MainWindowHandle)
         }
     }
+    function Test-ObserverOwner($address,$browser,$profile) {
+        [Net.IPAddress]::IsLoopback([Net.IPAddress]::Parse($address)) -and
+            $browser.Name -eq 'msedgewebview2.exe' -and $browser.CommandLine -like "*$(Split-Path -Leaf $profile)*"
+    }
+    if ($observerPort) {
+        if ($PointerPreflight) {
+            # A live foreign listener must fail the same owner check before any connection.
+            $foreign = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,0)
+            try {
+                $foreign.Start()
+                $other = Get-NetTCPConnection -State Listen -LocalPort $foreign.LocalEndpoint.Port
+                $peer = Get-CimInstance Win32_Process -Filter "ProcessId = $($other.OwningProcess)"
+                if (Test-ObserverOwner $other.LocalAddress $peer $userData) { throw 'Foreign listener was accepted.' }
+                Write-Host 'PASS: rejected an occupied loopback port owned by a different process.'
+            } finally { $foreign.Stop() }
+        }
+        $null = Wait-Until -Description 'Loopback debug listener belongs to this app and test profile' -Condition {
+            $listeners = @(Get-NetTCPConnection -LocalPort $observerPort -State Listen -ErrorAction SilentlyContinue)
+            if (!$listeners) { return $false }
+            foreach ($l in $listeners) {
+                $browser = Get-CimInstance Win32_Process -Filter "ProcessId = $($l.OwningProcess)"
+                if (!(Test-ObserverOwner $l.LocalAddress $browser $userData)) {
+                    throw "Endpoint is not owned by this isolated WebView: PID=$($l.OwningProcess)."
+                }
+                $explicit = $browser.CommandLine.Contains("--remote-debugging-port=$observerPort")
+                Write-Host "Verified test-only WebView listener $($l.LocalAddress):$observerPort PID=$($l.OwningProcess), profile=$userData, explicit port argument=$explicit."
+            }
+            return $true
+        }
+        $observerOwned = $true
+    }
     if ($window.Current.Name -ne 'AsciiBlazor') { throw "Unexpected window title: $($window.Current.Name)" }
     Write-Host 'PASS: native AsciiBlazor window opened.'
     foreach ($label in @('ファイル', '表示', '挿入', '設定', 'ヘルプ')) {
         $null = Wait-Until -Description "Visible menu: $label" -Condition { Find-VisibleName $label }
+    }
+    if ($PointerPreflight) {
+        & node "$PSScriptRoot/Observe-ListPointer.mjs" $observerPort --preflight
+        if ($LASTEXITCODE -ne 0) { throw 'Pointer preflight could not identify the real application page.' }
+        return
     }
     if (Find-VisibleName 'GitHub 認証設定') { throw 'GitHub settings must be inside the menu.' }
     if (Find-VisibleName '文書を開く') { throw 'File command must be inside the menu.' }
@@ -218,5 +257,18 @@ finally {
     if (-not $process.HasExited) {
         $null = $process.CloseMainWindow()
         if (-not $process.WaitForExit(10000)) { $process.Kill(); $process.WaitForExit() }
+    }
+    if ($observerOwned) {
+        $null = Wait-Until -Description 'Test-only WebView listener has closed' -Condition {
+            @(Get-NetTCPConnection -LocalPort $observerPort -State Listen -ErrorAction SilentlyContinue).Count -eq 0
+        }
+        Write-Host 'PASS: isolated WebView endpoint closed after exiting the test app.'
+    }
+    if ([IO.Directory]::Exists($userData)) {
+        $null = Wait-Until -Description 'Isolated test profile cleanup' -Condition {
+            try { [IO.Directory]::Delete($userData,$true); return $true }
+            catch [IO.IOException] { return $false }
+            catch [UnauthorizedAccessException] { return $false }
+        }
     }
 }
