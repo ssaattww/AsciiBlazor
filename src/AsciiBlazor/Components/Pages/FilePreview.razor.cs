@@ -92,6 +92,17 @@ public partial class FilePreview : IAsyncDisposable
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        if (firstRender)
+        {
+            var (startupPath, error) = Startup.Take();
+            if (error is not null) { notice = error; StateHasChanged(); return; }
+            if (startupPath is not null)
+            {
+                await OpenFileAsync(null, startupPath);
+                StateHasChanged();
+                return;
+            }
+        }
         if (openExportAfterRender && export is not null) { openExportAfterRender = false; export.Begin(); }
         if (visual is not { } current || controller is not null || mountingSession == visualSession || mountFailed) return;
         var session = visualSession;

@@ -1,4 +1,4 @@
-﻿param([Parameter(Mandatory)][string]$ExePath, [switch]$CheckGitHubCredential, [string]$ExportEvidencePath, [switch]$PluginUnavailable)
+﻿param([Parameter(Mandatory)][string]$ExePath, [switch]$CheckGitHubCredential, [string]$ExportEvidencePath, [switch]$PluginUnavailable, [string[]]$StartupArguments, [string[]]$StartupExpected, [switch]$StartupEdit, [string]$StartupWorkingDirectory, [switch]$StartupFailure)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
@@ -149,8 +149,12 @@ $path = (Resolve-Path -LiteralPath $ExePath).Path
 $userData = Join-Path ([IO.Path]::GetTempPath()) ("AsciiBlazor-WebView2-" + [Guid]::NewGuid().ToString('N'))
 $start = [Diagnostics.ProcessStartInfo]::new()
 $start.FileName = $path
-$start.WorkingDirectory = Split-Path -Parent $path
+$start.WorkingDirectory = if ($StartupWorkingDirectory) { $StartupWorkingDirectory } else { Split-Path -Parent $path }
 $start.UseShellExecute = $false
+if ($StartupArguments) {
+    # Every test argument is a file path without embedded quotation marks.
+    $start.Arguments = ($StartupArguments | ForEach-Object { '"' + $_ + '"' }) -join ' '
+}
 $start.EnvironmentVariables['WEBVIEW2_USER_DATA_FOLDER'] = $userData
 $start.EnvironmentVariables['WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS'] = '--force-renderer-accessibility'
 Write-Host 'Launching the extracted application with an isolated WebView profile.'
@@ -182,6 +186,23 @@ try {
     if (Find-VisibleName 'GitHub 認証設定') { throw 'GitHub settings must be inside the menu.' }
     if (Find-VisibleName '文書を開く') { throw 'File command must be inside the menu.' }
     Write-Host 'PASS: five menu headings are visible, commands are contained in the menus.'
+    if ($StartupExpected) {
+        foreach ($expected in $StartupExpected) {
+            $null = Wait-Until -Description "Startup: $expected" -Condition { Find-VisibleName $expected }
+        }
+        if ($StartupFailure -and (Find-VisibleName 'Startup title')) { throw 'Rejected startup arguments unexpectedly opened a document.' }
+        if (Find-VisibleName '// OUTSIDE-RANGE') { throw 'Startup quotation included text outside the requested range.' }
+        if ($StartupEdit) {
+            $paragraph=Wait-Until -Description 'Startup document editable paragraph' -Condition { Find-VisibleName '段落 3 行目' }
+            Click-VisibleButton $paragraph -Pointer
+            $editor=Wait-Until -Description 'Startup paragraph editor' -Condition { Find-VisibleName '要素の AsciiDoc 構文' }
+            $editor.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('Saved body')
+            Open-MenuCommand 'ファイル' '文書を保存'
+            $null=Wait-Until -Description 'Startup document saved' -Condition { Find-VisibleName '文書を保存しました。' }
+        }
+        Write-Host 'PASS: startup arguments and actual document display.'
+        return
+    }
     if (Find-VisibleName 'アプリケーション情報') { throw 'About content was initially visible.' }
     Open-MenuCommand 'ヘルプ' 'AsciiBlazor について'
     $null = Wait-Until -Description 'About information visible' -Condition { Find-VisibleName 'アプリケーション情報' }

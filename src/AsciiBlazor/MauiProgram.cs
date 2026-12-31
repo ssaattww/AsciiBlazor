@@ -13,6 +13,7 @@ public static class MauiProgram
         builder.UseMauiApp<App>();
         builder.Services.AddMauiBlazorWebView();
         builder.Services.AddSingleton<Preview.DocumentCloseGuard>();
+        builder.Services.AddSingleton(new StartupDocument(Environment.GetCommandLineArgs()[1..], Environment.CurrentDirectory));
         builder.Services.AddSingleton<IPluginSecretStore, PluginSecretStore>();
         InstalledQuotePlugins.Register(builder.Services, AppContext.BaseDirectory);
         return builder.Build();

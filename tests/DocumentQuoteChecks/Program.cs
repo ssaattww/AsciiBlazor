@@ -1,5 +1,25 @@
 using AsciiBlazor.Preview;
 
+{
+    var baseDirectory = Path.GetFullPath(Path.GetTempPath());
+    var document = Path.Combine(baseDirectory, "with spaces", "sample.ADOC");
+    if (new StartupDocument([], baseDirectory).Take() != (null, null))
+        throw new InvalidOperationException("Startup without arguments changed behavior.");
+    var startup = new StartupDocument([document], baseDirectory);
+    if (startup.Take() != (document, null) || startup.Take() != (null, null))
+        throw new InvalidOperationException("Absolute startup path or one-time consumption failed.");
+    if (new StartupDocument([Path.Combine("with spaces", "sample.ADOC")], baseDirectory).Take() != (document, null))
+        throw new InvalidOperationException("Relative startup path was not resolved against the launch directory.");
+    foreach (var invalid in new[] { new[] { "" }, new[] { "sample.txt" }, new[] { "one.adoc", "two.adoc" }, new[] { "\0.adoc" } })
+    {
+        var request = new StartupDocument(invalid, baseDirectory).Take();
+        if (request.Path is not null || request.Error is null) throw new InvalidOperationException("Invalid startup arguments accepted.");
+    }
+    if (OperatingSystem.IsWindows() && new StartupDocument(["NUL.adoc"], baseDirectory).Take().Path is not null)
+        throw new InvalidOperationException("A Windows device alias was accepted as a document.");
+    Console.WriteLine("PASS: startup path with spaces, relative path, no arguments, invalid and excess arguments, one-time consumption.");
+}
+
 var fixtures = Path.Combine(AppContext.BaseDirectory, "fixtures");
 var a = new DocumentQuotes(Path.Combine(fixtures, "a/docs/sample.adoc"));
 var b = new DocumentQuotes(Path.Combine(fixtures, "b/docs/sample.adoc"));
