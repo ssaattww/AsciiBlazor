@@ -1241,6 +1241,54 @@ try {
     Use-FilePicker $separatePath
     Select-LiveLine '項目本文 2 行目 1 番目' 'B2' -RenderedText -Raw '** B2'
 
+    # Manual tag and text edits retain independent history, even with a distinct list elsewhere.
+    $tagHistoryPath=Join-Path $fixtures.FullName 'mixed-tag-history.adoc'
+    $tagHistorySource=$structureSource+"`r`n`r`n== Appendix`r`n`r`n- Separate bullet`r`n- Another bullet"
+    [IO.File]::WriteAllText($tagHistoryPath,$tagHistorySource,$withBom)
+    Use-FilePicker $tagHistoryPath
+    Select-LiveLine $siblingLabel 'Sibling' -RenderedText -Raw '* Sibling'
+    Send-OwnedMenuKey '{HOME}*{END}X{ESC}'
+    $null=Wait-Until -Description 'Raw marker and body redraw in the nested position' -Condition {
+        $left=Get-ListEditorLeft $siblingLabel
+        $left -and $left -gt ($outerLeft+4) -and $null -eq (Read-ListEditor $siblingLabel)
+    }
+    Select-LiveLine $siblingLabel 'SiblingX' -RenderedText -Raw '** SiblingX'
+    Send-OwnedMenuKey '^z'
+    $null=Wait-Until -Description 'Undo body only retains nested position' -Condition {
+        (Read-ListEditor $siblingLabel) -ceq '** Sibling' -and (Get-ListEditorLeft $siblingLabel) -gt ($outerLeft+4)
+    }
+    Send-OwnedMenuKey '^z'
+    $null=Wait-Until -Description 'Undo marker returns outer position' -Condition {
+        (Read-ListEditor $siblingLabel) -ceq '* Sibling' -and (Get-ListEditorLeft $siblingLabel) -lt ($outerLeft+4)
+    }
+    Send-OwnedMenuKey '^y'
+    $null=Wait-Until -Description 'Redo marker restores nested position' -Condition {
+        (Read-ListEditor $siblingLabel) -ceq '** Sibling' -and (Get-ListEditorLeft $siblingLabel) -gt ($outerLeft+4)
+    }
+    Send-OwnedMenuKey '^y'
+    $null=Wait-Until -Description 'Redo body keeps nested position and closes raw editor' -Condition {
+        $left=Get-ListEditorLeft $siblingLabel
+        $left -and $left -gt ($outerLeft+4) -and $null -eq (Read-ListEditor $siblingLabel)
+    }
+    Select-LiveLine $siblingLabel 'SiblingX' -RenderedText -Raw '** SiblingX'
+    Send-OwnedMenuKey '{HOME}{DELETE}'
+    Select-LiveLine '項目本文 7 行目 1 番目' 'Last' -RenderedText -Raw '* Last'
+    $null=Wait-Until -Description 'Click transfers caret to Last while prior marker redraws' -Condition {
+        (Read-ListEditor '項目本文 7 行目 1 番目') -ceq '* Last' -and (Get-ListEditorLeft $siblingLabel) -lt ($outerLeft+4)
+    }
+    Send-OwnedMenuKey '{END}Y{ESC}'
+    Open-MenuCommand 'ファイル' '文書を保存'
+    $tagExpected=$tagHistorySource.Replace('* Sibling','* SiblingX').Replace('* Last','* LastY')
+    $null=Wait-Until -Description 'Raw history and caret transfer save exact bytes including unrelated list' -Condition {
+        [Convert]::ToBase64String([IO.File]::ReadAllBytes($tagHistoryPath)) -ceq
+        [Convert]::ToBase64String([byte[]]($withBom.GetPreamble()+$withBom.GetBytes($tagExpected)))
+    }
+    Use-FilePicker $tagHistoryPath
+    Select-LiveLine $siblingLabel 'SiblingX' -RenderedText -Raw '* SiblingX'
+    Select-LiveLine '項目本文 7 行目 1 番目' 'LastY' -RenderedText -Raw '* LastY'
+    Send-OwnedMenuKey '{ESC}'
+    Write-Host 'PASS: mixed tag/body history, caret transfer and unrelated-list exact save/reopen.'
+
     # A structural remount must hand the following character edit back to the editor.
     $mixedPath=Join-Path $fixtures.FullName 'mixed-list-history.adoc'
     [IO.File]::WriteAllText($mixedPath,$structureSource,$withBom)

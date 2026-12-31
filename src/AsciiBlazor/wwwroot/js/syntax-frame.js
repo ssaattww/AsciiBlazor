@@ -484,25 +484,37 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
         dirty();
         if(deferredLayout){const prior=deferredLayout;deferredLayout=null;queueMicrotask(()=>retag(prior));}
         if(block.group.kind==='list-text' && (block.group.listPrefix||block.group.termDelimiter) &&
-            layoutMarker(block.group,initial)!==layoutMarker(block.group,block.raw)) queueMicrotask(()=>retag(block));
+            (layoutMarker(block.group,initial)!==layoutMarker(block.group,block.raw)||undo.some(step=>step.changes.some(c=>c.g===block.group&&changesLayout(c))))) queueMicrotask(()=>retag(block));
     }
     function layoutMarker(g,raw){
-        return g.termDelimiter?raw.match(/(?::{2,4}|;;)$/)?.[0]:raw.match(/^[ \t]*(\*+|\.+)[ \t]+/)?.[1];
+        return g.termDelimiter?raw?.match(/(?::{2,4}|;;)$/)?.[0]:raw?.match(/^[ \t]*(\*+|\.+)[ \t]+/)?.[1];
+    }
+    function changesLayout({g,before,after}){
+        return g.kind==='list-text'&&(g.listPrefix||g.termDelimiter)&&layoutMarker(g,before[0])!==layoutMarker(g,after[0]);
     }
     function retag(b){
         const g=b.group,step=undo.at(-1);
         if(!port||!step||!layoutMarker(g,b.raw)||composing||listPending||document.body.inert)return;
-        // When a new editor is already active, keep its selection (including IME and inline helpers)
-        // instead of rebuilding it under the pointer. The pending layout runs on the next exit.
-        if(active){deferredLayout=b;return;}
-        const priorGroups=groups.map(group=>{
-            const old=step.changes.find(change=>change.g===group)?.before;
-            return old?{...group,blocks:old.states.map((state,i)=>({...group.blocks[i],...state}))}:group;
-        });
-        const prior=step.changes[0].g;
-        const beforeFrame=frameState(priorGroups,undo.slice(0,-1),{group:groups.indexOf(prior),index:step.index,offset:step.caret});
+        // The full raw editor can restore its caret after remount; a nested cell or inline helper keeps its existing form until exit.
+        if(active&&(active.inline||active.cellStart!==undefined||active.block.group.blocks.length!==1||helper)){deferredLayout=b;return;}
+        const structural=undo.findIndex(entry=>entry.changes.some(changesLayout));
+        if(structural<0)return;
+        let priorGroups=groups.slice();
+        const timeline=[];
+        for(let i=undo.length-1;i>=structural;i--){
+            const step=undo[i], prior=step.changes[0].g;
+            priorGroups=priorGroups.map((group,j)=>{
+                const old=step.changes.find(change=>change.g===groups[j])?.before;
+                return old?{...group,blocks:old.states.map((state,k)=>({...group.blocks[k],...state}))}:group;
+            });
+            timeline.unshift({edits:changes(priorGroups),focus:{line:prior.line,part:prior.part,offset:step.caret,rawOffset:true}});
+        }
+        const first=undo[structural],prior=first.changes[0].g;
+        const beforeFrame=frameState(priorGroups,undo.slice(0,structural),{group:groups.indexOf(prior),index:first.index,offset:first.caret});
+        const focus=active?{line:active.block.group.line,part:active.block.group.part,offset:active.input.readOnly?null:active.input.selectionStart,end:active.input.selectionEnd,rawOffset:true}:{line:g.line,part:g.part,offset:0,displayOnly:true};
+        if(active)listRequestFocus={b:active.block,start:active.input.selectionStart,end:active.input.selectionEnd};
         listPending=true;document.body.inert=true;
-        port.postMessage({type:'list-retag',line:g.line,part:g.part,beforeFrame,previous:changes(priorGroups)});
+        port.postMessage({type:'list-retag',line:g.line,part:g.part,beforeFrame,timeline,focus});
     }
     function finishUnfocused(){
         if(active&&!composing&&!pointerTransfer&&!active.block.el.contains(document.activeElement))finish();
@@ -1111,13 +1123,16 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
                     dirty();return;
                 }
                 const f=data.focus;
-                if(f.displayOnly)return;
-                const g=groups.find(g=>g.line===f.line&&(g.listPrefix||g.kind==='paragraph'&&g.original==='{empty}'));
+                const g=groups.find(g=>g.line===f.line&&(f.rawOffset||f.displayOnly?g.part===f.part:g.listPrefix||g.kind==='paragraph'&&g.original==='{empty}'));
                 const b=g?.blocks[0];if(!b)return;
-                const prefix=g.listPrefix?.length??0;
                 b.el.scrollIntoView({block:'nearest'});
-                edit(b,prefix+f.offset);
-                if(f.selectAll&&active?.block===b)active.input.setSelectionRange(prefix,active.input.value.length);
+                if(f.displayOnly){b.el.focus({preventScroll:true});return;}
+                const prefix=g.listPrefix?.length??0;
+                edit(b,f.rawOffset?f.offset:prefix+f.offset);
+                if(active?.block===b){
+                    if(f.selectAll)active.input.setSelectionRange(prefix,active.input.value.length);
+                    else if(f.end!=null&&!active.input.readOnly)active.input.setSelectionRange(f.offset,f.end);
+                }
                 return;
             }
             if(data?.type==='table-invalid'){

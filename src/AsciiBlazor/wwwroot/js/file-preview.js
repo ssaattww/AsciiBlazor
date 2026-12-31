@@ -158,7 +158,7 @@ export async function prepareDocument(source, visual = false, live = false, imag
     return {
         editable: (syntax = false) => editableDocument(clean, css, policy, mapping, syntax),
         listItems: () => mapping.listItems(),
-        listTagSites: () => mapping.listTagSites(),
+        listTagSites: changed => mapping.listTagSites(changed),
         imageTargets: () => images.map(image => image.target),
         quoteTargets: () => quotes.requests,
         codeListings(quoteResults, quoteHints=[]) {
@@ -230,8 +230,8 @@ export async function listStructureSlots(source) {
 
 // One parser snapshot per source. The C# host compares ownership, including
 // siblings and labels without editable slots.
-export async function listTagSites(source){
-    return (await prepareDocument(source,true,true)).listTagSites();
+export async function listTagSites(source,changed){
+    return (await prepareDocument(source,true,true)).listTagSites(changed);
 }
 
 // The local syntax editor owns one table, not a pair of loose delimiters that

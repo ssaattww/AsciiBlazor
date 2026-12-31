@@ -42,6 +42,7 @@ export function visualMapping(source, live = false, quoteLine = ()=>undefined, u
     const key = 'data-ab-' + crypto.randomUUID();
     const slots = new Map(), anchors = new Map(), anchorNodes = new Map(), listItems = [], definitions = [];
     let completeListStructure = true;
+    const incompleteListRoots=new Set();
     const anchorKey=key+'-block';
     const allowed = /^[\p{L}\p{N}（「『(][\p{L}\p{M}\p{N} （）「」『』()、。！？・，．,.!?]*$/u;
     function local(node) {
@@ -164,11 +165,14 @@ export function visualMapping(source, live = false, quoteLine = ()=>undefined, u
                     ['*','.'].includes(it.marker) && oneText(list.children[i].firstElementChild) &&
                     list.children[i].firstElementChild.textContent===it.text &&
                     lines[it.sourceLocation?.lineno-1]?.match(/^(?:\*|\.) +/u)?.[0]+it.text===lines[it.sourceLocation?.lineno-1]);
+            let root=n;
+            while(root.parent?.context==='list_item'&&['ulist','olist'].includes(root.parent.parent?.context))root=root.parent.parent;
+            const incomplete=()=>{completeListStructure=false;incompleteListRoots.add(root.sourceLocation?.lineno-1);};
             parsed.forEach((it,i)=>{
                 const line=it.sourceLocation?.lineno-1, raw=lines[line], label=aligned?list.children[i].firstElementChild:null;
-                if (!raw || !it.marker || it.sourceLocation?.file){completeListStructure=false;return;}
+                if (!raw || !it.marker || it.sourceLocation?.file){incomplete();return;}
                 const m=raw.match(/^(\s*)(\S+)([ \t]+)(?:\[([xX *])\]([ \t]+))?/u);
-                if (!m || m[2]!==it.marker||!/^([*]+|[.]+)$/.test(it.marker)){completeListStructure=false;return;}
+                if (!m || m[2]!==it.marker||!/^([*]+|[.]+)$/.test(it.marker)){incomplete();return;}
                 const authored=raw.slice(m[0].length);
                 // Formatted text is still a physical label, even without an editor.
                 // A multiline or transformed label cannot establish its complete extent.
@@ -176,9 +180,7 @@ export function visualMapping(source, live = false, quoteLine = ()=>undefined, u
                 let rawLabel;
                 // Asciidoctor ListItem#getText returns its raw value while substitutions are disabled.
                 try{it.subs=[];rawLabel=it.getText();}finally{it.subs=substitutions;}
-                if(authored!==rawLabel&&!(authored==='{empty}'&&rawLabel===''))completeListStructure=false;
-                let root=n;
-                while(root.parent?.context==='list_item'&&['ulist','olist'].includes(root.parent.parent?.context))root=root.parent.parent;
+                if(authored!==rawLabel&&!(authored==='{empty}'&&rawLabel===''))incomplete();
                 const attachments=it.getBlocks().filter(child=>!['ulist','olist'].includes(child.context));
                 let through=line;
                 // Authorize a physical extent only when every attachment is a
@@ -350,7 +352,13 @@ export function visualMapping(source, live = false, quoteLine = ()=>undefined, u
                 throw Error('リストの原文と全項目の対応を特定できません。');
             return listItems;
         },
-        listTagSites(){return [...this.listItems(),...definitions];},
+        listTagSites(changed){
+            const all=[...listItems,...definitions];
+            const roots=new Set(all.filter(item=>changed.includes(item.line)).map(item=>item.listRootLine));
+            if(roots.has(NaN)||incompleteListRoots.has(NaN)||[...roots].some(root=>incompleteListRoots.has(root))||
+                new Set(all.map(item=>item.line)).size!==all.length)throw Error('変更するリストの原文と全項目の対応を特定できません。');
+            return all;
+        },
         rememberCode(node,language){ codeLanguages.set(node,language); },
         rememberImage(node,target){resolvedImages.set(node,target);},
         remember(input, output) {
@@ -507,8 +515,8 @@ export function mountVisual(frame, html, dotnet, generation) {
             }
             if (e.data === 'save-document') { dotnet.invokeMethodAsync('SaveLiveDocument', generation).catch(() => {}); return; }
             if(e.data?.type==='list-retag'){
-                const {line,part,beforeFrame,previous}=e.data;
-                dotnet.invokeMethodAsync('RenderLiveListTag',generation,line,part,previous,beforeFrame)
+                const {line,part,beforeFrame,timeline,focus}=e.data;
+                dotnet.invokeMethodAsync('RenderLiveListTag',generation,line,part,timeline,beforeFrame,focus)
                     .then(ok=>{if(ok!==true)port1.postMessage('resume');}).catch(()=>port1.postMessage('resume'));
                 return;
             }

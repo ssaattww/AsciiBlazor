@@ -125,7 +125,7 @@ try {
         x.input().setSelectionRange(2,4);x.type(';;');x.key('Escape');
         await until(()=>x.calls.some(c=>c[0]==='RenderLiveListTag')&&!x.d.body.inert,'edited delimiter was not submitted for structural redraw');
         const request=x.calls.find(c=>c[0]==='RenderLiveListTag');
-        check(request[2]===3&&request[3]===1&&request[4].length===1&&request[4][0].text==='* [ ] 済','redraw undo snapshot lost the preceding edit');
+        check(request[2]===3&&request[3]===1&&request[4].length===1&&request[4][0].edits.length===1&&request[4][0].edits[0].text==='* [ ] 済','redraw undo snapshot lost the preceding edit');
         const edits=await x.read(),updated='* [ ] 済\n** 子\n\n温度;; 摂氏';
         check(edits.length===2&&await verifyVisual(updated,edits,x.slots),'parsed source no longer matches the two edited fields');
         x.key('z',{ctrlKey:true});check((await x.read()).length===1,'definition undo crossed the preceding checkbox edit');
