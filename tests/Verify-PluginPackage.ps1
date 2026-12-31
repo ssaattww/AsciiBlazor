@@ -16,24 +16,30 @@ $dir = Join-Path $testApp 'plugins'
 $manifest = Join-Path $dir 'enabled.txt'
 $installed = Join-Path $dir $pluginName
 $exe = Join-Path $testApp 'AsciiBlazor.exe'
+$hostHash = (Get-FileHash $exe).Hash
 if (@(Get-Content $manifest) -notcontains 'AsciiBlazor.GitHub') { throw 'Bundled module is not enabled by default.' }
 function Test-InstalledApp {
-    param([switch]$Unavailable)
-    $options = if ($Unavailable) { @('-PluginUnavailable') } else {
-        @('-CheckGitHubCredential', '-ExportEvidencePath', (Join-Path $artifactDirectory 'verification/export.html'))
+    param([Parameter(Mandatory)][string]$Mode, [switch]$Unavailable)
+    Write-Host "START: extracted Windows app ($Mode)."
+    if ((Get-FileHash $exe).Hash -cne $hostHash) { throw 'Host executable changed during plugin installation.' }
+    # Keep the existing successful UI-smoke invocation in the runner PowerShell.
+    # Each call still opens a fresh application process and isolated WebView profile.
+    if ($Unavailable) {
+        & "$PSScriptRoot/Verify-WindowsApp.ps1" -ExePath $exe -PluginUnavailable
+    } else {
+        & "$PSScriptRoot/Verify-WindowsApp.ps1" -ExePath $exe -CheckGitHubCredential -ExportEvidencePath (Join-Path $artifactDirectory 'verification/export.html')
     }
-    & powershell.exe -NoProfile -File "$PSScriptRoot/Verify-WindowsApp.ps1" -ExePath $exe @options
-    if ($LASTEXITCODE -ne 0) { throw "Installed app verification failed ($LASTEXITCODE)." }
+    Write-Host "PASS: extracted Windows app ($Mode)."
 }
 try {
     [IO.File]::WriteAllText($manifest, '')
-    Test-InstalledApp -Unavailable
+    Test-InstalledApp -Mode 'disabled' -Unavailable
     Remove-Item -LiteralPath $installed
     [IO.File]::WriteAllText($manifest, 'AsciiBlazor.GitHub')
-    Test-InstalledApp -Unavailable
+    Test-InstalledApp -Mode 'missing DLL' -Unavailable
     Expand-Archive -LiteralPath $archive -DestinationPath $dir
     if ((Get-FileHash $installed).Hash -cne (Get-FileHash $source).Hash) { throw 'Independent plugin package differs from bundled plugin.' }
-    Test-InstalledApp
+    Test-InstalledApp -Mode 'reinstalled DLL'
     Write-Host 'PASS: identical host executable across disable, missing DLL, and reinstall from independent ZIP.'
 } finally {
     Remove-Item -LiteralPath $testApp -Recurse -Force

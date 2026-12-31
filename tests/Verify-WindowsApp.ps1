@@ -2,6 +2,7 @@
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
+if (-not ('AppSmokeInput' -as [type])) {
 Add-Type @'
 using System;
 using System.Runtime.InteropServices;
@@ -43,6 +44,7 @@ public static class AppSmokeInput
     public static void ScrollMouseWheelDown() { mouse_event(0x0800, 0, 0, unchecked((uint)-120), UIntPtr.Zero); }
 }
 '@
+}
 
 function Wait-Until {
     param([scriptblock]$Condition, [string]$Description, [int]$Seconds = 40)
@@ -150,7 +152,9 @@ $start.WorkingDirectory = Split-Path -Parent $path
 $start.UseShellExecute = $false
 $start.EnvironmentVariables['WEBVIEW2_USER_DATA_FOLDER'] = $userData
 $start.EnvironmentVariables['WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS'] = '--force-renderer-accessibility'
+Write-Host 'Launching the extracted application with an isolated WebView profile.'
 $process = [Diagnostics.Process]::Start($start)
+Write-Host "Application process started: PID=$($process.Id)."
 $checkingCredentials = $false
 try {
     if ($CheckGitHubCredential) {
@@ -191,7 +195,10 @@ try {
 catch {
     if ($checkingCredentials) { throw 'GitHub credential UI check failed. UI dump suppressed.' }
     Write-Host "UI verification failed: $($_.Exception.Message)"
-    foreach ($root in @(Get-AppRoots)) {
+    $ownedRoots = @()
+    try { $ownedRoots = @(Get-AppRoots) }
+    catch { Write-Host "Could not inspect owned UI: $($_.Exception.Message)" }
+    foreach ($root in $ownedRoots) {
         try {
             Write-Host "Owned UI root: PID=$($root.Current.ProcessId) Name=$($root.Current.Name) Class=$($root.Current.ClassName)"
             $elements = $root.FindAll([System.Windows.Automation.TreeScope]::Subtree, [System.Windows.Automation.Condition]::TrueCondition)

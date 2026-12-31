@@ -214,8 +214,16 @@ try {
         $field = Wait-Until -Description "Local document remains editable" -Condition { Get-PickerItem "AsciiDoc ソース" $true }
         $updated = $source.Replace("= 文書", "= 編集済みの文書")
         $field.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($updated)
+        $null = Wait-Until -Description "Source input contains the intended edit" -Condition {
+            $edit = Get-PickerItem "AsciiDoc ソース" $true
+            $edit -and $edit.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -ceq $updated
+        }
         Open-MenuCommand "ファイル" "文書を保存"
         $null = Wait-Until -Description "Local edit saved without module" -Condition { [IO.File]::ReadAllText($first) -ceq $updated }
+        Use-FilePicker $second
+        Use-FilePicker $first
+        $null = Wait-Until -Description "Local edit reopened without module" -Condition { Find-RevealedName "編集済みの文書" }
+        $null = Wait-Until -Description "Local quote reopened without module" -Condition { Find-RevealedName "LOCAL-EXCERPT" }
         Write-Host "PASS: no GitHub settings; local quote and source edit/save work with plugin unavailable."
         return
     }
