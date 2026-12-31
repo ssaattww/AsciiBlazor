@@ -40,7 +40,7 @@ internal static class ElementSyntax
                 if (before.ReplaceLineEndings("\n") != region.Original) throw new InvalidDataException("編集中に原文の範囲が変わりました。");
                 if (region.TableRange && edit.LineMap is { } map)
                 {
-                    var next = edit.Text.ReplaceLineEndings("\n").Split('\n');
+                    var next = raw.ReplaceLineEndings("\n").Split('\n');
                     var endings = System.Text.RegularExpressions.Regex.Matches(before, @"\r\n|\r|\n");
                     var last = -1;
                     if (map.Length != next.Length || map.Any(i => i < -1 || i >= region.Count))

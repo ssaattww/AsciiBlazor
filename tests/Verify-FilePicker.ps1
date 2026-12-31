@@ -1043,6 +1043,82 @@ try {
     Assert-PaintedImage 'Revised' 24 12
     Write-Host 'PASS: Windows app edited local image, inserted table at a caret, saved exact source and opened it again.'
 
+    # Exercise one small document in the native owner window (the Edge fixture
+    # additionally covers first/middle/last boundaries, headers and complex tables).
+    $gridPath=Join-Path $fixtures.FullName 'grid-edit.adoc'
+    $gridBefore="= GRID`r`n`n[cols=`"1,1`",options=`"header`"]`r`n|===`n|Name|Value`r`n|Left|Right`n|===`r`n`nNeighbor"
+    [IO.File]::WriteAllText($gridPath,$gridBefore,$withBom)
+    Use-FilePicker $gridPath
+    function Get-GridCell([string]$Value) {
+        Wait-Until -Description "Visible cell $Value in owned preview" -Condition {
+            Find-RevealedName $Value ([System.Windows.Automation.ControlType]::DataItem) $true
+        }
+    }
+    function Assert-GridBytes([string]$Expected) {
+        $bytes=[Convert]::ToBase64String([byte[]]($withBom.GetPreamble()+$withBom.GetBytes($Expected)))
+        $null=Wait-Until -Description 'Only intended table bytes changed' -Condition {
+            [Convert]::ToBase64String([IO.File]::ReadAllBytes($gridPath)) -ceq $bytes
+        }
+    }
+    function Hover-GridBoundary($cell,[switch]$Top) {
+        $rect=$cell.Current.BoundingRectangle
+        $point=[AppSmokeInput+POINT]::new()
+        if ($Top) { $point.X=[int]($rect.Left+$rect.Width/2); $point.Y=[int]$rect.Top+2 }
+        else { $point.X=[int]$rect.Right-2; $point.Y=[int]($rect.Top+$rect.Height/2) }
+        $frameBounds=(Find-VisibleName '文書のプレビュー').Current.BoundingRectangle
+        [uint32]$pidAtPoint=0
+        $null=[AppSmokeInput]::GetWindowThreadProcessId([AppSmokeInput]::WindowFromPoint($point),[ref]$pidAtPoint)
+        $ownedPids=@($process.Id)+@(Get-CimInstance Win32_Process -Filter "Name = 'msedgewebview2.exe'" | Where-Object { $_.CommandLine -like "*$userData*" } | ForEach-Object { $_.ProcessId })
+        if ($pidAtPoint -notin $ownedPids -or [AppSmokeInput]::GetForegroundWindow() -ne $AppHandle -or
+            !$frameBounds.Contains($rect) -or $cell.Current.IsOffscreen -or $cell.Current.BoundingRectangle -ne $rect) {
+            throw 'Table boundary is outside the owned visible preview.'
+        }
+        if (![AppSmokeInput]::SetCursorPos($point.X,$point.Y)) { throw 'Cannot hover the owned table boundary.' }
+    }
+    Hover-GridBoundary (Get-GridCell 'Left')
+    $add=Wait-Until -Description 'Column boundary plus appeared' -Condition {Get-PickerItem '2 列目に空列を挿入'}
+    Click-VisibleButton $add -Pointer
+    Hover-GridBoundary (Get-GridCell 'Left') -Top
+    $add=Wait-Until -Description 'Row boundary plus appeared' -Condition {Get-PickerItem '2 行目に空行を挿入'}
+    Click-VisibleButton $add -Pointer
+    Open-MenuCommand 'ファイル' '文書を保存'
+    $gridEmpty=$gridBefore.Replace('cols="1,1"','cols="1,1,1"').Replace('|Name|Value','|Name||Value').Replace('|Left|Right',"|||`r`n|Left||Right")
+    Assert-GridBytes $gridEmpty
+    Use-FilePicker $gridPath
+    $emptyCell=Get-GridCell '空のセル (2 行 2 列)'
+    Click-VisibleButton $emptyCell -Pointer
+    $null=Wait-Until -Description 'Empty center opens its own editor, not the adjacent plus' -Condition {
+        $edit=Get-PickerItem '2 行 2 列のセル' $true
+        $edit -and $edit.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -ceq ''
+    }
+    Send-OwnedMenuKey 'New'
+    $null=Wait-Until -Description 'Real typing persisted in that empty cell' -Condition {
+        $edit=Get-PickerItem '2 行 2 列のセル' $true
+        $edit -and $edit.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -ceq 'New'
+    }
+    # Distinct header/body text proves the exact cell still owns input after an empty column reopens.
+    $item=Wait-Until -Description 'Fully visible text inside the table' -Condition {Find-PaintedListText '原文 3 行目' 'Right'}
+    Click-VisibleButton $item -Pointer
+    $null=Wait-Until -Description 'Click opened the original neighboring cell' -Condition {
+        $edit=Get-PickerItem '3 行 3 列のセル' $true
+        $edit -and $edit.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -ceq 'Right'
+    }
+    Send-OwnedMenuKey '{END}X'
+    $null=Wait-Until -Description 'Real keyboard input reached row 3 column 3' -Condition {
+        $edit=Get-PickerItem '3 行 3 列のセル' $true
+        $edit -and $edit.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -ceq 'RightX'
+    }
+    Send-OwnedMenuKey '+{F10}'
+    Click-VisibleButton (Wait-Until -Description 'Edit only the selected table source' -Condition {Get-PickerItem 'AsciiDoc構文を編集'}) -Pointer
+    $raw=Wait-Until -Description 'Local source contains the selected table' -Condition {Get-PickerItem '要素の AsciiDoc 構文' $true}
+    $rawValue=$raw.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
+    if ($rawValue -notmatch [regex]::Escape('|Left||RightX') -or $rawValue.Contains('Neighbor')) { throw 'Raw action opened the wrong source extent.' }
+    Open-MenuCommand 'ファイル' '文書を保存'
+    Assert-GridBytes ($gridEmpty.Replace('Right','RightX').Replace('|||','||New|'))
+    Use-FilePicker $gridPath
+    $null=Get-GridCell 'RightX'
+    Write-Host 'PASS: native table boundary +, empty-column save/reopen, direct cell input, keyboard context/local source and exact bytes.'
+
     # A hidden attribute and duplicate comments are physical source in the same editor.
     $sourceEdit=Join-Path $fixtures.FullName 'catalog-local-source.adoc'
     $original="= Metadata`r`n:station: East`r`n`r`nLoc: {station}`n`n// Same`r`n`r`n// Same`r`n`r`nEnd"

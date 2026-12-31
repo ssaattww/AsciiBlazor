@@ -117,6 +117,30 @@ ExpectElement(regionSource.Replace("本文B","本文乙").Replace("\r\n\n// 倍"
 try {ElementSyntax.ApplyLive(regionSource.Replace("本文A","別の値"),regionView,[new(4,"変更",Operation:"range")]);throw new Exception("Stale source span accepted.");}
 catch(InvalidDataException){}
 const string inlineTable = "[cols=\"1,1\"]\n|===\n|甲 |乙\n|丙 |丁\n|===";
+var physicalTable = "\uFEFF= Test\r\n\n[cols=\"1,1\",options=\"header\"]\r\n|===\n|Same|Value\r\n|Same|Same\n|===\r\n\n|===\n|Same|Same\r\n|===";
+var tableRaw = "[cols=\"1,1\",options=\"header\"]\n|===\n|Same|Value\n|Same|Same\n|===";
+var ownedView = new VisualDocument("", [new(2,"",tableRaw,Kind:"range",Count:5,TableRange:true)], 0,2);
+var gridUpdate=tableRaw.Replace("1,1","1,1,1").Replace("|Same|Value","|Same||Value\n|||").Replace("|Same|Same","|Same||Same");
+var ownedEdit=new VisualTextEdit(2,gridUpdate,Operation:"range",LineMap:[0,1,2,-1,3,4]);
+var expectedGrid=physicalTable.Replace("1,1","1,1,1").Replace("|Same|Value\r\n","|Same||Value\r\n|||\r\n").Replace("|Same|Same\n|===","|Same||Same\n|===");
+var tablePath=Path.GetTempFileName();
+try
+{
+    var encoding=new System.Text.UTF8Encoding(false,true);
+    await File.WriteAllBytesAsync(tablePath,encoding.GetBytes(physicalTable));
+    var gridBuffer=new DocumentEditBuffer(physicalTable);
+    gridBuffer.AcceptVisual(ElementSyntax.ApplyLive(physicalTable,ownedView,[ownedEdit]));
+    await gridBuffer.SaveAsync(tablePath);
+    if (!(await File.ReadAllBytesAsync(tablePath)).SequenceEqual(encoding.GetBytes(expectedGrid)))
+        throw new Exception("Empty row/column save changed unaffected bytes or another table.");
+    var reopenedGrid=new DocumentEditBuffer(encoding.GetString(await File.ReadAllBytesAsync(tablePath)));
+    if(reopenedGrid.Current!=expectedGrid||reopenedGrid.IsDirty)throw new Exception("Reopened grid differs.");
+    try {ElementSyntax.ApplyLive(physicalTable,ownedView,[ownedEdit with{LineMap=[0,1,2,-1,2,4]}]);throw new Exception("Duplicate source row accepted.");}
+    catch(InvalidDataException) {}
+}
+finally { File.Delete(tablePath); }
+Console.WriteLine("PASS: local rectangular table structural edit, empty cells, BOM, mixed endings, independent neighbor and exact save/reopen.");
+
 var tableEdit=ElementSyntax.ApplyLive(syntaxSource,liveView,[new(2,"同\n\n"+inlineTable+"\n\nじ",Operation:"replace")]);
 ExpectElement(syntaxSource.Replace("同じ\n\n",("同\n\n"+inlineTable+"\n\nじ").ReplaceLineEndings("\r\n")+"\n\n"),tableEdit);
 try {ElementSyntax.ApplyLive(syntaxSource,liveView,[new(0,"= 題名\n\n= 重複",Operation:"replace")]);throw new Exception("Second title accepted.");}

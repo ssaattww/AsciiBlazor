@@ -27,12 +27,13 @@ export function syntaxFrame({headerLine, empty}, tableGrid) {
         const g=b.group;
         return g.tail ? '文書末尾の入力位置' : (names[g.kind]||'本文')+' '+(g.line+1)+' 行目'+(g.part?' '+g.part+' 番目':'');
     }
+    const cellName=(cell,value)=>value||'空のセル ('+(cell.parentElement.rowIndex+1)+' 行 '+(cell.cellIndex+1)+' 列)';
     function paint(b) {
         paintContent(b);
-        const table=b.el.querySelector('table');
-        if(table&&b.el.querySelectorAll('table')[0]===table){
+        const table=localTable(b);
+        if(table){
             for(const row of table.rows)for(const cell of row.cells){
-                cell.tabIndex=0;cell.setAttribute('aria-label',cell.textContent.trim()||'空のセル');
+                cell.tabIndex=0;cell.setAttribute('aria-label',cellName(cell,cell.textContent.trim()));
             }
         }
         if(b.el.parentElement?.tagName==='LI')b.el.parentElement.setAttribute('aria-label',b.el.textContent);
@@ -81,10 +82,15 @@ export function syntaxFrame({headerLine, empty}, tableGrid) {
     }
     // Before the first save, a newly inserted table belongs to a single document
     // edit. Resolve a plain cell by row/column, and change only its authored text.
+    function localTable(b) {
+        // A locally inserted template has no parser anchor until the first save.
+        if(!b.group.tableRange&&(b.group.literal||!/^\[cols="1(?:,1)*"\]\n\|===\n/.test(b.raw)))return null;
+        return b.el.querySelector('table');
+    }
     function editInsertedCell(b,cell,caret=null){
         if(!cell)return false;
         const table=cell.closest('table');
-        if(table!==b.el.querySelector('table'))return false;
+        if(table!==localTable(b))return false;
         const ri=cell.parentElement.rowIndex,ci=cell.cellIndex;
         const found=tableGrid(b.raw,table)?.cellAt(ri,ci);
         if(!found)return false;
@@ -193,12 +199,12 @@ export function syntaxFrame({headerLine, empty}, tableGrid) {
         if(boundary?.button.contains(e.target))return;
         if(helper||composing||e.buttons){clearBoundary();return;}
         const cell=e.target.closest('th,td'),table=cell?.closest('table');
-        if(!cell||table!==b.el.querySelector('table')){clearBoundary();return;}
+        if(!cell||table!==localTable(b)){clearBoundary();return;}
         const rect=cell.getBoundingClientRect(),ri=cell.parentElement.rowIndex,ci=cell.cellIndex;
         const tops=[[Math.abs(e.clientY-rect.top),'row',ri,rect.top],[Math.abs(e.clientY-rect.bottom),'row',ri+1,rect.bottom],
             [Math.abs(e.clientX-rect.left),'column',ci,rect.left],[Math.abs(e.clientX-rect.right),'column',ci+1,rect.right]];
         const [dist,axis,at,edge]=tops.sort((a,z)=>a[0]-z[0])[0];
-        if(dist>6){clearBoundary();return;}
+        if(dist>Math.min(6,(axis==='row'?rect.height:rect.width)/4)){clearBoundary();return;}
         if(boundary?.block===b&&boundary.cell===cell&&boundary.axis===axis&&boundary.at===at)return;
         clearBoundary();if(!tableGrid(b.raw,table)?.can(axis,at,false))return;
         const box=b.el.getBoundingClientRect(),button=document.createElement('button');
@@ -210,7 +216,7 @@ export function syntaxFrame({headerLine, empty}, tableGrid) {
         b.el.append(button);boundary={block:b,button,cell,axis,at};
     }
     function tableMenu(b,cell,table=cell?.closest('table')){
-        if(!table||table!==b.el.querySelector('table'))return;
+        if(!table||table!==localTable(b))return;
         const ri=cell?.parentElement.rowIndex,ci=cell?.cellIndex;
         finish(active?.block===b);off();clearBoundary();
         // Keep the selected table visible while the menu owns focus.
@@ -224,7 +230,7 @@ export function syntaxFrame({headerLine, empty}, tableGrid) {
             btn.addEventListener('click',event=>{event.stopPropagation();run();});menu.append(btn);
         };
         action('AsciiDoc構文を編集',()=>{off();edit(b,0);});
-        if(grid&&cell){
+        if(grid?.layout&&cell){
             action(ri===0&&grid.head?'見出し行を保持':(ri+1)+' 行目を削除',
                 ()=>tableChange(b,table,'row',ri,true),grid.can('row',ri,true));
             action((ci+1)+' 列目を削除',()=>tableChange(b,table,'column',ci,true),grid.can('column',ci,true));
@@ -250,6 +256,7 @@ export function syntaxFrame({headerLine, empty}, tableGrid) {
             if (!getSelection().isCollapsed) return;
             const cell=event.target.closest('td,th');
             if(cell){
+                if(cell.closest('table')!==localTable(b))return;
                 const caret=document.caretRangeFromPoint?.(event.clientX,event.clientY);
                 let at=null;if(caret&&cell.contains(caret.startContainer)){
                     const r=document.createRange();r.selectNodeContents(cell);r.setEnd(caret.startContainer,caret.startOffset);at=r.toString().length;
@@ -281,6 +288,7 @@ export function syntaxFrame({headerLine, empty}, tableGrid) {
         el.addEventListener('keydown',event=>{
             const cell=event.target.closest('td,th');
             if(cell&&event.target===cell){
+                if(cell.closest('table')!==localTable(b))return;
                 if(event.key==='ContextMenu'||event.shiftKey&&event.key==='F10'){event.preventDefault();tableMenu(b,cell);return;}
                 if(event.key==='Enter'||event.key==='F2'){event.preventDefault();if(!editInsertedCell(b,cell,0))edit(b,0);return;}
             }
@@ -290,7 +298,7 @@ export function syntaxFrame({headerLine, empty}, tableGrid) {
         el.addEventListener('contextmenu',event=>{
             event.preventDefault();
             const cell=event.target.closest('td,th'),table=event.target.closest('table');
-            if(table&&table===el.querySelector('table')){tableMenu(b,cell,table);return;}
+            if(table){if(table===localTable(b))tableMenu(b,cell,table);return;}
             if (active?.block!==b) {
                 const p=document.caretRangeFromPoint?.(event.clientX,event.clientY);
                 edit(b,p&&el.contains(p.startContainer)?(point(p.startContainer,p.startOffset)?.pos??null):0);
@@ -354,7 +362,7 @@ export function syntaxFrame({headerLine, empty}, tableGrid) {
         const focus=anchor ? point(selection.focusNode,selection.focusOffset) : null;
         active=null; off();
         if(keepTable&&inline)inline.holder.replaceWith(document.createTextNode(input.value));
-        else if(keepTable&&cellStart!==undefined){const cell=input.closest('td,th');input.replaceWith(document.createTextNode(input.value));cell?.setAttribute('aria-label',input.value||'空のセル');}else paint(block);
+        else if(keepTable&&cellStart!==undefined){const cell=input.closest('td,th');input.replaceWith(document.createTextNode(input.value));if(cell)cell.setAttribute('aria-label',cellName(cell,input.value));}else paint(block);
         // An empty, newly split paragraph is only a caret position until the user types.
         if ((!block.raw || block.raw===block.placeholder) && block.group.blocks.length>1) {
             block.group.blocks.splice(block.group.blocks.indexOf(block),1);block.el.remove();

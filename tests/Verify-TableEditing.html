@@ -1,0 +1,84 @@
+<!doctype html><meta charset="utf-8"><title>表内での編集と構造操作</title><output>RUNNING</output>
+<script type="module">
+import {prepareDocument,verifyTableRanges} from '../src/AsciiBlazor/wwwroot/js/file-preview.js';
+import {mountVisual} from '../src/AsciiBlazor/wwwroot/js/visual-document.js';
+const check=(value,msg)=>{if(!value)throw Error(msg)},wait=ms=>new Promise(r=>setTimeout(r,ms));
+async function until(fn,msg){for(let i=0;i<200;i++){const v=fn();if(v)return v;await wait(10)}throw Error(msg)}
+async function fixture(source){
+    const p=await prepareDocument(source,true,true),v=p.editable(true),f=document.createElement('iframe');
+    f.sandbox.add('allow-scripts','allow-same-origin');f.setAttribute('allow','focus-without-user-activation *');f.style='width:850px;height:480px';document.body.append(f);
+    const ctl=mountVisual(f,v.html,{invokeMethodAsync:async()=>null},1),d=f.contentDocument;
+    async function read(){const edits=await ctl.read();ctl.resume();await until(()=>!f.contentDocument.body.inert,'editor locked');return edits}
+    await read();
+    return {d:f.contentDocument,f,v,read,close(){ctl.close();f.remove()}};
+}
+const key=(el,key,opts={})=>el.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true,...opts}));
+function hover(cell,side){
+    const d=cell.ownerDocument,r=cell.getBoundingClientRect(),x=side==='left'?r.left+1:side==='right'?r.right-1:r.left+r.width/2,y=side==='top'?r.top+1:side==='bottom'?r.bottom-1:r.top+r.height/2;
+    cell.dispatchEvent(new PointerEvent('pointermove',{bubbles:true,clientX:x,clientY:y}));return d.querySelector('.table-boundary');
+}
+function menu(cell,keyboard=false){
+    cell.focus();if(keyboard)key(cell,'F10',{shiftKey:true});else cell.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}));
+    return [...cell.ownerDocument.querySelectorAll('.table-cell-menu button')];
+}
+const tables=d=>[...d.querySelectorAll('table')], first=d=>tables(d)[0];
+const bodyTable='[cols="1,1",options="header"]\n|===\n|Same |Value\n|Same |Same\n|Same |Same\n|===';
+const prefix='= T\n\nIntro\n\n',tail='\n\n[cols="1,1"]\n|===\n|Same |Same\n|===\n\nTail';
+try{
+    let x=await fixture(prefix+bodyTable+tail);
+    const expectTable=async(r,c)=>await until(()=>first(x.d)?.rows.length===r&&first(x.d).rows[0].cells.length===c,'table shape '+r+'x'+c);
+    const expectedHead=()=>[...first(x.d).tHead.rows[0].cells].map(c=>c.textContent.trim());
+    let t=first(x.d),saved=tables(x.d)[1].outerHTML;
+    const insert=hover(t.rows[1].cells[0],'right');check(insert?.ariaLabel==='2 列目に空列を挿入','column insert missing');insert.click();await expectTable(3,3);
+    check(expectedHead().join('|')==='Same||Value','header drift after column');
+    hover(first(x.d).rows[0].cells[0],'bottom').click();await expectTable(4,3);
+    const expected=bodyTable.replace('1,1','1,1,1').replace('|Same |Value','|Same ||Value\n|||').replaceAll('|Same |Same','|Same ||Same');
+    const edits=await x.read();check(edits.length===1&&edits[0].text===expected,'exact empty insert '+JSON.stringify(edits));
+    check(await verifyTableRanges(edits,x.v.slots),'valid table rejected before save');
+    check(!await verifyTableRanges([{...edits[0],text:expected+'\n\nIntruder'}],x.v.slots),'separate paragraph accepted inside table');
+    check(!await verifyTableRanges([{...edits[0],text:expected.slice(0,-4)}],x.v.slots),'unterminated table accepted');
+    check(tables(x.d)[1].outerHTML===saved,'other table changed');x.close();
+    x=await fixture(prefix+edits[0].text+tail);t=first(x.d);
+    const set=(cell,value)=>{cell.click();const i=cell.querySelector('textarea');check(i,'direct input missing');i.value=value;i.dispatchEvent(new InputEvent('input',{bubbles:true}));return i};
+    set(t.rows[1].cells[1],'New');set(t.rows[2].cells[2],'Second');x.d.activeElement.blur();
+    let changed=expected.replace('|||','||New|').replace('|Same ||Same','|Same ||Second');
+    check((await x.read())[0].text===changed,'wrong duplicate or empty cell');
+    await until(()=>first(x.d)?.rows[2].cells[2].textContent.trim()==='Second','text not rendered');
+    let items=menu(first(x.d).rows[2].cells[1],true);
+    check(items.map(b=>b.textContent).join('/')==='AsciiDoc構文を編集/3 行目を削除/2 列目を削除','context on logical cell');
+    items[1].click();await expectTable(3,3);
+    key(x.d.activeElement,'z',{ctrlKey:true});check((await x.read())[0].text===changed,'row delete undo');
+    key(x.d.activeElement,'y',{ctrlKey:true});check(!(await x.read())[0].text.includes('Second'),'row delete redo');
+    x.d.activeElement.blur();await expectTable(3,3);items=menu(first(x.d).rows[1].cells[1]);items[2].click();await expectTable(3,2);
+    check(expectedHead().join('|')==='Same|Value','header drift after delete column');
+    items=menu(first(x.d).rows[0].cells[0]);check(items[1].disabled,'header deletion enabled');items[0].click();
+    let input=x.d.activeElement;check(input.tagName==='TEXTAREA'&&input.value.includes('|===')&&!input.value.includes('Intro'),'raw target wrong');
+    input.value=input.value.replace('Value','Label');input.dispatchEvent(new Event('input'));input.blur();
+    await until(()=>first(x.d)?.tHead?.textContent.includes('Label'),'raw -> rendered');
+    check(tables(x.d)[1].textContent.includes('Same')&&x.d.body.textContent.includes('Tail'),'neighbor lost');x.close();
+    // First and last physical grid boundaries, including unheaded tables.
+    x=await fixture('|===\n|A|B\n|C|D\n|===');t=first(x.d);
+    hover(t.rows[0].cells[0],'top').click();await expectTable(3,2);
+    hover(first(x.d).rows[2].cells[0],'bottom').click();await expectTable(4,2);
+    hover(first(x.d).rows[0].cells[0],'left').click();await expectTable(4,3);
+    hover(first(x.d).rows[0].cells[2],'right').click();await expectTable(4,4);
+    check((await x.read())[0].text==='|===\n||||\n||A|B|\n||C|D|\n||||\n|===','first/last boundary wrote wrong bytes');x.close();
+    x=await fixture('|===\n|A |B\n\n|C |D\n|===');t=first(x.d);check(t.tHead,'implicit header missing');
+    hover(t.rows[0].cells[0],'bottom').click();await expectTable(3,2);
+    const implicit=(await x.read())[0].text;check(implicit==='|===\n|A |B\n\n||\n|C |D\n|===','implicit header gap moved');x.close();
+    x=await fixture(implicit);check(first(x.d).tHead.rows[0].cells[1].textContent==='B','reopened implicit heading changed');x.close();
+    x=await fixture('[cols="2,1"]\n|===\n|*Bold* |Editable\n|===');t=first(x.d);
+    check(!hover(t.rows[0].cells[1],'right'),'weighted columns expose a destructive layout change');
+    set(t.rows[0].cells[1],'Changed');check((await x.read())[0].text.includes('|*Bold* |Changed'),'safe cell blocked by unrelated formatting');
+    x.close();
+    const span='.結合\n[cols="1,1"]\n|===\n2+|Across\n|L |R\n|===';
+    x=await fixture(prefix+span+tail);t=first(x.d);
+    check(!hover(t.rows[0].cells[0],'bottom'),'span exposed grid controls');
+    items=menu(t.rows[0].cells[0]);check(items.length===1,'ambiguous row/col offered');items[0].click();check(x.d.activeElement.value===span,'complex raw target wrong');
+    check(tables(x.d).length===1,'changing complex table affected independent table');x.close();
+    x=await fixture('====\n|===\n|Nested |Cell\n|===\n====\n\nTail');
+    t=first(x.d);check(t,'nested table missing');check(!menu(t.rows[0].cells[0]).length&&!x.d.querySelector('textarea'),'nested table acquired local table authority');
+    t.rows[0].cells[0].click();check(!x.d.querySelector('textarea'),'nested cell opened enclosing source');x.close();
+    document.querySelector('output').textContent='PASS';
+}catch(e){document.querySelector('output').textContent='FAIL: '+e.message+' '+e.stack.split('\n')[1]}
+</script>
