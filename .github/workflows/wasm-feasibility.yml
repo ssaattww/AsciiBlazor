@@ -1,0 +1,52 @@
+name: WASM feasibility
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/wasm-feasibility.yml'
+      - 'experiments/wasm-feasibility/**'
+      - 'src/AsciiBlazor/wwwroot/js/**'
+      - 'src/AsciiBlazor/wwwroot/vendor/asciidoctor-4.4.0/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  static-browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.405'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Restore and publish isolated WASM prototype
+        run: |
+          mkdir -p artifacts/wasm-verification
+          dotnet --version | tee artifacts/wasm-verification/sdk.txt
+          dotnet restore experiments/wasm-feasibility/WasmFeasibility.csproj --locked-mode 2>&1 | tee artifacts/wasm-verification/restore.log
+          dotnet publish experiments/wasm-feasibility/WasmFeasibility.csproj --no-restore -c Release -o artifacts/wasm-publish 2>&1 | tee artifacts/wasm-verification/publish.log
+      - name: Install Japanese fonts for browser screenshot
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y fonts-noto-cjk
+          fc-match -f '%{family}\n' 'sans-serif:lang=ja' | tee artifacts/wasm-verification/font.txt
+          fc-match -f '%{lang}\n' 'sans-serif:lang=ja' | grep -E '(^|[|])ja([|]|$)'
+      - name: Verify static distribution in Chromium
+        run: |
+          export CHROMIUM="$(command -v google-chrome || command -v chromium)"
+          "$CHROMIUM" --version | tee artifacts/wasm-verification/browser.txt
+          node experiments/wasm-feasibility/verify.mjs artifacts/wasm-publish/wwwroot artifacts/wasm-verification 2>&1 | tee artifacts/wasm-verification/browser.log
+      - name: Save trial evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: wasm-feasibility-evidence
+          path: artifacts/wasm-verification
+          retention-days: 7
