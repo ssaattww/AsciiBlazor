@@ -4,6 +4,11 @@
 @using Microsoft.AspNetCore.Components.Web
 @inject IEnumerable<QuotePlugin> Plugins
 
+@if (!Plugins.Any(p => Context is not null || p.Settings is not null))
+{
+    <p role="status">@(Context is null ? "設定を提供する引用プラグインがありません。" : "引用プラグインを有効にすると、ここからコードを引用できます。")</p>
+}
+
 @foreach (var plugin in Plugins)
 {
     var component = Context is null ? plugin.Settings : plugin.Composer;

@@ -201,6 +201,7 @@ try {
     if ($PluginUnavailable) {
         Open-MenuCommand "設定" "引用元の設定"
         $close = Wait-Until -Description "Settings panel opened" -Condition { Find-VisibleName "パネルを閉じる" }
+        $null = Wait-Until -Description "No installed plugin settings" -Condition { Find-VisibleName "設定を提供する引用プラグインがありません。" }
         if (Find-VisibleName "GitHub 認証設定") { throw "Disabled or unavailable DLL contributed settings." }
         Click-VisibleButton $close
         [IO.File]::WriteAllText((Join-Path $fixtures.FullName "local.cs"), "before`nLOCAL-EXCERPT`nafter")
