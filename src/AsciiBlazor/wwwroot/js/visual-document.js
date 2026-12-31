@@ -1,3 +1,4 @@
+import { attachSourceRegions } from './source-regions.js';
 import { syntaxFrame } from './syntax-frame.js';
 import { Html5Converter } from '../vendor/asciidoctor-4.4.0/index.js';
 
@@ -38,7 +39,8 @@ export function visualMapping(source, live = false) {
     const lines = source.split(/\r\n|\r|\n/);
     const structure = { headerLine: null, bodyStartLine: 0, empty: source.trim() === '' };
     const key = 'data-ab-' + crypto.randomUUID();
-    const slots = new Map();
+    const slots = new Map(), anchors = new Map(), anchorNodes = new Map();
+    const anchorKey=key+'-block';
     const allowed = /^[\p{L}\p{N}（「『(][\p{L}\p{M}\p{N} （）「」『』()、。！？・，．,.!?]*$/u;
     function local(node) {
         if (node.sourceLocation?.file || node.document.isNested()) return false;
@@ -56,15 +58,26 @@ export function visualMapping(source, live = false) {
         const quote = !heading && node.parent?.context === 'quote' &&
             lines[node.parent.sourceLocation?.lineno - 1] === '____';
         if (line === undefined || !(quote ? local(node.parent) && !node.sourceLocation?.file : local(node))) return html;
+        if(live && !heading && !quote && (node.lines?.length!==1 || node.lines[0]!==line))return html;
         const prefix = heading ? line.match(/^={1,6} +/)?.[0] : '';
         if (prefix === undefined || Boolean(prefix) !== heading) return html;
         const original = line.slice(prefix.length);
         if ((!live || quote) && !allowed.test(original) || !original || original.endsWith(' ') || /^\d+\. /.test(original)) return html;
         const id = register({ line: index, prefix, original, part: 0, offset: 0,
             kind: quote ? 'quote' : heading ? 'heading' : 'paragraph' });
+        if (live && !quote && (heading || node.lines?.length===1 && node.lines[0]===line && !/^include::/.test(line)))slots.get(id).localText=true;
+        if (live && node.getAttribute) slots.get(id).imagesDir=node.document.getAttribute('imagesdir','');
         return html.replace(tag, match => match + ' ' + key + '="' + id + '"');
     }
     class MappedHtml extends Html5Converter {
+        convert(node,transform=null,options=null) {
+            const html=super.convert(node,transform,options);
+            if(!live||transform && transform!==node.nodeName||!local(node)||!node.sourceLocation
+                ||!['admonition','audio','colist','dlist','example','floating_title','image','listing','literal','stem','olist','open','paragraph','pass','quote','sidebar','table','thematic_break','ulist','verse','video','page_break'].includes(node.context))return html;
+            const id=anchors.size;
+            anchors.set(id,{line:node.sourceLocation.lineno-1,context:node.context});
+            return Promise.resolve(html).then(value=>value?.replace(/^<[a-z][a-z0-9]*\b/i,m=>m+' '+anchorKey+'="'+id+'"'));
+        }
         async convert_embedded(n) {
             if (n.hasHeader()) {
                 structure.headerLine = (n.header?.sourceLocation?.lineno ?? 1) - 1;
@@ -98,6 +111,14 @@ export function visualMapping(source, live = false) {
                 target.setAttribute(key,register({line,prefix,original,kind:'item',part:0,offset:0}));
             }
             return tpl.innerHTML;
+        }
+        async convert_image(n) {
+            const html=await super.convert_image(n);
+            if (!live || !local(n)) return html;
+            const line=n.sourceLocation?.lineno-1,original=lines[line];
+            if(!/^image::[^\n]+\[.*\]$/u.test(original??''))return html;
+            const id=register({line,part:0,offset:0,prefix:'',original,kind:'image',beforeMetadata:/^(?:\[|\.[^\s.])/.test(lines[line-1]||''),imagesDir:n.document.getAttribute('imagesdir','')});
+            return html.replace(/^<div\b/,m=>m+' '+key+'="'+id+'"');
         }
         async convert_listing(n) {
             const html=await super.convert_listing(n);
@@ -133,6 +154,17 @@ export function visualMapping(source, live = false) {
                     label.textContent !== ranges[i].original) return html;
                 label.setAttribute(key, register(ranges[i]));
             }
+            // A rectangular PSV table with an ordinary column list owns one source span.
+            // Both the cell editor and the end-user layout editor write this same snapshot.
+            const open=n.sourceLocation.lineno-1, attrs=lines[open-1]||'';
+            if(live&&/^\[cols="1(?:,1)*"(?:,options="header")?\]$/.test(attrs)){
+                const last=lines.indexOf('|===',open+1), cols=attrs.match(/cols="([^"]+)"/)[1].split(',').length;
+                if(last>open+1&&lines.slice(open+1,last).every(r=>r.startsWith('|')&&r.slice(1).split('|').length===cols)){
+                    const original=lines.slice(open-1,last+1).join('\n');
+                    table.setAttribute(key,register({line:open-1,count:last-open+2,part:0,offset:0,prefix:'',original,kind:'range'}));
+                    for(const cell of cells){cell.removeAttribute(key);cell.firstElementChild?.removeAttribute(key);}
+                }
+            }
             return template.innerHTML;
         }
         async convert_paragraph(n) {
@@ -141,28 +173,44 @@ export function visualMapping(source, live = false) {
                 ? mark(html, /<p\b/, n.sourceLocation?.lineno - 1, false, n) : html;
         }
     }
-    const nodes = new Map();
+    const nodes = new Map(), resolvedImages = new WeakMap();
     return {
         converter: MappedHtml, structure,
+        rememberImage(node,target){resolvedImages.set(node,target);},
         remember(input, output) {
+            if(input.hasAttribute(anchorKey)){
+                const loc=anchors.get(Number(input.getAttribute(anchorKey)));if(loc)anchorNodes.set(output,loc);
+            }
             if (!input.hasAttribute(key)) return;
             const slot = slots.get(Number(input.getAttribute(key)));
-            if (slot && input.childNodes.length === 1 && input.firstChild.nodeType === Node.TEXT_NODE &&
+            if(live && (slot?.kind==='image'||slot?.kind==='range'))nodes.set(output,slot);
+            else if(live && slot?.localText)nodes.set(output,slot);
+            else if (slot && input.childNodes.length === 1 && input.firstChild.nodeType === Node.TEXT_NODE &&
                 input.textContent === slot.original) nodes.set(output, slot);
             else if(live && slot && ['paragraph','heading'].includes(slot.kind) && input.childNodes.length &&
                 [...input.querySelectorAll('*')].every(n=>['STRONG','EM','CODE'].includes(n.tagName)) &&
                 slot.original.replace(/[*_`]/g,'')===input.textContent) nodes.set(output,slot);
         },
-        decorate() {
+        decorate(sourceTree) {
+            // Keep local-only source strips and private author metadata out of exports.
+            const clean=sourceTree.cloneNode(true), editableNodes=new Map(), editableAnchors=new Map();
+            const originalWalker=document.createTreeWalker(sourceTree,NodeFilter.SHOW_ELEMENT);
+            const cloneWalker=document.createTreeWalker(clean,NodeFilter.SHOW_ELEMENT);
+            while(originalWalker.nextNode()){
+                const original=originalWalker.currentNode, clone=cloneWalker.nextNode();
+                if(nodes.has(original))editableNodes.set(clone,nodes.get(original));
+                if(resolvedImages.has(original))clone.dataset.editImageTarget=resolvedImages.get(original);
+                if(anchorNodes.has(original))editableAnchors.set(clone,anchorNodes.get(original));
+            }
             const used = new Set(), duplicate = new Set(), result = [];
-            for (const { line, part } of nodes.values()) {
+            for (const { line, part } of editableNodes.values()) {
                 const id = line + ':' + part;
                 if (used.has(id)) duplicate.add(id);
                 used.add(id);
             }
-            for (const [node, slot] of nodes) {
+            for (const [node, slot] of editableNodes) {
                 if (duplicate.has(slot.line + ':' + slot.part)) continue;
-                if(live) node.dataset.liveRaw=slot.prefix+slot.original;
+                if(live) {node.dataset.liveRaw=slot.prefix+slot.original;if(slot.imagesDir)node.dataset.imagesDir=slot.imagesDir;if(slot.beforeMetadata)node.dataset.beforeMetadata='true';}
                 node.dataset.editPart = String(slot.part);
                 node.dataset.editKind = slot.kind;
                 node.dataset.syntaxPrefix = slot.prefix;
@@ -171,13 +219,14 @@ export function visualMapping(source, live = false) {
             }
             if (live) {
                 const byLine=result.toSorted((a,b)=>a.line-b.line || a.part-b.part);
-                for (const [el,slot] of nodes) {
+                for (const [el,slot] of editableNodes) {
                     const i=byLine.indexOf(slot), prev=byLine[i-1];
                     if (!prev || !['heading','paragraph','item'].includes(prev.kind) || !['heading','paragraph','item'].includes(slot.kind))continue;
                     if (lines.slice(prev.line+1,slot.line).every(line=>!line.trim())) el.dataset.joinBefore='true';
                 }
             }
-            return result;
+            if(live)attachSourceRegions(clean,lines,editableNodes,result,editableAnchors);
+            return {clean,slots:result};
         }
     };
 }
@@ -220,12 +269,12 @@ function frameEditor() {
     parent.postMessage('ascii-visual-ready', '*');
 }
 
-export function editableDocument(clean, baseCss, policy, mapping, syntax = false) {
-    const slots = mapping.decorate();
+export function editableDocument(sourceTree, baseCss, policy, mapping, syntax = false) {
+    const {clean, slots} = mapping.decorate(sourceTree);
     const nonce = crypto.randomUUID().replaceAll('-', '');
     const html = '<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="' +
         policy + "; script-src 'nonce-" + nonce + "'; connect-src 'none'" + '"><style>' + baseCss +
-        '.live-block{position:relative;min-height:1.25em}.live-block:focus-visible{outline:1px dotted currentColor}.live-block:last-of-type:empty{min-height:1.5em}.live-input{display:block;box-sizing:border-box;width:100%;min-height:1.5em;border:0;padding:0;margin:0;resize:none;overflow:hidden;background:transparent;color:inherit;font:inherit;line-height:inherit}.live-input:focus{outline:0}.live-block:has(>select){z-index:1}.live-block>select{position:absolute;top:100%;left:0;font:menu;z-index:2}.live-block p:only-child{margin-block:.4em}' +
+        '.live-block{position:relative;min-height:1.25em}.live-block:focus-visible{outline:1px dotted currentColor}.live-block:last-of-type:empty{min-height:1.5em}.live-input{display:block;box-sizing:border-box;width:100%;min-height:1.5em;border:0;padding:0;margin:0;resize:none;overflow:hidden;background:transparent;color:inherit;font:inherit;line-height:inherit}.live-input:focus{outline:0}.inline-raw{position:relative;display:inline;vertical-align:baseline}.inline-raw>.live-input{display:inline-block;vertical-align:middle;max-width:100%;outline:1px dotted currentColor}.inline-raw>select,.inline-raw>.image-options{position:absolute;top:100%;left:0;z-index:3;background:Canvas;color:CanvasText}.live-block:has(>select){z-index:1}.live-block>select{position:absolute;top:100%;left:0;font:menu;z-index:2}.live-block p:only-child{margin-block:.4em}' +
         '[contenteditable]:focus{outline:2px solid #467ab2;outline-offset:2px}</style></head><body>' + clean.innerHTML +
         '<script nonce="' + nonce + '">(' + (syntax ? syntaxFrame : frameEditor).toString() + ')(' + (syntax ? JSON.stringify(mapping.structure) : '') + ')</' + 'script></body></html>';
     return { html, slots, headerLine: mapping.structure.headerLine, bodyStartLine: mapping.structure.bodyStartLine };
@@ -240,12 +289,14 @@ export function mountVisual(frame, html, dotnet, generation) {
     const ready = new Promise((resolve) => {
         port1.onmessage = e => {
             if (e.data?.type === 'render-block') {
-                // This preview resolves no images, includes or credentials. Reuse the production sanitizer.
+                // Only local images are eligible; include and credential providers are never called.
                 const {id,revision,raw}=e.data;
                 if (typeof raw!=='string' || !Number.isSafeInteger(id) || !Number.isSafeInteger(revision)) return;
                 import('./file-preview.js').then(async ({prepareDocument})=>{
-                    const prepared=await prepareDocument(raw);
-                    const parsed=new DOMParser().parseFromString(await prepared.render([],[]),'text/html');
+                    const prepared=await prepareDocument(raw,false,false,typeof e.data.imagesDir==='string'?e.data.imagesDir:'');
+                    const targets=prepared.imageTargets();
+                    const images=targets.length?await dotnet.invokeMethodAsync('ReadLiveImages',generation,targets):[];
+                    const parsed=new DOMParser().parseFromString(await prepared.render(images,[],true),'text/html');
                     port1.postMessage({type:'block-html',id,revision,html:parsed.body.innerHTML});
                 }).catch(()=>{ /* Raw text stays visible when the fragment cannot be rendered. */ });
                 return;
@@ -273,6 +324,7 @@ export function mountVisual(frame, html, dotnet, generation) {
                 ready.then(() => { if (!expired) port1.postMessage(null, [query.port2]); });
             });
         },
+        insertElement(kind) { return ready.then(()=>port1.postMessage({type:'insert-element',kind})); },
         resume() { port1.postMessage('resume'); },
         close() {
             window.removeEventListener('message', connect);

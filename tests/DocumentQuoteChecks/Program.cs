@@ -101,6 +101,23 @@ static void ExpectElement(string expected, string actual)
 var syntaxSource = "\uFEFF= 同じ\r\n\r\n同じ\n\n同じ\r\n";
 VisualSlot[] syntaxSlots = [new(0, "= ", "同じ", Kind: "heading"), new(2, "", "同じ"), new(4, "", "同じ")];
 var liveView = new VisualDocument("", syntaxSlots, 0, 2);
+var imageSource="\uFEFF= 題\r\n\r\n.観測窓\nimage::before.svg[窓,80,40]\r\n\n次の段落";
+var imageView=new VisualDocument("",[new(3,"","image::before.svg[窓,80,40]",Kind:"image")],0,2);
+var afterImage=ElementSyntax.ApplyLive(imageSource,imageView,[new(3,"image::after.svg[夜,40,20]",Operation:"image")]);
+ExpectElement(imageSource.Replace("image::before.svg[窓,80,40]","image::after.svg[夜,40,20]"),afterImage);
+const string noCaptionImage = "= T\r\n\r\nimage::a.svg[Photo]\n\nFollowing";
+var noCaptionView = new VisualDocument("",[new(2,"","image::a.svg[Photo]",Kind:"image")],0,2);
+foreach (var imageBlocks in new[]{"image::a.svg[Photo]\n\n== Added", "== Added\n\nimage::a.svg[Photo]"})
+    ExpectElement(noCaptionImage.Replace("image::a.svg[Photo]",imageBlocks.ReplaceLineEndings("\r\n")),ElementSyntax.ApplyLive(noCaptionImage,noCaptionView,[new(2,imageBlocks,Operation:"image-blocks")]));
+try { ElementSyntax.ApplyLive(imageSource,imageView,[new(3,"== Added\n\nimage::before.svg[窓,80,40]",Operation:"image-blocks")]);throw new Exception("Caption moved to another block."); } catch (InvalidDataException) {}
+var regionSource="\uFEFF= 題\r\n\r\n// 倍\n\n____\r\n本文A\n本文B\r\n____\r\n\n// 倍";
+var regionView=new VisualDocument("",[new(2,"","// 倍",Kind:"range"),new(4,"","____\n本文A\n本文B\n____",Kind:"range",Count:4),new(9,"","// 倍",Kind:"range")],0,2);
+ExpectElement(regionSource.Replace("本文B","本文乙").Replace("\r\n\n// 倍","\r\n\n// 末尾"),ElementSyntax.ApplyLive(regionSource,regionView,[new(9,"// 末尾",Operation:"range"),new(4,"____\n本文A\n本文乙\n____",Operation:"range")]));
+try {ElementSyntax.ApplyLive(regionSource.Replace("本文A","別の値"),regionView,[new(4,"変更",Operation:"range")]);throw new Exception("Stale source span accepted.");}
+catch(InvalidDataException){}
+const string inlineTable = "[cols=\"1,1\"]\n|===\n|甲 |乙\n|丙 |丁\n|===";
+var tableEdit=ElementSyntax.ApplyLive(syntaxSource,liveView,[new(2,"同\n\n"+inlineTable+"\n\nじ",Operation:"replace")]);
+ExpectElement(syntaxSource.Replace("同じ\n\n",("同\n\n"+inlineTable+"\n\nじ").ReplaceLineEndings("\r\n")+"\n\n"),tableEdit);
 try {ElementSyntax.ApplyLive(syntaxSource,liveView,[new(0,"= 題名\n\n= 重複",Operation:"replace")]);throw new Exception("Second title accepted.");}
 catch(InvalidDataException){}
 var joined = new VisualDocument("", [new(0,"","Alpha"),new(2,"","Beta"),new(4,"","Gamma")],null,0);

@@ -72,10 +72,10 @@ function copyStructure(input, output, images, mapping) {
     }
 }
 
-export async function prepareDocument(source, visual = false, live = false) {
+export async function prepareDocument(source, visual = false, live = false, imagesDir = '') {
     const quoteSlots = createQuoteSlots();
     const mapping = visual ? visualMapping(source, live) : null;
-    const html = await convert(source, { ...(mapping && { converter: mapping.converter, sourcemap: true }), extension_registry: quoteSlots.registry, safe: 'secure', standalone: false, attributes: { showtitle: '' } });
+    const html = await convert(source, { ...(mapping && { converter: mapping.converter, sourcemap: true }), extension_registry: quoteSlots.registry, safe: 'secure', standalone: false, attributes: { showtitle: '', ...(imagesDir && {imagesdir:imagesDir}) } });
     // template は非活性。取得したノードをライブ文書へ移さず、許可した要素を新規作成する。
     const input = document.createElement('template');
     input.innerHTML = html;
@@ -87,7 +87,7 @@ export async function prepareDocument(source, visual = false, live = false) {
         editable: (syntax = false) => editableDocument(clean, css, policy, mapping, syntax),
         imageTargets: () => images.map(image => image.target),
         quoteTargets: () => quotes.requests,
-        async render(results, quoteResults = []) {
+        async render(results, quoteResults = [], editFragment = false) {
             quotes.fill(quoteResults);
             for (const [index, image] of images.entries()) {
                 const value = results[index];
@@ -99,6 +99,7 @@ export async function prepareDocument(source, visual = false, live = false) {
                         for (const key of ['width', 'height'])
                             if (/^[1-9]\d{0,3}$/.test(image[key])) element[key] = Number(image[key]);
                         image.placeholder.replaceWith(element);
+                        image.element=element;mapping?.rememberImage(element,image.target);
                         continue;
                     } catch { reason = '画像の内容を表示できません。'; }
                 }
@@ -106,9 +107,16 @@ export async function prepareDocument(source, visual = false, live = false) {
                     ? image.alt + '（' + image.target + '）' : image.alt;
                 image.placeholder.textContent = '［' + label + ': ' + reason + '］';
             }
+            let body=clean.innerHTML;
+            if(editFragment){
+                const clone=clean.cloneNode(true),targets=new Map(images.filter(i=>i.element).map(i=>[i.element,i.target]));
+                const originals=clean.querySelectorAll('img');
+                clone.querySelectorAll('img').forEach((el,i)=>{const target=targets.get(originals[i]);if(target)el.dataset.editImageTarget=target;});
+                body=clone.innerHTML;
+            }
             return '<!doctype html><html lang="ja"><head><meta charset="utf-8">' +
                 '<meta http-equiv="Content-Security-Policy" content="' + policy + '"><style>' + css +
-                '</style></head><body>' + clean.innerHTML + '</body></html>';
+                '</style></head><body>' + body + '</body></html>';
         }
     };
 }

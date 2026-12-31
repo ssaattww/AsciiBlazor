@@ -7,13 +7,13 @@ import {mountVisual} from '../src/AsciiBlazor/wwwroot/js/visual-document.js';
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
 function check(value,msg){if(!value)throw Error(msg);}
 async function until(test,msg){for(let i=0;i<200;i++){if(test())return;await wait(10);}throw Error(msg);}
-async function fixture(source){
+async function fixture(source,assets={}){
     const view=await prepareDocument(source,true,true);
-    const plain=await view.render([],['External']);
+    const plain=await view.render(view.imageTargets().map(t=>assets[t]),['External']);
     check(!plain.includes('live-block')&&!plain.includes('data-live-raw'),'export contains editor');
     const {html,slots}=view.editable(true), f=document.createElement('iframe');
     f.allow='focus-without-user-activation *';f.style='width:800px;height:450px';f.sandbox.add('allow-scripts','allow-same-origin');document.body.append(f);
-    const calls=[];const ctrl=mountVisual(f,html,{invokeMethodAsync:async(method,...args)=>calls.push([method,...args])},1);
+    const calls=[];const ctrl=mountVisual(f,html,{invokeMethodAsync:async(method,...args)=>method==='ReadLiveImages'?args[1].map(t=>assets[t]):calls.push([method,...args])},1);
     await ctrl.read();ctrl.resume();const d=f.contentDocument;
     await until(()=>!d.body.inert,'locked at startup');
     const at=(line,n=0)=>d.querySelectorAll('[data-live-line="'+line+'"]')[n];
@@ -25,6 +25,161 @@ async function fixture(source){
     return {d,ctrl,at,key,input,type,focus,read,slots,f,calls};
 }
 try {
+    {
+        const svg='data:image/svg+xml;base64,'+btoa('<svg xmlns="http://www.w3.org/2000/svg" width="16" height="8"/>');
+        const assets={'fig/a.svg':svg,'fig/b.svg':svg};
+        const source='= 画像\n:imagesdir: fig\n\n.観測窓\nimage::a.svg[一枚目,24,12]\n\n手前 image:a.svg[左] と image:b.svg[右] 奥';
+        const x=await fixture(source,assets);
+        async function clickImage(line,index){
+            const parent=x.at(line);check(parent,'no image slot '+line);const img=parent.querySelectorAll('img')[index];
+            check(img,'no rendered image '+line);img.click();await wait(0);return parent.querySelector('fieldset');
+        }
+        let box=await clickImage(4,0);check(box,'no block image helper');
+        function field(label,v){
+            const el=box.querySelector('[aria-label="'+label+'"]');el.focus();el.value=v;el.dispatchEvent(new Event('input',{bubbles:true}));
+        }
+        const dest=box.querySelector('[aria-label="参照先"]');
+        dest.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,button:0}));
+        x.input().blur();await Promise.resolve();
+        check(dest.isConnected,'image form removed while pointer moved from source to field');
+        dest.focus();dest.dispatchEvent(new PointerEvent('pointerup',{bubbles:true,button:0}));dest.click();
+        field('参照先','b.svg');field('代替テキスト','改訂窓');field('表示幅','80');field('表示高さ','40');
+        box.querySelector('[aria-label="表示高さ"]').blur();
+        await until(()=>x.at(4).querySelector('img')?.alt==='改訂窓'&&x.at(4).querySelector('img').width===80,'image repaint');
+        box=await clickImage(6,1);check(box,'no inline image helper');field('代替テキスト','右だけ');box.querySelector('[aria-label="代替テキスト"]').blur();
+        try { await until(()=>x.at(6).querySelectorAll('img')[1]?.alt==='右だけ','inline image repaint'); }catch(e){throw Error(e.message+' '+x.at(6).outerHTML.slice(0,1600)+' '+JSON.stringify(await x.read()));}
+        const changed=await x.read();
+        check(changed.find(e=>e.line===4)?.text==='image::b.svg[改訂窓,80,40]','block image save');
+        check(changed.find(e=>e.line===6)?.text==='手前 image:a.svg[左] と image:b.svg[右だけ] 奥','wrong inline image saved');
+        x.ctrl.close();x.f.remove();
+    }
+    {
+        const source='= Title\nJane Doe\n:station: North\n\n// Same\n\n____\nMany *lines*\nof text\n____\n\n// Same\n\nifdef::inactive[]\nSkipped\nendif::[]\n\nAfter';
+        const x=await fixture(source);
+        for(const [line,original,next] of [[1,'Jane Doe','Jane Kay'],[2,':station: North',':station: West'],[11,'// Same','// Later'],[14,'Skipped','Still hidden']]){
+            const s=x.slots.find(s=>s.line===line);check(s?.kind==='range'&&s.original===original,'wrong local source strip '+line);
+            x.focus(line);check(x.input().value===original,'wrong inline source '+line);
+            x.input().select();x.type(next);x.input().blur();await wait(0);
+        }
+        const q=x.slots.find(s=>s.line===6);check(q?.kind==='range'&&q.count===4,'no complete local quote');
+        x.focus(6);check(x.input().value===q.original,'wrong quote block');
+        x.input().select();x.type('____\nRevised quote\n____');x.input().blur();await wait(0);
+        let edits=await x.read();check(edits.length===5&&edits.every(e=>e.operation==='range'),'physical range changes '+JSON.stringify(edits));
+        const saved=source.split('\n');
+        for(const e of edits.toSorted((a,b)=>b.line-a.line)){const slot=x.slots.find(s=>s.line===e.line);saved.splice(e.line,slot.count,...e.text.split('\n'));}
+        const reopened=await fixture(saved.join('\n'));check(reopened.slots.some(s=>s.original==='// Same')&&reopened.slots.some(s=>s.original==='// Later'),'duplicate physical comment lost');
+        check(!reopened.d.querySelector('blockquote')?.textContent.includes('Many *lines*'),'quote not updated');
+        reopened.ctrl.close();reopened.f.remove();x.ctrl.close();x.f.remove();
+    }
+    {
+        // Start with a raw macro, not a click on the rendered image.
+        const x=await fixture('= T\n\n左 image:a.svg[一] と image:b.svg[二] 右');
+        x.focus(2);x.input().setSelectionRange(23,23);x.key('ContextMenu');
+        let field=x.d.querySelector('.image-options [aria-label="代替テキスト"]');
+        check(field?.value==='二','raw context picked the wrong image');
+        field.value='改訂';field.dispatchEvent(new Event('input',{bubbles:true}));
+        check(x.input().value==='左 image:a.svg[一] と image:b.svg[改訂] 右','image GUI and source diverged');
+        x.input().value='左 image:a.svg[一] と image:b.svg[手動] 右';x.input().dispatchEvent(new Event('input',{bubbles:true}));
+        check(field.value==='手動','raw image edit did not update GUI');
+        field.blur();await wait(0);check((await x.read()).length===1,'image edit lost');
+        x.ctrl.close();x.f.remove();
+    }
+    {
+        const source='= T\n\n[cols="1,1",options="header"]\n|===\n|名前 |値\n|左 |右\n|===\n\n隣';
+        const x=await fixture(source);
+        x.focus(2);check(x.input().value.startsWith('[cols='),'table source lacks attributes');
+        x.input().setSelectionRange(0,0);x.key('ContextMenu');
+        let form=x.d.querySelector('.table-options');check(form,'table GUI missing on raw');
+        const fields=form.querySelectorAll('input[type=number]');fields[0].value='3';fields[1].value='3';form.querySelector('button').click();
+        check(x.input().value.includes('[cols="1,1,1",options="header"]')&&x.input().value.includes('|左 |右|セル2・3'),'table expansion rewrote existing cells');
+        x.key('ContextMenu');form=x.d.querySelector('.table-options');form.querySelector('input').value='1';form.querySelector('button').click();
+        check(x.input().value.includes('|左 |右'),'table shrink discarded content without consent');
+        form.querySelector('[type=checkbox]').checked=true;form.querySelector('button').click();
+        check(!x.input().value.includes('|左 |右')&&x.input().value.includes('|名前 |値'),'confirmed shrink affected retained row');
+        x.key('z',{ctrlKey:true});check((await x.read())[0].text.includes('|左 |右'),'table resize undo');
+        x.input()?.blur();await wait(0);x.ctrl.close();x.f.remove();
+    }
+    {
+        const src='Photo image:missing.svg[First] and image:shown.svg[Second] end.';
+        const svg='data:image/svg+xml;base64,'+btoa('<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12"/>');
+        const x=await fixture(src,{'shown.svg':svg});
+        const image=x.at(0).querySelector('img');check(image.alt==='Second'&&x.at(0).querySelectorAll('img').length===1,'missing-image fixture');
+        image.click();const box=x.d.querySelector('.image-options');
+        check(x.input()?.value==='image:shown.svg[Second]'&&x.at(0).textContent.includes(' end.'),'inline macro replaced its paragraph');
+        check(box?.querySelector('[aria-label=参照先]').value==='shown.svg','absent image shifted macro identity');
+        const alt=box.querySelector('[aria-label=代替テキスト]');alt.value='Visible';alt.dispatchEvent(new Event('input',{bubbles:true}));
+        check((await x.read())[0].text===src.replace('Second','Visible'),'edited wrong macro in mixed results');
+        x.ctrl.close();x.f.remove();
+        const y=await fixture('Photo image:shown.svg[Same] image:shown.svg[Same] end.',{'shown.svg':svg});
+        y.at(0).querySelectorAll('img')[1].click();check(!y.d.querySelector('.image-options')&&y.input().readOnly,'ambiguous identical images accepted a guessed index');
+        y.ctrl.close();y.f.remove();
+    }
+    {
+        const src='= T\n:release: version-2026\n\n{release} follows text.';
+        const x=await fixture(src), line=3;
+        function clickChar(offset){
+            const host=x.at(line), value=host.querySelector('p').firstChild, r=x.d.createRange();
+            r.setStart(value,offset);r.collapse(true);const box=r.getBoundingClientRect();
+            host.dispatchEvent(new MouseEvent('click',{clientX:box.x+.1,clientY:box.y+box.height/2,bubbles:true}));
+        }
+        clickChar('version-2026 '.length);
+        check(x.input()?.selectionStart==='{release} '.length&&!x.input().readOnly,'expanded text moved suffix caret');
+        x.type('!');check((await x.read())[0].text==='{release} !follows text.','wrong source changed after attribute expansion');
+        x.key('z',{ctrlKey:true});x.input()?.blur();await wait(0);
+        clickChar(3);check(x.input()?.readOnly,'uncertain caret was treated as literal source');
+        await x.ctrl.insertElement('heading');check((await x.read()).length===0,'unresolved caret accepted top-menu insert');
+        x.ctrl.close();x.f.remove();
+    }
+    {
+        const source='Before *Same* and *Same* then _Italic_ and '+String.fromCharCode(96)+'Code'+String.fromCharCode(96)+'.';
+        const x=await fixture(source),p=x.at(0),bold=p.querySelectorAll('strong');check(bold.length===2,'duplicate strong fixture');
+        bold[1].click();
+        check(x.input().value==='*Same*'&&p.querySelector('strong')===bold[0]&&p.querySelector('em')&&p.textContent.includes('Before '),'editing bold replaced its paragraph');
+        x.input().setSelectionRange(1,5);x.type('Other');
+        check((await x.read())[0].text===source.replace('and *Same*','and *Other*'),'edited first of two equal strings');
+        x.input().dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}));
+        const menu=p.querySelector('[aria-label="文字の装飾"]');check(menu?.value==='*','inline context GUI missing');menu.value='_';menu.dispatchEvent(new Event('change'));
+        check(x.input().value==='_Other_'&&(await x.read())[0].text===source.replace('and *Same*','and _Other_'),'inline GUI rewrote neighbor');
+        x.key('z',{ctrlKey:true});check((await x.read())[0].text.includes('*Other*'),'GUI undo');x.key('z',{ctrlKey:true});check(!(await x.read()).length,'typing undo');
+        x.ctrl.close();x.f.remove();
+    }
+    for(const [where,op] of [['after','image-blocks'],['before','image-blocks'],['inside',null]]){
+        const x=await fixture('= T\n\nimage::a.svg[Photo]\n\nFollowing');
+        x.focus(2);const input=x.input(),offset=where==='after'?input.value.length:where==='before'?0:3;
+        input.setSelectionRange(offset,offset);await x.ctrl.insertElement('heading');await wait(20);
+        const result=await x.read();
+        if(op){check(result.length===1&&result[0].operation===op&&result[0].text===(where==='before'?'== 見出し\n\nimage::a.svg[Photo]':'image::a.svg[Photo]\n\n== 見出し'),'wrong image boundary '+where);}
+        else check(!result.length&&x.at(2).querySelector('[role=status]'),'mid-macro insertion changed source');
+        x.ctrl.close();x.f.remove();
+    }
+    for(const route of ['menu','context']){
+        const x=await fixture('= Title\n\nLeftRight\n\nNeighbor');
+        x.focus(2);x.input().setSelectionRange(4,4);
+        if(route==='context'){
+            x.key('ContextMenu');const sel=x.d.querySelector('select');sel.value='insert:table';sel.dispatchEvent(new Event('change'));
+        }else{
+            x.input().blur();await wait(0);await x.ctrl.insertElement('table');
+        }
+        await until(()=>x.d.querySelector('fieldset.insert-table'),'table dimensions '+route);
+        const form=x.d.querySelector('fieldset.insert-table'),[rows,cols]=form.querySelectorAll('input');
+        rows.value='2';cols.value='3';const ok=form.querySelector('button');
+        ok.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}));rows.blur();await Promise.resolve();
+        check(ok.isConnected,'table form closed before button activation');ok.focus();ok.dispatchEvent(new PointerEvent('pointerup',{bubbles:true}));ok.click();
+        const table='[cols="1,1,1"]\n|===\n|セル1・1 |セル1・2 |セル1・3\n|セル2・1 |セル2・2 |セル2・3\n|===';
+        const actual=await x.read();check(actual[0]?.text==='Left\n\n'+table+'\n\nRight','table missed caret: '+route+' '+JSON.stringify(actual));
+        await until(()=>x.at(2,1)?.querySelectorAll('td,th').length===6,'table preview '+route);
+        const target=x.at(2,1).querySelectorAll('td,th')[4];target.click();
+        const cell=target.querySelector('textarea');check(cell?.value==='セル2・2','inserted cell not directly editable '+route);
+        cell.select();x.type('Edited');
+        const other=x.at(2,1).querySelectorAll('td,th')[5];other.click();
+        check(other.querySelector('textarea')?.value==='セル2・3','neighbor cell did not take edit focus '+route);
+        other.querySelector('textarea').blur();await wait(0);
+        const changed=await x.read();check(changed[0]?.text==='Left\n\n'+table.replace('セル2・2','Edited')+'\n\nRight','inserted table edit affected neighbor '+route);
+        x.key('z',{ctrlKey:true});check((await x.read())[0]?.text.includes(table),'inserted cell undo '+route);
+        x.key('z',{ctrlKey:true});check((await x.read()).length===0,'table undo '+route);
+        x.key('y',{ctrlKey:true});check((await x.read())[0]?.text.includes(table),'table redo '+route);
+        x.ctrl.close();x.f.remove();
+    }
     const x=await fixture('= Heading\r\n\r\nSame word\n\nSame word\n\n* One\n* Two\n\ninclude::X.cs[lines=1]');
     const {d,at,key,input,type,focus,read}=x;
     check(!d.querySelector('button,textarea,select'),'persistent edit form');

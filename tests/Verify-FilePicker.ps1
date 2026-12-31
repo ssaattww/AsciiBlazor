@@ -921,6 +921,60 @@ try {
     }
     Write-Host 'PASS: on-open editing, caret split, heading shortcut, blur, unchanged neighbors, BOM, save, reopen and safe export.'
 
+    # Open a copy with a document-relative image, change the image in place, then insert a table at character 4.
+    $catalogEdit = Join-Path $fixtures.FullName 'catalog-edit.adoc'
+    $svgFixture = Join-Path $PSScriptRoot '../samples/element-catalog/assets/window.svg'
+    Copy-Item -LiteralPath $svgFixture -Destination (Join-Path $fixtures.FullName 'catalog-window.svg')
+    $catalogText = "= Catalog`r`n`r`nLeftRight`n`nimage::catalog-window.svg[Window,24,12]`r`n`r`nNeighbor"
+    [IO.File]::WriteAllText($catalogEdit,$catalogText,$withBom)
+    Use-FilePicker $catalogEdit
+    Select-LiveLine '画像 5 行目' 'image::catalog-window.svg[Window,24,12]'
+    $alt=Wait-Until -Description 'In-document image description field' -Condition {Get-PickerItem '代替テキスト' $true}
+    Click-VisibleButton $alt -Pointer
+    Send-OwnedMenuKey '^a'
+    Send-OwnedMenuKey 'Revised'
+    Select-LiveLine '段落 3 行目' 'LeftRight'
+    Send-OwnedMenuKey '{HOME}{RIGHT 4}'
+    Open-MenuCommand '挿入' '表'
+    $insertTable=Wait-Until -Description 'Insert 2 by 2 table at previous caret' -Condition {Get-PickerItem '表を挿入'}
+    Click-VisibleButton $insertTable -Pointer
+    Open-MenuCommand 'ファイル' '文書を保存'
+    $inserted="Left`r`n`r`n[cols=`"1,1`"]`r`n|===`r`n|セル1・1 |セル1・2`r`n|セル2・1 |セル2・2`r`n|===`r`n`r`nRight"
+    $expected=$catalogText.Replace('LeftRight',$inserted).Replace('[Window,24,12]','[Revised,24,12]')
+    $null=Wait-Until -Description 'Image macro and inserted table source, exact bytes' -Condition {
+        [Convert]::ToBase64String([IO.File]::ReadAllBytes($catalogEdit)) -ceq
+        [Convert]::ToBase64String([byte[]]($withBom.GetPreamble()+$withBom.GetBytes($expected)))
+    }
+    Use-FilePicker $catalogEdit
+    Assert-PreviewText @('Catalog','Left','Right','Neighbor') @('LeftRight')
+    foreach ($value in @('セル1・1','セル1・2','セル2・1','セル2・2')) {
+        $null = Wait-Until -Description "Reopened table cell: $value" -Condition {
+            Find-RevealedName $value ([System.Windows.Automation.ControlType]::DataItem) $true
+        }
+    }
+    Assert-PaintedImage 'Revised' 24 12
+    Write-Host 'PASS: Windows app edited local image, inserted table at a caret, saved exact source and opened it again.'
+
+    # A hidden attribute and duplicate comments are physical source in the same editor.
+    $sourceEdit=Join-Path $fixtures.FullName 'catalog-local-source.adoc'
+    $original="= Metadata`r`n:station: East`r`n`r`nLoc: {station}`n`n// Same`r`n`r`n// Same`r`n`r`nEnd"
+    [IO.File]::WriteAllText($sourceEdit,$original,$withBom)
+    Use-FilePicker $sourceEdit
+    Select-LiveLine '原文 2 行目' ':station: East'
+    Send-OwnedMenuKey '{END}{BACKSPACE 4}West'
+    Select-LiveLine '原文 8 行目' '// Same'
+    Send-OwnedMenuKey '{END}{BACKSPACE 4}Later'
+    Open-MenuCommand 'ファイル' '文書を保存'
+    $newSource=$original.Replace(':station: East',':station: West').Replace("// Same`r`n`r`nEnd","// Later`r`n`r`nEnd")
+    $null=Wait-Until -Description 'Exact source regions, BOM and line endings' -Condition {
+        [Convert]::ToBase64String([IO.File]::ReadAllBytes($sourceEdit)) -ceq
+        [Convert]::ToBase64String([byte[]]($withBom.GetPreamble()+$withBom.GetBytes($newSource)))
+    }
+    Use-FilePicker $sourceEdit
+    Open-MenuCommand '表示' '文書のプレビュー'
+    Assert-PreviewText @('Loc: West','End') @('// Later',':station: West')
+    Write-Host 'PASS: edited hidden metadata and one duplicate comment; reopened attribute resolved.'
+
     foreach ($kind in @('paragraph','list')) {
         $boundaryPath = Join-Path $fixtures.FullName "syntax-boundary-$kind.adoc"
         $boundaryOriginal = "= Title`r`n`r`n== Section`nBody"

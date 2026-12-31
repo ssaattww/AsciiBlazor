@@ -16,6 +16,29 @@ public partial class FilePreview : IAsyncDisposable
     private IJSObjectReference? controller;
     private DotNetObjectReference<FilePreview>? receiver;
 
+    private static readonly (string Key, string Label)[] InsertableElements =
+    [
+        ("table", "表"), ("image", "画像"), ("heading", "見出し"), ("ulist", "箇条書き"),
+        ("olist", "番号付きリスト"), ("code", "コードブロック"), ("quote", "引用")
+    ];
+
+    private async Task InsertElementAsync(string kind)
+    {
+        if (!busy && !confirmOpen && syntaxMode && controller is not null)
+            await controller.InvokeVoidAsync("insertElement", kind);
+    }
+
+    [JSInvokable]
+    public async Task<string[]> ReadLiveImages(int session, string[] targets)
+    {
+        if (session != visualSession || !syntaxMode || visual is null || buffer is null || targets.Length > 128)
+            return [];
+        var resolver = new DocumentImages(path);
+        var result = new List<string>(targets.Length);
+        foreach (var target in targets) result.Add(await resolver.ReadAsync(target));
+        return session == visualSession ? result.ToArray() : [];
+    }
+
     private bool syntaxMode;
     private Task EnterVisualAsync() => SwitchVisualAsync(false);
     private Task EnterSyntaxAsync() => SwitchVisualAsync(true);

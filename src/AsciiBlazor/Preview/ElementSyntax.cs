@@ -9,7 +9,7 @@ internal static class ElementSyntax
         var firstBreak = source.IndexOfAny(['\r', '\n']);
         var eol = firstBreak < 0 ? Environment.NewLine : source.AsSpan(firstBreak).StartsWith("\r\n") ? "\r\n" : source[firstBreak].ToString();
         var raw = edit.Text?.ReplaceLineEndings(eol);
-        if (raw is null || string.IsNullOrWhiteSpace(raw) && edit.Operation is not ("replace" or "join" or "code")) throw new InvalidDataException("追加または変更する構文を入力してください。");
+        if (raw is null || string.IsNullOrWhiteSpace(raw) && edit.Operation is not ("replace" or "join" or "code" or "range")) throw new InvalidDataException("追加または変更する構文を入力してください。");
         int LineOffset(int index)
         {
             var cursor = body;
@@ -23,12 +23,47 @@ internal static class ElementSyntax
         }
         int BodyStart() => bodyStartLine is { } line ? LineOffset(line) :
             throw new InvalidDataException("ヘッダーと本文の区切りを確認できません。ソース表示で追加してください。");
-        if (edit.Operation != "code" && raw.ReplaceLineEndings("\n").Contains("\n= ", StringComparison.Ordinal))
+        if (edit.Operation is not ("code" or "range") && raw.ReplaceLineEndings("\n").Contains("\n= ", StringComparison.Ordinal))
             throw new InvalidDataException("文書の題名は先頭に一つ置きます。本文では == で節見出しを指定してください。");
         var title = raw.StartsWith("= ", StringComparison.Ordinal);
         int start, end;
         switch (edit.Operation)
         {
+            case "range":
+            {
+                var region = slots.SingleOrDefault(s => s.Line == edit.Line && s.Kind == "range");
+                if (region is null || region.Count < 1) throw new InvalidDataException("編集する原文の範囲を選び直してください。");
+                start = LineOffset(region.Line);
+                end = source.IndexOfAny(['\r','\n'], LineOffset(region.Line + region.Count - 1));
+                if (end < 0) end = source.Length;
+                var before = source[start..end];
+                if (before.ReplaceLineEndings("\n") != region.Original) throw new InvalidDataException("編集中に原文の範囲が変わりました。");
+                var buffer = new DocumentEditBuffer(before);
+                buffer.Update(raw);
+                return source[..start] + buffer.Current + source[end..];
+            }
+            case "image":
+            case "image-blocks":
+            {
+                var image = slots.SingleOrDefault(s => s.Line == edit.Line && s.Kind == "image");
+                static bool IsImage(string line) => line.StartsWith("image::", StringComparison.Ordinal) && line.EndsWith(']') && line.IndexOfAny(['\r','\n']) < 0;
+                var pieces = raw.ReplaceLineEndings("\n").Split("\n\n", StringSplitOptions.RemoveEmptyEntries);
+                if (edit.Operation == "image" ? !IsImage(raw) : pieces.Length < 2 || !pieces.Any(IsImage))
+                    throw new InvalidDataException("ブロック画像は image::参照先[説明] の一行で指定してください。");
+                if (image is null) throw new InvalidDataException("画像の位置をもう一度選んでください。");
+                start = LineOffset(image.Line);
+                if (edit.Operation == "image-blocks" && !IsImage(pieces[0]) && image.Line > 0)
+                {
+                    var previous = source[LineOffset(image.Line - 1)..start].TrimEnd('\r','\n');
+                    if (previous.StartsWith('[') || previous.Length > 1 && previous[0] == '.' && !char.IsWhiteSpace(previous[1]))
+                        throw new InvalidDataException("画像の題名・属性を保つため、画像の末尾で挿入してください。");
+                }
+                end = source.IndexOfAny(['\r', '\n'], start);
+                if (end < 0) end = source.Length;
+                if (!source.AsSpan(start, end - start).SequenceEqual(image.Original))
+                    throw new InvalidDataException("画像の元の行が変わりました。");
+                return source[..start] + raw + source[end..];
+            }
             case "code":
             {
                 var code = slots.SingleOrDefault(s => s.Line == edit.Line && s.Kind == "code");
@@ -172,7 +207,7 @@ internal static class ElementSyntax
         var result = VisualTextEdits.Apply(source, view.Slots, plain);
         var blocks = edits.Where(e => e.Operation is not null).ToArray();
         if (blocks.GroupBy(e => e.Line).Any(g => g.Count() != 1) ||
-            blocks.Any(e => e.Part != 0 || !(e.Operation == "end" && e.Line == -1 || e.Operation is ("replace" or "code" or "join") && e.Line >= 0)))
+            blocks.Any(e => e.Part != 0 || !(e.Operation == "end" && e.Line == -1 || e.Operation is ("replace" or "code" or "join" or "image" or "image-blocks" or "range") && e.Line >= 0)))
             throw new InvalidDataException("編集位置を確認できません。");
         var byLine = blocks.ToDictionary(e => e.Line);
         foreach (var edit in blocks.OrderByDescending(e => e.Operation == "end" ? int.MaxValue : e.Line))
