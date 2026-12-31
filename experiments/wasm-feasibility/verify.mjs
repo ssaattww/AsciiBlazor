@@ -45,7 +45,7 @@ const until = async (f, desc) => {
     do {const result = await f(); if(result) return result; await pause(100);} while(Date.now()<deadline);
     throw Error('Timeout: '+desc);
 };
-let ws, call, ev, primaryFailure;
+let ws, call, ev, primaryFailure, lastFrameProbe;
 const result = {checks:[]};
 try {
     step('published static files');
@@ -57,24 +57,27 @@ try {
     ws=new WebSocket(tab.webSocketDebuggerUrl);
     await new Promise((r,j)=>{ws.addEventListener('open',r,{once:true});ws.addEventListener('error',j,{once:true});});
     let id=0;
-    const pending=new Map();
+    const pending=new Map(), iframeSessions=new Map();
     ws.addEventListener('message',e=>{
         const msg=JSON.parse(e.data);
+        if(msg.method==='Target.attachedToTarget' && msg.params.targetInfo.type==='iframe')
+            iframeSessions.set(msg.params.sessionId,msg.params.targetInfo.targetId);
+        if(msg.method==='Target.detachedFromTarget') iframeSessions.delete(msg.params.sessionId);
         if(msg.method==='Runtime.exceptionThrown') exceptions.push(msg.params.exceptionDetails);
         if(msg.method==='Runtime.consoleAPICalled') consoleEvents.push({type:msg.params.type,args:msg.params.args.map(arg=>arg.value??arg.description)});
         if(msg.method==='Log.entryAdded') consoleEvents.push(msg.params.entry);
         if(msg.method==='Network.loadingFailed') consoleEvents.push({type:'network',error:msg.params.errorText});
         if(msg.id&&pending.has(msg.id)){const {r,j}=pending.get(msg.id);pending.delete(msg.id);msg.error?j(Error(JSON.stringify(msg.error))):r(msg.result);}
     });
-    call=(method,params={})=>new Promise((r,j)=>{
+    call=(method,params={},sessionId)=>new Promise((r,j)=>{
         const n=++id;
         const timer=setTimeout(()=>{pending.delete(n);j(Error('CDP timeout: '+method));},15000);
         const finish=f=>value=>{clearTimeout(timer);f(value);};
         pending.set(n,{r:finish(r),j:finish(j)});
-        ws.send(JSON.stringify({id:n,method,params}));
+        ws.send(JSON.stringify({id:n,method,params,...(sessionId&&{sessionId})}));
     });
-    ev=async (expression,contextId)=> {
-        const response=await call('Runtime.evaluate',{expression,returnByValue:true,...(contextId&&{contextId})});
+    ev=async (expression,contextId,sessionId)=> {
+        const response=await call('Runtime.evaluate',{expression,returnByValue:true,...(contextId&&{contextId})},sessionId);
         if(response.exceptionDetails)throw Error(JSON.stringify(response.exceptionDetails));
         return response.result.value;
     };
@@ -84,14 +87,35 @@ try {
     };
     const waitText=text=>until(()=>ev("document.querySelector('#status')?.textContent.includes("+JSON.stringify(text)+")"),text);
     const frame=async expression=>{
-        const tree=await call('Page.getFrameTree');
-        const id=tree.frameTree.childFrames?.[0]?.frame.id;
-        if(!id) return null;
-        const {executionContextId}=await call('Page.createIsolatedWorld',{frameId:id,worldName:'verification'});
-        return ev(expression,executionContextId);
+        // A sandboxed srcdoc may run in an out-of-process iframe. Its DOM is
+        // absent from the parent Page.getFrameTree. Keep the actual sandbox
+        // and evaluate inside the child CDP session with an isolated world.
+        const {frameTree}=await call('Page.getFrameTree');
+        const parentId=frameTree.frame.id;
+        let target=frameTree.childFrames?.find(x=>x.frame.url==='about:srcdoc')?.frame;
+        let sessionId;
+        lastFrameProbe={main:frameTree,attached:[...iframeSessions.values()]};
+        if(!target){
+            for(const [session] of iframeSessions){
+                try {
+                    const {frameTree:child}=await call('Page.getFrameTree',{},session);
+                    if(child.frame.url==='about:srcdoc' && child.frame.parentId===parentId){
+                        target=child.frame;sessionId=session;break;
+                    }
+                } catch (error) {
+                    // The previous frame may disappear during srcdoc replacement.
+                    if(iframeSessions.has(session)) throw error;
+                }
+            }
+        }
+        if(!target) return null;
+        result.previewFrameTransport=sessionId?'oopif':'same-process';
+        const {executionContextId}=await call('Page.createIsolatedWorld',{frameId:target.id,worldName:'verification'},sessionId);
+        return ev(expression,executionContextId,sessionId);
     };
     const check=(name,ok)=>{assert.ok(ok,name);result.checks.push(name)};
     const metrics=()=>({requests:requests.length,bodyBytes:requests.reduce((a,b)=>a+b.bytes,0)});
+    await call('Target.setAutoAttach',{autoAttach:true,waitForDebuggerOnStart:false,flatten:true});
     await call('Page.enable'); await call('Runtime.enable'); await call('Log.enable'); await call('Network.enable');
     await call('Page.bringToFront');
     await call('Browser.setDownloadBehavior',{behavior:'allow',downloadPath:downloads});
@@ -106,6 +130,8 @@ try {
     step('verify sample frame');
     await until(async()=>await frame("document.querySelector('h1')?.textContent==='ブラウザーでの表示確認'"),'sample rendered');
     check('Japanese heading, bold, list, code via bundled converter',await frame("document.querySelector('strong').textContent==='太字' && document.querySelectorAll('li').length===2 && document.querySelector('code').textContent.includes('こんにちは')"));
+    check('preview frame and heading have visible layout',await ev("document.querySelector('#preview').getBoundingClientRect().height>0") &&
+        await frame("document.querySelector('h1').getBoundingClientRect().width>0 && document.querySelector('h1').getBoundingClientRect().height>0"));
     result.afterSample=metrics();
     await writeFile(join(out,'issue-41-wasm-preview.png'),Buffer.from((await call('Page.captureScreenshot',{format:'png'})).data,'base64'));
     // This exercises browser FileInput change; the native OS chooser itself is not automated.
@@ -146,7 +172,8 @@ try {
     await call('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13});
     await call('Input.dispatchKeyEvent',{type:'keyUp',key:'Enter',code:'Enter',windowsVirtualKeyCode:13});
     await waitText('sample.html を表示');
-    check('keyboard activation renders',await ev("document.querySelector('#preview').srcdoc.includes('ブラウザーでの表示確認')"));
+    await until(async()=>await frame("document.querySelector('h1')?.textContent==='ブラウザーでの表示確認'"),'keyboard sample rendered');
+    check('keyboard activation renders',await frame("document.querySelector('h1').getBoundingClientRect().height>0"));
     step('routing, MIME and size');
     check('unknown route is HTTP 404 without SPA fallback',(await fetch(url+'/unknown')).status===404);
     const wasm=requests.find(x=>x.path.endsWith('.wasm'));
@@ -164,7 +191,7 @@ try {
 } catch (error) {
     primaryFailure = error;
     // The inputs are synthetic. Keep diagnostic state even if a later cleanup operation fails.
-    const diagnostic = {stage, error:String(error.stack??error), url, requests, consoleEvents, exceptions, stderr};
+    const diagnostic = {stage, error:String(error.stack??error), url, requests, consoleEvents, exceptions, stderr, lastFrameProbe};
     if (ev && ws?.readyState === WebSocket.OPEN) {
         try {
             diagnostic.dom = await ev("({url:location.href,ready:document.readyState,status:document.querySelector('#status')?.textContent,body:document.body?.innerText.slice(0,1500),frame:document.querySelector('#preview')?.getAttribute('srcdoc')?.slice(0,2500)})");
