@@ -14,6 +14,17 @@ try{
         const [item]=await listStructureSlots(text);
         if(!item.listHasContinuation||item.listAttachedThrough!==extent)throw Error('継続ブロックの物理範囲の証明が誤っている: '+JSON.stringify(item));
     }
+    const decorated='* A\n* Before\n** *bold*\n* C';
+    const originalShapes=await listStructureSlots(decorated);
+    if(originalShapes.length!==4||originalShapes[2].listParentLine!==1||originalShapes[2].original!=='*bold*')
+        throw Error('書式付きの編集枠がない子項目を構造証明から落とした');
+    const shifted=await listStructureSlots('* A\n** Before\n*** *bold*\n* C');
+    if(shifted[2].listParentLine!==1||shifted[2].listMarker!=='***')throw Error('書式付き子項目の階層');
+    const split=await listStructureSlots('* A\n* Be\n** *bold*\n* fore\n* C');
+    if(split[2].listParentLine!==1||split[3].listParentLine!==null)throw Error('分割後の子項目の所属');
+    let uncertain=false;
+    try{await listStructureSlots('* A\ncontinued text\n* B');}catch{uncertain=true;}
+    if(!uncertain)throw Error('複数行項目の不明な物理範囲を受理した');
     const initial='* A\n* B', deep='* A\n** B';let source='',session=0,controller,redo,hasStructuralRedo=false;
     const host={async invokeMethodAsync(method,generation,...args){
         if(generation!==session)return false;
@@ -47,6 +58,68 @@ try{
     if((await edits()).length || source!==deep)throw Error('Aやり直し');
     key('y',{ctrlKey:true});await new Promise(r=>setTimeout(r,80));
     if(JSON.stringify(await edits())!==JSON.stringify(expect))throw Error('構造の再表示後に文字編集のRedoが失われた');
+    // A separate regression for edits in two different items before the structural change.
+    controller.close();
+    let savedBefore, savedRedo, stage=0, retained=2, nestedSource='* A1\n** B2';
+    const priorHost={async invokeMethodAsync(method,generation,...args){
+        if(generation!==session)return false;
+        if(method==='EditLiveList'){
+            savedBefore=args.at(-1);
+            if(savedBefore.undo.length!==retained)throw Error('別々の入力操作の履歴が失われた');
+            await remount(nestedSource);stage=1;return true;
+        }
+        if(method==='LiveListHistory'){
+            const [forward,textRedo]=args;
+            if(!forward&&stage===1){savedRedo=textRedo;await remount(initial,null,savedBefore);stage=2;return true;}
+            if(forward&&stage===2){await remount(nestedSource,savedRedo);stage=3;return true;}
+        }
+        return false;
+    }};
+    async function remount(value,localRedo=null,before=null){
+        controller?.close();const doc=await prepareDocument(value,true,true);
+        source=value;controller=mountVisual(frame,doc.editable(true).html,priorHost,++session);
+        await controller.focusListItem({line:1,offset:1},localRedo,before);
+    }
+    const active=()=>frame.contentDocument.activeElement;
+    const stroke=(k,opt={})=>active().dispatchEvent(new KeyboardEvent('keydown',{key:k,bubbles:true,cancelable:true,...opt}));
+    function append(text){
+        const input=active();input.setRangeText(text,input.value.length,input.value.length,'end');
+        input.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText',data:text}));
+    }
+    async function verifySource(expected){
+        const values=await edits(), rows=source.split('\n');
+        for(const e of values)rows[e.line]=e.operation===null?rows[e.line].slice(0,rows[e.line].lastIndexOf(' ')+1)+e.text:e.text;
+        if(rows.join('\n')!==expected)throw Error('履歴の段階が異なる: '+JSON.stringify([rows,expected]));
+    }
+    await remount(initial);
+    await until(()=>field());
+    const a=frame.contentDocument.querySelector('[data-live-line="0"]');a.focus();a.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
+    append('1');
+    const b=frame.contentDocument.querySelector('[data-live-line="1"]');b.focus();b.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
+    append('2');stroke('Tab');await until(()=>stage===1&&field()?.value==='B2');
+    stroke('z',{ctrlKey:true});await until(()=>stage===2&&field()?.value==='* B2');
+    await verifySource('* A1\n* B2');
+    stroke('z',{ctrlKey:true});await verifySource('* A1\n* B');
+    stroke('z',{ctrlKey:true});await verifySource(initial);
+    stroke('y',{ctrlKey:true});await verifySource('* A1\n* B');
+    stroke('y',{ctrlKey:true});await verifySource('* A1\n* B2');
+    stroke('y',{ctrlKey:true});await until(()=>stage===3&&field()?.value==='B2');await verifySource('* A1\n** B2');
+    // The oldest text action falls off the existing 160-entry history limit.
+    // Restoring across a structural remount retains the exact same boundary.
+    retained=160;nestedSource='* A'+'x'.repeat(161)+'\n** B';stage=0;
+    await remount(initial);await until(()=>field());
+    const first=frame.contentDocument.querySelector('[data-live-line="0"]');first.focus();
+    first.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
+    for(let i=0;i<161;i++)append('x');
+    const second=frame.contentDocument.querySelector('[data-live-line="1"]');second.focus();
+    second.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
+    stroke('Tab');await until(()=>stage===1&&field()?.value==='B');
+    stroke('z',{ctrlKey:true});await until(()=>stage===2&&field()?.value==='* B');
+    for(let i=0;i<160;i++)stroke('z',{ctrlKey:true});
+    await verifySource('* Ax\n* B');
+    for(let i=0;i<160;i++)stroke('y',{ctrlKey:true});
+    await verifySource('* A'+'x'.repeat(161)+'\n* B');
+    stroke('y',{ctrlKey:true});await until(()=>stage===3&&field()?.value==='B');await verifySource(nestedSource);
     document.querySelector('output').textContent='PASS';
 }catch(e){document.querySelector('output').textContent='FAIL: '+e.message;}
 </script></body></html>

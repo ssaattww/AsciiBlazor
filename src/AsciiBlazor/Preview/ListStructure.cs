@@ -4,7 +4,7 @@ namespace AsciiBlazor.Preview;
 
 internal sealed record ListFocus(int Line, int Offset, bool SelectAll = false);
 internal sealed record ListStructureResult(string Source, ListFocus Focus, ListItemShape[] Expected);
-internal sealed record ListItemShape(int Line, int? ParentLine, int RootLine, string Marker, string Prefix, string Text, bool HasContinuation);
+internal sealed record ListItemShape(int Line, int? ParentLine, int RootLine, string Marker, string Prefix, string Text, bool HasContinuation, int? OwnerLine);
 
 // Parser-issued slots identify the list grammar; this class owns all physical source changes.
 internal static class ListStructure
@@ -68,6 +68,8 @@ internal static class ListStructure
         {
             // A change of marker family starts its own numbering depth. The
             // parser still verifies every descendant and its continuation owner.
+            if (subtree.Any(i => i.HasContinuation && slots.First(s => s.Line == i.Line).ListAttachedThrough is null))
+                throw Invalid("継続ブロックの範囲を特定できません。");
             var shifted = new HashSet<int>();
             foreach (var entry in subtree)
             {
@@ -185,7 +187,8 @@ internal static class ListStructure
         {
             Line = lineMap[i.Line],
             RootLine = lineMap[i.RootLine],
-            ParentLine = i.ParentLine is { } p ? lineMap[p] : null
+            ParentLine = i.ParentLine is { } p ? lineMap[p] : null,
+            OwnerLine = i.OwnerLine is { } o ? lineMap[o] : null
         }).OrderBy(i => i.Line).ToArray();
         var edited = bom + string.Concat(rows.Select(r => r.Text + r.Ending));
         return new(edited, new(lineMap[focusId], focusOffset, selectAll), expected);
@@ -219,7 +222,7 @@ internal static class ListStructure
         foreach (var s in slots)
             if (s.ListPrefix is { } prefix && s.ListMarker is { Length: > 0 } marker &&
                 marker.All(c => c == marker[0]) && marker[0] is '*' or '.' && s.ListRootLine is { } root)
-                yield return new(s.Line, s.ListParentLine, root, marker, prefix, s.Original, s.ListHasContinuation);
+                yield return new(s.Line, s.ListParentLine, root, marker, prefix, s.Original, s.ListHasContinuation, s.ListOwnerLine);
     }
 
     private static InvalidDataException Invalid(string message) => new(message);

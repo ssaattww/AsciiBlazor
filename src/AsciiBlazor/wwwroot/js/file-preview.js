@@ -157,6 +157,7 @@ export async function prepareDocument(source, visual = false, live = false, imag
     const quotes = quoteSlots.bind(clean);
     return {
         editable: (syntax = false) => editableDocument(clean, css, policy, mapping, syntax),
+        listItems: () => mapping.listItems(),
         imageTargets: () => images.map(image => image.target),
         quoteTargets: () => quotes.requests,
         codeListings(quoteResults, quoteHints=[]) {
@@ -224,7 +225,7 @@ export async function verifyVisual(source, edits, previous) {
 // Source-only parser metadata for C# structural edits. No file or quote provider is called.
 export async function listStructureSlots(source) {
     const doc=await prepareDocument(source,true,true);
-    return doc.editable(true).slots.filter(slot=>slot.listPrefix);
+    return doc.listItems().sort((a,b)=>a.line-b.line);
 }
 
 // The local syntax editor owns one table, not a pair of loose delimiters that

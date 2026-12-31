@@ -40,7 +40,8 @@ export function visualMapping(source, live = false, quoteLine = ()=>undefined) {
     const lines = source.split(/\r\n|\r|\n/);
     const structure = { headerLine: null, bodyStartLine: 0, empty: source.trim() === '' };
     const key = 'data-ab-' + crypto.randomUUID();
-    const slots = new Map(), anchors = new Map(), anchorNodes = new Map();
+    const slots = new Map(), anchors = new Map(), anchorNodes = new Map(), listItems = [];
+    let completeListStructure = true;
     const anchorKey=key+'-block';
     const allowed = /^[\p{L}\p{N}（「『(][\p{L}\p{M}\p{N} （）「」『』()、。！？・，．,.!?]*$/u;
     function local(node) {
@@ -155,20 +156,26 @@ export function visualMapping(source, live = false, quoteLine = ()=>undefined) {
             if (!live || !localList(n)) return html;
             const tpl=document.createElement('template');tpl.innerHTML=html;
             const list=tpl.content.firstElementChild?.querySelector(':scope > ol, :scope > ul'), parsed=n.getItems();
-            if (!list || list.children.length!==parsed.length) return html;
+            const aligned=!!list&&list.children.length===parsed.length;
             // Keep the original split/join interaction only for a whole plain top-level list.
-            const simple=local(n) && !n.hasTitle() && !n.hasOption('checklist') &&
+            const simple=aligned && local(n) && !n.hasTitle() && !n.hasOption('checklist') &&
                 parsed.every((it,i)=>!it.hasBlocks() && !it.sourceLocation?.file &&
                     ['*','.'].includes(it.marker) && oneText(list.children[i].firstElementChild) &&
                     list.children[i].firstElementChild.textContent===it.text &&
                     lines[it.sourceLocation?.lineno-1]?.match(/^(?:\*|\.) +/u)?.[0]+it.text===lines[it.sourceLocation?.lineno-1]);
             parsed.forEach((it,i)=>{
-                const line=it.sourceLocation?.lineno-1, raw=lines[line], label=list.children[i].firstElementChild;
-                if (!raw || !it.marker || it.sourceLocation?.file || label?.tagName!=='P')return;
+                const line=it.sourceLocation?.lineno-1, raw=lines[line], label=aligned?list.children[i].firstElementChild:null;
+                if (!raw || !it.marker || it.sourceLocation?.file){completeListStructure=false;return;}
                 const m=raw.match(/^(\s*)(\S+)([ \t]+)(?:\[([xX *])\]([ \t]+))?/u);
-                if (!m || m[2]!==it.marker)return;
+                if (!m || m[2]!==it.marker||!/^([*]+|[.]+)$/.test(it.marker)){completeListStructure=false;return;}
                 const authored=raw.slice(m[0].length);
-                if(authored!==it.text&&!(authored==='{empty}'&&it.text===''))return;
+                // Formatted text is still a physical label, even without an editor.
+                // A multiline or transformed label cannot establish its complete extent.
+                const substitutions=it.subs;
+                let rawLabel;
+                // Asciidoctor ListItem#getText returns its raw value while substitutions are disabled.
+                try{it.subs=[];rawLabel=it.getText();}finally{it.subs=substitutions;}
+                if(authored!==rawLabel&&!(authored==='{empty}'&&rawLabel===''))completeListStructure=false;
                 let root=n;
                 while(root.parent?.context==='list_item'&&['ulist','olist'].includes(root.parent.parent?.context))root=root.parent.parent;
                 const attachments=it.getBlocks().filter(child=>!['ulist','olist'].includes(child.context));
@@ -183,8 +190,12 @@ export function visualMapping(source, live = false, quoteLine = ()=>undefined) {
                     through=first+child.lines.length-1;return true;
                 });
                 const structure={listPrefix:m[0],listMarker:it.marker,listRootLine:root.sourceLocation?.lineno-1,
-                    listParentLine:n.parent?.context==='list_item'?n.parent.sourceLocation?.lineno-1:null,
+                    listParentLine:n.parent?.context==='list_item'&&['ulist','olist'].includes(n.parent.parent?.context)?n.parent.sourceLocation?.lineno-1:null,
+                    listOwnerLine:root.parent?.context==='list_item'?root.parent.sourceLocation?.lineno-1:null,
                     listHasContinuation:attachments.length>0,listAttachedThrough:attachments.length&&proven?through:null};
+                listItems.push({line,prefix:'',original:authored,...structure});
+                if(!label||label.tagName!=='P')return;
+                if(authored!==it.text&&!(authored==='{empty}'&&it.text===''))return;
                 if (simple)label.setAttribute(key,register({line,prefix:m[0],original:it.text,kind:'item',part:0,offset:0,tableContext:context,...structure}));
                 else listLabel(label,line,1,m[0].length,authored,m[4]?(it.hasAttribute('checked')?'✓ ':'❏ '):'',structure);
             });
@@ -326,6 +337,11 @@ export function visualMapping(source, live = false, quoteLine = ()=>undefined) {
     const codeLanguages=new WeakMap();
     return {
         converter: MappedHtml, structure,
+        listItems(){
+            if(!completeListStructure||new Set(listItems.map(item=>item.line)).size!==listItems.length)
+                throw Error('リストの原文と全項目の対応を特定できません。');
+            return listItems;
+        },
         rememberCode(node,language){ codeLanguages.set(node,language); },
         rememberImage(node,target){resolvedImages.set(node,target);},
         remember(input, output) {
@@ -480,8 +496,8 @@ export function mountVisual(frame, html, dotnet, generation) {
             }
             if (e.data === 'save-document') { dotnet.invokeMethodAsync('SaveLiveDocument', generation).catch(() => {}); return; }
             if(e.data?.type==='list-structure'){
-                const {line,part,action,start,end,relativeLine,blockRaw}=e.data;
-                dotnet.invokeMethodAsync('EditLiveList',generation,line,part,action,start,end,relativeLine,blockRaw)
+                const {line,part,action,start,end,relativeLine,blockRaw,beforeFrame}=e.data;
+                dotnet.invokeMethodAsync('EditLiveList',generation,line,part,action,start,end,relativeLine,blockRaw,beforeFrame)
                     .then(ok=>{if(ok!==true)port1.postMessage('resume');}).catch(()=>port1.postMessage('resume'));
                 return;
             }
@@ -513,7 +529,7 @@ export function mountVisual(frame, html, dotnet, generation) {
             });
         },
         insertElement(kind) { return ready.then(()=>port1.postMessage({type:'insert-element',kind})); },
-        focusListItem(focus,redo=null) { return ready.then(()=>port1.postMessage({type:'focus-list-item',focus,redo})); },
+        focusListItem(focus,redo=null,beforeFrame=null) { return ready.then(()=>port1.postMessage({type:'focus-list-item',focus,redo,beforeFrame})); },
         resume() { port1.postMessage('resume'); },
         close() {
             window.removeEventListener('message', connect);

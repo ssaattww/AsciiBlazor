@@ -243,7 +243,7 @@ try {
     Require(enter.Source == "\uFEFF* A\r\n** B\n*** C\r\n** {empty}\r\n** D\n* E" && enter.Focus == new ListFocus(3, 0, true),
         "Enter inserts after the existing subtree, not before its children.");
     const string mixed = "\uFEFF* A\r\n* B\n. C\r\n.. D\n+\r\nKept paragraph\n* E";
-    VisualSlot[] tree = [Item(0,null,"*","A"),Item(1,null,"*","B"),Item(2,1,".","C"),Item(3,2,"..","D",continuation:true),Item(6,null,"*","E")];
+    VisualSlot[] tree = [Item(0,null,"*","A"),Item(1,null,"*","B"),Item(2,1,".","C"),Item(3,2,"..","D",continuation:true) with { ListAttachedThrough = 5 },Item(6,null,"*","E")];
     var deeper = ListStructure.Apply(mixed, tree, 1, "indent", 1, 1);
     var nestedTree = tree.ToArray();
     nestedTree[1] = Item(1,0,"**","B");
@@ -252,6 +252,19 @@ try {
     Require(!ListStructure.Verify(deeper, [..nestedTree[..3],Item(3,2,"..","D"),nestedTree[4]]), "Lost continuation ownership was not detected.");
     var shallower = ListStructure.Apply(deeper.Source, nestedTree, 1, "outdent", 1, 1);
     Require(shallower.Source == mixed && ListStructure.Verify(shallower, tree), "Shift+Tab restores the exact mixed list bytes.");
+    const string formatted = "* A\n* Before\n** *bold*\n* C";
+    VisualSlot[] formattedTree = [Item(0,null,"*","A"),Item(1,null,"*","Before"),Item(2,1,"**","*bold*"),Item(3,null,"*","C")];
+    var indented = ListStructure.Apply(formatted, formattedTree, 1, "indent", 2, 2);
+    Require(indented.Source == "* A\n** Before\n*** *bold*\n* C" && ListStructure.Verify(indented,[formattedTree[0],Item(1,0,"**","Before"),Item(2,1,"***","*bold*"),formattedTree[3]]), "Formatted descendant stays under its actual owner.");
+    Require(!ListStructure.Verify(indented,[formattedTree[0],Item(1,0,"**","Before"),Item(2,0,"**","*bold*"),formattedTree[3]]), "Changed parent of noneditable formatted descendant was accepted.");
+    var split = ListStructure.Apply(formatted, formattedTree, 1, "enter", 2, 2);
+    Require(split.Source == "* A\n* Be\n** *bold*\n* fore\n* C" && ListStructure.Verify(split,[formattedTree[0],Item(1,null,"*","Be"),formattedTree[2],Item(3,null,"*","fore"),Item(4,null,"*","C")]), "Enter preserves formatted child under the first item.");
+    const string owned = "Term:: Detail\n* A\n* B";
+    var ownA = Item(1,null,"*","A") with { ListRootLine=1, ListOwnerLine=0 };
+    var ownB = Item(2,null,"*","B") with { ListRootLine=1, ListOwnerLine=0 };
+    var ownIndent = ListStructure.Apply(owned,[ownA,ownB],2,"indent",1,1);
+    Require(ListStructure.Verify(ownIndent,[ownA,ownB with { ListParentLine=1,ListMarker="**",ListPrefix="** " }]),"An ordered or unordered sublist of a description item has an external owner.");
+    Require(!ListStructure.Verify(ownIndent,[ownA,ownB with { ListParentLine=1,ListMarker="**",ListPrefix="** ",ListOwnerLine=null }]),"Detached description owner accepted.");
     const string attached = "\uFEFF* Start\r\n+\nKept\r\nsecond line\n* Neighbor";
     var attachment = Item(0,null,"*","Start",continuation:true) with { ListAttachedThrough = 3 };
     var continuation = ListStructure.Apply(attached, [attachment,Item(4,null,"*","Neighbor")], 0, "enter", 2, 2);

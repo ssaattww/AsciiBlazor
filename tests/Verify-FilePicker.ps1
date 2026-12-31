@@ -1197,6 +1197,51 @@ try {
     Use-FilePicker $attachedPath
     Select-LiveLine '項目本文 5 行目 1 番目' 'art' -RenderedText
 
+    # Two edits before a structural command remain two separate undo steps.
+    $separatePath=Join-Path $fixtures.FullName 'list-history-separate.adoc'
+    $separateSource="* A`r`n* B"
+    [IO.File]::WriteAllText($separatePath,$separateSource,$withBom)
+    Use-FilePicker $separatePath
+    Select-LiveLine '項目 1 行目' '* A'
+    Send-OwnedMenuKey '{END}1'
+    Select-LiveLine '項目 2 行目' '* B'
+    Send-OwnedMenuKey '{END}2{TAB}'
+    $null=Wait-Until -Description 'Two edits before nesting' -Condition {
+        (Read-ListEditor '項目本文 2 行目 1 番目') -ceq 'B2'
+    }
+    Send-OwnedMenuKey '^z'
+    $null=Wait-Until -Description 'Undo nesting retains both separate edits' -Condition {
+        (Read-ListEditor '項目 2 行目') -ceq '* B2'
+    }
+    Send-OwnedMenuKey '^z'
+    $null=Wait-Until -Description 'Undo second text edit' -Condition {
+        (Read-ListEditor '項目 2 行目') -ceq '* B'
+    }
+    Send-OwnedMenuKey '^z'
+    $null=Wait-Until -Description 'Undo first text edit' -Condition {
+        (Read-ListEditor '項目 1 行目') -ceq '* A'
+    }
+    Send-OwnedMenuKey '^y'
+    $null=Wait-Until -Description 'Redo first text edit' -Condition {
+        (Read-ListEditor '項目 1 行目') -ceq '* A1'
+    }
+    Send-OwnedMenuKey '^y'
+    $null=Wait-Until -Description 'Redo second text edit' -Condition {
+        (Read-ListEditor '項目 2 行目') -ceq '* B2'
+    }
+    Send-OwnedMenuKey '^y'
+    $null=Wait-Until -Description 'Redo nesting after both edits' -Condition {
+        (Read-ListEditor '項目本文 2 行目 1 番目') -ceq 'B2'
+    }
+    Open-MenuCommand 'ファイル' '文書を保存'
+    $separateExpected="* A1`r`n** B2"
+    $null=Wait-Until -Description 'Separate edits and nesting save exact bytes' -Condition {
+        [Convert]::ToBase64String([IO.File]::ReadAllBytes($separatePath)) -ceq
+            [Convert]::ToBase64String([byte[]]($withBom.GetPreamble()+$withBom.GetBytes($separateExpected)))
+    }
+    Use-FilePicker $separatePath
+    Select-LiveLine '項目本文 2 行目 1 番目' 'B2' -RenderedText
+
     # A structural remount must hand the following character edit back to the editor.
     $mixedPath=Join-Path $fixtures.FullName 'mixed-list-history.adoc'
     [IO.File]::WriteAllText($mixedPath,$structureSource,$withBom)

@@ -1,13 +1,15 @@
 <!doctype html>
 <html lang="ja"><meta charset="utf-8"><title>通常の文書として開く要素見本</title>
 <body><output>RUNNING</output><script type="module">
-import { prepareDocument, verifyVisual } from '../src/AsciiBlazor/wwwroot/js/file-preview.js';
+import { prepareDocument, verifyVisual, listStructureSlots } from '../src/AsciiBlazor/wwwroot/js/file-preview.js';
 import {mountVisual} from '../src/AsciiBlazor/wwwroot/js/visual-document.js';
 const out=document.querySelector('output');
 try{
     const dir='../samples/element-catalog/';
     const read=async file=>{const response=await fetch(dir+file);if(!response.ok&&response.status!==0)throw Error(file);return response.text()};
     const source=await read('element-catalog.adoc');
+    const catalogItems=await listStructureSlots(source),continued=catalogItems.find(i=>i.line===77);
+    if(!continued||continued.listParentLine!==null||continued.listOwnerLine!==75)throw Error('説明リスト内の継続付き項目の所有範囲');
     const doc=await prepareDocument(source,true,true);
     const images=doc.imageTargets();
     if(images.join('|')!=='assets/window.svg|assets/window.svg')throw Error('画像の参照先: '+images.join('|'));
@@ -108,12 +110,40 @@ try{
     if(markInput?.value!=='#一箇所だけ#'||markInput.selectionStart!==2||markInput.readOnly)
         throw Error('カタログの目印から指定文字を直接編集できない: '+JSON.stringify([markInput?.value,markInput?.selectionStart]));
     markInput.setRangeText('追',2,2,'end');markInput.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText',data:'追'}));
+    const bold=paragraph.querySelector('strong');
+    bold.scrollIntoView({block:'center'});
+    const boldCaret=d.createRange();boldCaret.setStart(bold.firstChild,1);boldCaret.collapse(true);
+    const boldBox=boldCaret.getBoundingClientRect();
+    bold.dispatchEvent(new MouseEvent('click',{bubbles:true,clientX:boldBox.x+.1,clientY:boldBox.y+boldBox.height/2}));
+    await new Promise(r=>setTimeout(r,350));
+    const boldInput=paragraph.querySelector('textarea');
+    if(boldInput?.value!=='*太字*'||boldInput.selectionStart!==2||
+        ![...paragraph.querySelectorAll('mark')].some(el=>el.textContent==='一追箇所だけ'))throw Error('別の書式へ移動すると変更した目印が生の構文に戻る');
     const markEdits=await readEdits();
     const expectedMark=lines.slice(38,41).join('\n').replace('#一箇所だけ#','#一追箇所だけ#');
     if(markEdits.length!==1||markEdits[0].line!==38||markEdits[0].text!==expectedMark)
         throw Error('別の装飾や段落が変更された: '+JSON.stringify(markEdits));
     key(d.activeElement,'z',{ctrlKey:true});
     if((await readEdits()).length)throw Error('目印の編集を取り消せない');
+    key(d.activeElement,'y',{ctrlKey:true});
+    const redone=await readEdits();
+    if(redone.length!==1||redone[0].text!==expectedMark)throw Error('目印のやり直しで原文が異なる');
+    key(d.activeElement,'z',{ctrlKey:true});
+    if((await readEdits()).length)throw Error('目印のやり直し後の取消に失敗');
+    // Changing the marker itself requires the parent parser, not the optimistic
+    // reuse of the original mark node. The next editor must survive that response.
+    {
+        d.querySelector('[data-live-line="0"]').focus();await Promise.resolve();
+        const p=d.querySelector('[data-live-line="38"]'), oldMark=[...p.querySelectorAll('mark')].find(n=>n.textContent==='一箇所だけ');
+        oldMark.click();
+        const input=p.querySelector('textarea');input.value='_一箇所だけ_';input.dispatchEvent(new InputEvent('input',{bubbles:true}));
+        const next=p.querySelector('strong');next.click();
+        for(let i=0;i<200&&!Array.from(p.querySelectorAll('em')).some(e=>e.textContent==='一箇所だけ');i++)await new Promise(r=>setTimeout(r,10));
+        if(!Array.from(p.querySelectorAll('em')).some(e=>e.textContent==='一箇所だけ')||p.querySelector('textarea')?.value!=='*太字*')
+            throw Error('書式を変更したときの正規再描画または次の入力が失われた');
+        const values=await readEdits();if(values.length!==1||values[0].text!==lines.slice(38,41).join('\n').replace('#一箇所だけ#','_一箇所だけ_'))throw Error('書式変更の原文が異なる');
+        key(d.activeElement,'z',{ctrlKey:true});if((await readEdits()).length)throw Error('書式変更のUndo');
+    }
     // Undo returns the caret to the block. Move to another block to view it again.
     d.querySelector('[data-live-line="0"]').focus();await Promise.resolve();
     for(const [selector,label,raw] of [['strong','太字','*太字*'],['em','斜体','_斜体_'],['code','等幅','`等幅`'],

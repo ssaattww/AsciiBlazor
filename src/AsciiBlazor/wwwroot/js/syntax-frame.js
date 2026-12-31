@@ -191,7 +191,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
             const contentStart=raw;
             if(![...n.childNodes].every(walk))return false;
             if(!consume(marker))return false;
-            if(n===target&&marker)candidate={start,end:raw,marker:role?'.'+role:marker,opening:attribute+marker,closing:marker,contentStart};
+            if((n===target||start===target)&&marker)candidate={node:n,start,end:raw,marker:role?'.'+role:marker,opening:attribute+marker,closing:marker,contentStart};
             return true;
         }
         return [...b.el.childNodes].every(walk)&&raw===b.raw.length?{positions,candidate}:null;
@@ -439,7 +439,20 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
         const anchor=selection&&!selection.isCollapsed ? point(selection.anchorNode,selection.anchorOffset) : null;
         const focus=anchor ? point(selection.focusNode,selection.focusOffset) : null;
         active=null; off();
-        if(keepTable&&inline)inline.holder.replaceWith(input.value===initial?inline.node:document.createTextNode(input.value));
+        if(keepTable&&inline){
+            const node=inline.node, value=input.value;
+            if(value===initial)inline.holder.replaceWith(node);
+            else {
+                // A plain text change inside an unchanged, parser-proven wrapper
+                // can update that node immediately without moving the clicked sibling.
+                const body=inline.marker&&value.startsWith(inline.opening)&&value.endsWith(inline.closing)
+                    ?value.slice(inline.opening.length,value.length-inline.closing.length):null;
+                if(body!==null&&body.length&&/^[\p{L}\p{M}\p{N} ]+$/u.test(body)&&node.childNodes.length===1&&node.firstChild.nodeType===Node.TEXT_NODE){
+                    const updated=node.cloneNode(false);updated.textContent=body;inline.holder.replaceWith(updated);
+                }else inline.holder.replaceWith(document.createTextNode(value));
+                notify(block);
+            }
+        }
         else if(keepTable&&cellStart!==undefined){const cell=input.closest('td,th');input.replaceWith(document.createTextNode(input.value));if(cell)cell.setAttribute('aria-label',cellName(cell,input.value));}else paint(block);
         // An empty, newly split paragraph is only a caret position until the user types.
         if ((!block.raw || block.raw===block.placeholder) && block.group.blocks.length>1) {
@@ -501,21 +514,21 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
     }
     // A structural undo replaces the frame. Preserve its remaining text redo steps
     // as data only; group references belong exclusively to this instance of the frame.
-    function exportRedo(){
-        return redo.map(({changes,index,caret})=>({index,caret,changes:changes.map(({g,before,after})=>({
+    function exportSteps(steps){
+        return steps.map(({changes,index,caret})=>({index,caret,changes:changes.map(({g,before,after})=>({
             group:groups.indexOf(g),before:before.states,after:after.states
         }))}));
     }
-    function restoreRedo(steps){
+    function restoreSteps(target,steps){
         const snapshot=states=>Object.assign(states.map(s=>s.raw),{states});
-        for(const {changes,index,caret} of steps||[])redo.push({index,caret,changes:changes.map(c=>({
+        for(const {changes,index,caret} of steps||[])target.push({index,caret,changes:changes.map(c=>({
             g:groups[c.group],before:snapshot(c.before),after:snapshot(c.after)
         }))});
     }
     function history(reverse) {
         const from=reverse?redo:undo,to=reverse?undo:redo,step=from.pop();
         if (!step){
-            if(port&&!listPending){listPending=true;document.body.inert=true;port.postMessage({type:'list-history',reverse,redo:reverse?null:exportRedo(),branchChanged:localBranchChanged});}
+            if(port&&!listPending){listPending=true;document.body.inert=true;port.postMessage({type:'list-history',reverse,redo:reverse?null:exportSteps(redo),branchChanged:localBranchChanged});}
             return;
         }
         if(active){const b=active.block;active=null;off();paint(b);}
@@ -661,8 +674,12 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
             relativeLine=blocks.slice(0,i).reduce((n,b)=>n+b.raw.split('\n').length+1,0);
         }
         listRequestFocus=focus;
+        const beforeFrame={undo:exportSteps(undo),current:groups.flatMap((g,i)=>{
+            const state=g.blocks.map(blockState);
+            return state.length===1&&state[0].raw===g.original&&!state[0].tableExpected?[]:[{group:i,state}];
+        }),focus:{group:groups.indexOf(g),index:g.blocks.indexOf(b),offset:input.selectionStart}};
         event.preventDefault();listPending=true;document.body.inert=true;
-        port.postMessage({type:'list-structure',line:g.line,part:g.part,action,start,end,relativeLine,blockRaw:literal?'':b.raw});
+        port.postMessage({type:'list-structure',line:g.line,part:g.part,action,start,end,relativeLine,blockRaw:literal?'':b.raw,beforeFrame});
         return true;
     }
     function edit(b,offset,imageIndex=null) {
@@ -1034,7 +1051,16 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
             }
             if(data?.type==='insert-element'){insertAtCaret(data.kind);return;}
             if(data?.type==='focus-list-item'){
-                if(data.redo)restoreRedo(data.redo);
+                if(data.redo)restoreSteps(redo,data.redo);
+                if(data.beforeFrame){
+                    const prior=data.beforeFrame;
+                    restoreSteps(undo,prior.undo);
+                    for(const {group,state} of prior.current)rebuild(groups[group],Object.assign(state.map(s=>s.raw),{states:state}));
+                    layoutLists();
+                    const b=groups[prior.focus.group]?.blocks[prior.focus.index];
+                    if(b){b.el.scrollIntoView({block:'nearest'});edit(b,prior.focus.offset);}
+                    dirty();return;
+                }
                 const f=data.focus, g=groups.find(g=>g.line===f.line&&(g.listPrefix||g.kind==='paragraph'&&g.original==='{empty}'));
                 const b=g?.blocks[0];if(!b)return;
                 const prefix=g.kind==='item'?g.listPrefix.length:0;
@@ -1053,6 +1079,19 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
                 if(b && b.revision===data.revision && item.raw===b.raw){
                     pending.delete(b.id);b.rendered=b.raw;b.html=data.html;
                     if(active?.block!==b && b.el.isConnected)paint(b);
+                    else if(active?.inline?.marker&&!composing&&!helper&&active.block===b&&document.activeElement===active.input){
+                        // Apply the parser's result without ending the new inline edit.
+                        const projected={...b,el:document.createElement('div')};
+                        paintContent(projected);
+                        const selected=inlineProjection(projected,active.inline.start)?.candidate;
+                        if(selected?.end===active.inline.start+active.input.value.length){
+                            const {input,inline}=active,at=input.selectionStart,end=input.selectionEnd,direction=input.selectionDirection;
+                            inline.node=selected.node;
+                            selected.node.replaceWith(inline.holder);
+                            b.el.replaceChildren(...projected.el.childNodes);
+                            input.focus({preventScroll:true});input.setSelectionRange(at,end,direction);
+                        }
+                    }
                 }
                 return;
             }

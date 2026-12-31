@@ -6,13 +6,13 @@ namespace AsciiBlazor.Components.Pages;
 
 public partial class FilePreview
 {
-    private sealed record ListHistoryStep(string Before, string After, ListFocus BeforeFocus, ListFocus AfterFocus, JsonElement? AfterRedo = null);
+    private sealed record ListHistoryStep(string Before, string After, ListFocus BeforeFocus, ListFocus AfterFocus, string BeforeFrameSource, JsonElement BeforeFrame, JsonElement? AfterRedo = null);
     private readonly Stack<ListHistoryStep> listUndo = new(), listRedo = new();
     private ListFocus? pendingListFocus;
-    private JsonElement? pendingTextRedo;
+    private JsonElement? pendingTextRedo, pendingBeforeFrame;
 
     [JSInvokable]
-    public async Task<bool> EditLiveList(int session, int line, int part, string action, int start, int end, int relativeLine, string blockRaw)
+    public async Task<bool> EditLiveList(int session, int line, int part, string action, int start, int end, int relativeLine, string blockRaw, JsonElement beforeFrame)
     {
         var accepted = false;
         await InvokeAsync(async () =>
@@ -47,9 +47,13 @@ public partial class FilePreview
                 if (!ListStructure.Verify(changed, proof))
                     throw new InvalidDataException("変更すると別の項目の階層が変わります。元の内容を保持しました。");
                 await RemountListAsync(changed.Source, changed.Focus);
-                if (beforeVisual != before)
-                    listUndo.Push(new(beforeVisual, before, new(line, start), new(rebased, start)));
-                listUndo.Push(new(before, changed.Source, new(rebased, start), changed.Focus));
+                if (listUndo.Count >= 160)
+                {
+                    var recent = listUndo.Take(159).Reverse().ToArray();
+                    listUndo.Clear();
+                    foreach (var prior in recent) listUndo.Push(prior);
+                }
+                listUndo.Push(new(before, changed.Source, new(rebased, start), changed.Focus, beforeVisual, beforeFrame));
                 listRedo.Clear();
                 accepted = true;
             }
@@ -81,8 +85,10 @@ public partial class FilePreview
             try
             {
                 if (buffer.Current != (reverse ? step.Before : step.After)) return;
-                await RemountListAsync(reverse ? step.After : step.Before, reverse ? step.AfterFocus : step.BeforeFocus);
+                await RemountListAsync(reverse ? step.After : step.BeforeFrameSource, reverse ? step.AfterFocus : step.BeforeFocus);
                 pendingTextRedo = reverse ? step.AfterRedo : null;
+                pendingBeforeFrame = reverse ? null : step.BeforeFrame;
+                if (!reverse) buffer.AcceptVisual(step.Before);
                 from.Pop();
                 to.Push(step with { AfterRedo = reverse ? null : textRedo });
                 accepted = true;
