@@ -48,6 +48,25 @@ export function visualMapping(source, live = false) {
             if (!['section', 'preamble'].includes(p.context)) return false;
         return true;
     }
+    // Only local list ancestry can authorize editing the enclosing physical file.
+    function localList(node) {
+        for (let n=node; n && !local(n); n=n.parent) {
+            if (n.sourceLocation?.file || n.document.isNested() ||
+                !['ulist','olist','dlist','list_item','paragraph'].includes(n.context)) return false;
+            if (!n.parent) return false;
+        }
+        return true;
+    }
+    function oneText(node) {
+        return node?.childNodes.length===1 && node.firstChild.nodeType===Node.TEXT_NODE;
+    }
+    // Preserve the renderer's <dt>, <em>, <p> and checkbox glyph around the editable span.
+    function listLabel(target,line,part,offset,original,lead='') {
+        if (!oneText(target) || !original || target.textContent!==lead+original ||
+            lines[line]?.slice(offset,offset+original.length)!==original) return false;
+        target.setAttribute(key,register({line,part,offset,original,prefix:'',kind:'list-text',lead}));
+        return true;
+    }
     function register(slot) {
         const id = slots.size;
         slots.set(id, slot);
@@ -97,18 +116,48 @@ export function visualMapping(source, live = false) {
         async convert_ulist(n) { return this.mapItems(n,await super.convert_ulist(n)); }
         async convert_olist(n) { return this.mapItems(n,await super.convert_olist(n)); }
         mapItems(n,html) {
-            if (!live || !local(n) || n.hasTitle() || n.hasOption('checklist')) return html;
+            if (!live || !localList(n)) return html;
             const tpl=document.createElement('template');tpl.innerHTML=html;
-            const list=tpl.content.querySelector('ol,ul'), parsed=n.getItems();
+            const list=tpl.content.firstElementChild?.querySelector(':scope > ol, :scope > ul'), parsed=n.getItems();
             if (!list || list.children.length!==parsed.length) return html;
-            for (let i=0;i<parsed.length;i++) {
-                const item=parsed[i], line=item.sourceLocation?.lineno-1;
-                const raw=lines[line], prefix=raw?.match(/^(?:\*|\.) +/u)?.[0];
-                const target=list.children[i].firstElementChild;
-                if (!prefix || !target || target.tagName!=='P' || item.hasBlocks() || item.sourceLocation?.file) return html;
-                const original=raw.slice(prefix.length);
-                if (target.textContent!==original || target.childNodes.length!==1 || target.firstChild.nodeType!==Node.TEXT_NODE) return html;
-                target.setAttribute(key,register({line,prefix,original,kind:'item',part:0,offset:0}));
+            // Keep the original split/join interaction only for a whole plain top-level list.
+            const simple=local(n) && !n.hasTitle() && !n.hasOption('checklist') &&
+                parsed.every((it,i)=>!it.hasBlocks() && !it.sourceLocation?.file &&
+                    ['*','.'].includes(it.marker) && oneText(list.children[i].firstElementChild) &&
+                    list.children[i].firstElementChild.textContent===it.text &&
+                    lines[it.sourceLocation?.lineno-1]?.match(/^(?:\*|\.) +/u)?.[0]+it.text===lines[it.sourceLocation?.lineno-1]);
+            parsed.forEach((it,i)=>{
+                const line=it.sourceLocation?.lineno-1, raw=lines[line], label=list.children[i].firstElementChild;
+                if (!raw || !it.marker || it.sourceLocation?.file || label?.tagName!=='P')return;
+                const m=raw.match(/^(\s*)(\S+)([ \t]+)(?:\[([xX *])\]([ \t]+))?/u);
+                if (!m || m[2]!==it.marker || raw.slice(m[0].length)!==it.text)return;
+                if (simple)label.setAttribute(key,register({line,prefix:m[0],original:it.text,kind:'item',part:0,offset:0}));
+                else listLabel(label,line,1,m[0].length,it.text,m[4]?(it.hasAttribute('checked')?'✓ ':'❏ '):'');
+            });
+            return tpl.innerHTML;
+        }
+        async convert_dlist(n) {
+            const html=await super.convert_dlist(n);
+            if (!live || !localList(n) || n.style==='horizontal') return html;
+            const tpl=document.createElement('template');tpl.innerHTML=html;
+            const qanda=n.style==='qanda';
+            const root=tpl.content.firstElementChild?.querySelector(qanda?':scope > ol':':scope > dl');
+            if (!root)return html;
+            const entries=n.getItems();
+            let index=0;
+            for(const [terms,dd] of entries){
+                const row=root.children[index];
+                const term=qanda?row?.querySelector(':scope > p > em'):row;
+                const desc=qanda?row?.children[terms.length]:root.children[index+terms.length]?.querySelector(':scope > p');
+                index+=qanda?1:terms.length+(dd?1:0);
+                if(terms.length!==1 || !dd || !oneText(term) || !oneText(desc))continue;
+                const dt=terms[0], line=dt.sourceLocation?.lineno-1, raw=lines[line];
+                if(!raw || dt.sourceLocation?.file || dd.sourceLocation?.file || dd.sourceLocation?.lineno!==line+1 ||
+                    !dt.text || !dd.text || term.textContent!==dt.text || desc.textContent!==dd.text ||
+                    !raw.startsWith(dt.text) || !raw.endsWith(dd.text))continue;
+                const offset=raw.length-dd.text.length;
+                if(!/^(?::{2,4}|;;)[ \t]+$/.test(raw.slice(dt.text.length,offset)))continue;
+                listLabel(term,line,1,0,dt.text);listLabel(desc,line,2,offset,dd.text);
             }
             return tpl.innerHTML;
         }
@@ -169,6 +218,11 @@ export function visualMapping(source, live = false) {
         }
         async convert_paragraph(n) {
             const html = await super.convert_paragraph(n);
+            if(live && n.parent?.context==='list_item' && localList(n) && n.lines?.length===1){
+                const line=n.sourceLocation?.lineno-1;
+                const tpl=document.createElement('template');tpl.innerHTML=html;
+                if(lines[line]===n.lines[0] && listLabel(tpl.content.querySelector('p'),line,1,0,lines[line]))return tpl.innerHTML;
+            }
             return n.lines?.length === 1 && !n.hasTitle()
                 ? mark(html, /<p\b/, n.sourceLocation?.lineno - 1, false, n) : html;
         }
@@ -184,6 +238,7 @@ export function visualMapping(source, live = false) {
             if (!input.hasAttribute(key)) return;
             const slot = slots.get(Number(input.getAttribute(key)));
             if(live && (slot?.kind==='image'||slot?.kind==='range'))nodes.set(output,slot);
+            else if(live && slot?.kind==='list-text' && oneText(input) && input.textContent===slot.lead+slot.original)nodes.set(output,slot);
             else if(live && slot?.localText)nodes.set(output,slot);
             else if (slot && input.childNodes.length === 1 && input.firstChild.nodeType === Node.TEXT_NODE &&
                 input.textContent === slot.original) nodes.set(output, slot);
@@ -201,6 +256,14 @@ export function visualMapping(source, live = false) {
                 if(nodes.has(original))editableNodes.set(clone,nodes.get(original));
                 if(resolvedImages.has(original))clone.dataset.editImageTarget=resolvedImages.get(original);
                 if(anchorNodes.has(original))editableAnchors.set(clone,anchorNodes.get(original));
+            }
+            // Add an editor only to the live clone; exported markup and native <dt>/<em>
+            // retain their original structure, and a checkbox stays outside the input.
+            for (const [node,slot] of [...editableNodes]) {
+                if(slot.kind!=='list-text')continue;
+                const span=document.createElement('span');span.textContent=slot.original;
+                node.replaceChildren(slot.lead,span);
+                editableNodes.delete(node);editableNodes.set(span,slot);
             }
             const used = new Set(), duplicate = new Set(), result = [];
             for (const { line, part } of editableNodes.values()) {
