@@ -1,4 +1,5 @@
 using AsciiBlazor.Preview;
+using System.Text.Json;
 using Microsoft.AspNetCore.Components;
 using Microsoft.JSInterop;
 
@@ -43,6 +44,34 @@ public partial class FilePreview : IAsyncDisposable
     [JSInvokable]
     public string? ColorLiveCode(int session, CodeListing listing, bool hasFailedQuote = false) =>
         session == visualSession && syntaxMode && visual is not null ? CodeColoring.Paint(listing, hasFailedQuote ? [] : Highlighters) : null;
+
+    /// <summary>編集中の文書全体を現在の原文から組み立て、図の順番と画像容量を再計算します。</summary>
+    [JSInvokable]
+    public async Task<object?> LocateLiveDiagrams(int session, JsonElement changes, DiagramRendering.LiveSite[] sites)
+    {
+        if (session != visualSession || !syntaxMode || visual is not { } view || buffer is null ||
+            sites.Length > 1024) return null;
+        try
+        {
+            var edits = changes.Deserialize<VisualTextEdit[]>(JsonSerializerOptions.Web) ?? [];
+            var (source, locations) = DiagramRendering.Place(visualSource, view, edits, sites);
+            await using var module = await JS.InvokeAsync<IJSObjectReference>("import", "./js/file-preview.js");
+            await using var document = await module.InvokeAsync<IJSObjectReference>("prepareDocument", source.TrimStart('\uFEFF'));
+            var inputs = await document.InvokeAsync<DiagramRendering.Input[]>("diagramInputs");
+            if (session != visualSession || !ReferenceEquals(view, visual)) return null;
+            var results = DiagramRendering.Render(inputs, DiagramRenderers);
+            var byLine = inputs.Select((input, i) => (input, i)).Where(x => x.input.Line is not null)
+                .GroupBy(x => x.input.Line!.Value).Where(g => g.Count() == 1).ToDictionary(g => g.Key, g => g.Single());
+            var seen = new HashSet<int>();
+            return sites.Select((site, i) =>
+            {
+                if (locations[i] is { } line && seen.Add(line) && byLine.TryGetValue(line, out var item))
+                    return new { site.Id, site.Index, Text = inputs[item.i].Text, Value = results[item.i] };
+                return new { site.Id, site.Index, Text = site.BlockRaw, Value = "作図の位置を確認してください。" };
+            }).ToArray();
+        }
+        catch (Exception ex) when (ex is not (OutOfMemoryException or AccessViolationException)) { return null; }
+    }
 
     private long quoteRevision;
     public sealed record LiveQuoteEdit(int Line, QuoteRequest? Request);

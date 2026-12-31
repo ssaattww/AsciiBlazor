@@ -240,6 +240,30 @@ Windows 配布物では、実行ファイルと同じ場所の `plugins/enabled.
 
 `plugins/enabled.txt` の `AsciiBlazor.SyntaxHighlighting` で言語色分けを有効にする。独立した配布物は `AsciiBlazor.SyntaxHighlighting.zip`。TextMateSharp 3.0.2 と同版の Grammars を使い、文法や字句解析はライブラリに任せる。依存DLLと通知文は `plugins/AsciiBlazor.SyntaxHighlighting/` に配置する。他の言語は、同じDLL登録口から `ICodeHighlighter` を登録して拡張できる。プラグインが返すのは文字の位置・長さ・分類で、本体が元コードをエスケープして色を適用する。
 
+### テキスト作図：Mermaid フローチャート
+
+文書に `[mermaid]` を付けた区切りブロックを書く。たとえば次の文書を開くと「受付」から「確認」へ矢印を引いた図が現れる。直接編集では図をクリックしてその場所で原文を書き換え、編集を終えると図に戻る。保存するのは作図の原文で、HTML 出力には閲覧用の静止画像を埋め込む。
+
+```asciidoc
+[mermaid]
+----
+flowchart LR
+  A[受付] --> B[確認]
+----
+```
+
+対象はノード・矢印・分岐を含むフローチャート（`flowchart` / `graph`、方向 TD/TB/BT/LR/RL）。`[source,mermaid]` は構文例を読めるコードのままにする。作図 DLL が無効・未導入のときや、入力が対象外・構文エラー・上限超過のときは、その位置に理由と作図原文を表示する。文書の他の画像・引用・編集は引き続き使える。
+
+図はプラグインが端末内で生成し、表示と HTML 出力には外部参照のない画像だけを渡す。図が指定するファイル・URL の読み込み、スクリプトやクリック動作は対象外。初期段階では図ごとに16,384文字・100行・1行512文字・100要素、描画処理の協調的な期限1秒を上限とする。文書全体で16図・SVG合計4 MiBまで。直接編集を終えた時点でもその文書の順番と合計容量に基づいて再計算する。図は文書の送信やビューワー側のプラグイン導入なしで共有できる。
+
+| 作図方法 | 導入・実行条件 | 採否 |
+| --- | --- | --- |
+| [Mermaider 0.20.2](https://www.nuget.org/packages/Mermaider/0.20.2) | MIT。C# の解析・配置・SVG 出力を DLL に同梱。net10.0 の依存は Sugiyama と Microsoft.Extensions.ObjectPool。 | 採用。既存の .NET プラグイン登録口で、Java・JavaScript 実行環境を追加せずフローチャートを表示できる。 |
+| [Mermaid.js](https://mermaid.js.org/config/usage.html) | MIT。同梱 JS でローカル作図が可能。WebView 側の実行・設定・出力の制限が必要。 | 本家との構文差が問題になった段階で比較する。 |
+| [PlantUML](https://plantuml.com/download) | 配布ライセンスは選ぶ JAR により異なる。ローカルの Java 実行系、図種によっては Graphviz を使う。[SANDBOX](https://plantuml.com/security) でファイル・URL 参照を制限できる。 | 別構文なので後続候補。Mermaid 利用のために追加ランタイムを要求しない。 |
+
+有効一覧 `plugins/enabled.txt` に `AsciiBlazor.Diagrams` を設定する。独立配布物 `AsciiBlazor.Diagrams.zip` のDLL、同名依存フォルダ（Mermaider 0.20.2、Sugiyama 0.20.2、Microsoft.Extensions.ObjectPool 11.0.1、通知文）を配置し、再起動する。
+
 ## HTML 出力
 
 「ファイル → HTML として保存」で、表示中の本文・抽出済みの引用範囲・画像・スタイルを1個の HTML に保存する。保存後は元文書や GitHub に接続せずブラウザで開ける。表示できなかった参照はプレビューと同じ案内を残す。
@@ -257,7 +281,7 @@ Windows 配布物では、実行ファイルと同じ場所の `plugins/enabled.
 
 ## 後続機能
 
-- Mermaid や PlantUML などのテキスト作図。
+- PlantUML など、フローチャート以外のテキスト作図。
 - Asciidoctor.js 相当の C#・Blazor への移植。
 - PDF 出力や他 OS への展開は必要に応じて検討する。
 

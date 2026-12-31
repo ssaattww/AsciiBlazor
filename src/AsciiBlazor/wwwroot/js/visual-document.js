@@ -261,7 +261,7 @@ export function visualMapping(source, live = false, quoteLine = ()=>undefined, u
         }
         async convert_listing(n) {
             const html=await super.convert_listing(n);
-            const line=live&&n.lines?.length===1?quoteLine(n.lines[0]):undefined;
+            const line=live&&n.style!=='mermaid'&&n.lines?.length===1?quoteLine(n.lines[0]):undefined;
             if(line!==undefined && /^include::[^\n]+\[.*\]$/.test(lines[line]||'')&&
                 lines[line-1]==='----'&&lines[line+1]==='----'){
                 // Bind the read-only excerpt to the local directive only. Never
@@ -271,6 +271,12 @@ export function visualMapping(source, live = false, quoteLine = ()=>undefined, u
             }
             if(!live || !local(n))return html;
             const open=n.sourceLocation?.lineno-1;
+            if(n.style==='mermaid'){
+                const end=lines.indexOf('----',open+1);
+                if(lines[open-1]!=='[mermaid]'||lines[open]!=='----'||end<=open)return html;
+                const id=register({line:open-1,count:end-open+2,part:0,offset:0,prefix:'',original:lines.slice(open-1,end+1).join('\n'),kind:'range'});
+                return html.replace(/^<div\b/,m=>m+' '+key+'="'+id+'"');
+            }
             if(lines[open]!=='----')return html;
             const end=lines.indexOf('----',open+1);
             if(end<=open+1)return html;
@@ -344,7 +350,7 @@ export function visualMapping(source, live = false, quoteLine = ()=>undefined, u
         }
     }
     const nodes = new Map(), resolvedImages = new WeakMap();
-    const codeLanguages=new WeakMap();
+    const codeLanguages=new WeakMap(),diagramLines=new WeakMap();
     return {
         converter: MappedHtml, structure,
         listItems(){
@@ -360,6 +366,7 @@ export function visualMapping(source, live = false, quoteLine = ()=>undefined, u
             return all;
         },
         rememberCode(node,language){ codeLanguages.set(node,language); },
+        rememberDiagram(node,line){if(line!==null)diagramLines.set(node,line);},
         rememberImage(node,target){resolvedImages.set(node,target);},
         remember(input, output) {
             if(input.hasAttribute(anchorKey)){
@@ -387,6 +394,7 @@ export function visualMapping(source, live = false, quoteLine = ()=>undefined, u
                 const original=originalWalker.currentNode, clone=cloneWalker.nextNode();
                 if(nodes.has(original))editableNodes.set(clone,nodes.get(original));
                 if(codeLanguages.has(original))clone.dataset.codeFormat=JSON.stringify(codeLanguages.get(original));
+                if(diagramLines.has(original))clone.dataset.diagramLine=String(diagramLines.get(original));
                 if(resolvedImages.has(original))clone.dataset.editImageTarget=resolvedImages.get(original);
                 if(anchorNodes.has(original))editableAnchors.set(clone,anchorNodes.get(original));
             }
@@ -488,7 +496,7 @@ export function mountVisual(frame, html, dotnet, generation) {
     if (existing?.generation === generation) return existing.controller;
     existing?.controller.close();
     const { port1, port2 } = new MessageChannel();
-    let latestQuoteRevision=0;
+    let latestQuoteRevision=0,latestDiagramRevision=0;
     const ready = new Promise((resolve) => {
         port1.onmessage = e => {
             if (e.data?.type === 'color-code') {
@@ -525,6 +533,15 @@ export function mountVisual(frame, html, dotnet, generation) {
                 }).catch(()=>{});
                 return;
             }
+            if(e.data?.type==='refresh-diagrams'){
+                const {revision,edits,sites}=e.data;
+                if(!Number.isSafeInteger(revision)||revision<=latestDiagramRevision)return;
+                latestDiagramRevision=revision;
+                dotnet.invokeMethodAsync('LocateLiveDiagrams',generation,edits,sites).then(drawn=>{
+                    if(revision===latestDiagramRevision)port1.postMessage({type:'diagram-images',revision,drawn:drawn??[]});
+                }).catch(()=>{if(revision===latestDiagramRevision)port1.postMessage({type:'diagram-images',revision,drawn:[]});});
+                return;
+            }
             if (e.data?.type === 'render-block') {
                 const {id,revision,raw}=e.data;
                 if (typeof raw!=='string' || !Number.isSafeInteger(id) || !Number.isSafeInteger(revision)) return;
@@ -535,6 +552,7 @@ export function mountVisual(frame, html, dotnet, generation) {
                     const excerpts=[],hints=[];
                     const colors=await Promise.all(prepared.codeListings(excerpts,hints).map(listing=>
                         dotnet.invokeMethodAsync('ColorLiveCode',generation,listing,listing.hasFailedQuote).catch(()=>null)));
+                    // Diagram images are resolved together from the entire edited document.
                     const parsed=new DOMParser().parseFromString(await prepared.render(images,excerpts,true,colors),'text/html');
                     if(e.data.tableExpected&&!tableMatches(parsed,e.data.tableExpected)){
                         port1.postMessage({type:'table-invalid',id,revision});return;

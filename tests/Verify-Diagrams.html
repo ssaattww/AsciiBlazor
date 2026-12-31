@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="ja"><meta charset="utf-8"><title>テキスト作図</title>
+<output>RUNNING</output>
+<script type="module">
+import {prepareDocument} from './PreviewFixture.js';
+import {mountVisual} from '../src/AsciiBlazor/wwwroot/js/visual-document.js';
+const output=document.querySelector('output');
+try {
+    const {source,result}=await (await fetch('../artifacts/verification/diagram-result.json')).json();
+    const block=raw=>'[mermaid]\n----\n'+raw+'\n----';
+    const refused='flowchart LR\ninclude::https://example.invalid/diagram.txt[]';
+    const text=['= 作図',block(source),'[source,mermaid]\n----\n'+source+'\n----',block(refused),'[source]\n----\ninclude::local.cs[]\n----'].join('\n\n');
+    const doc=await prepareDocument(text,true,true);
+    const inputs=doc.diagramInputs(), quotes=doc.quoteTargets();
+    if(inputs.length!==2||inputs[0].text!==source||inputs[1].text!==refused||quotes.length!==1||quotes[0].target!=='local.cs')throw Error('図とコード引用の区別');
+    const parse=html=>new DOMParser().parseFromString(html,'text/html');
+    const exports=parse(await doc.render([],['// LOCAL'],false,[],[result,'構文を確認してください。']));
+    const img=exports.querySelector('img');
+    if(!img||img.alt!=='Mermaid フローチャート'||exports.querySelectorAll('img').length!==1||!img.src.startsWith('data:image/svg+xml;base64,'))throw Error('静止画像の出力');
+    const displayed=new Image();displayed.src=img.src;await displayed.decode();
+    if(displayed.naturalWidth<=0||displayed.naturalHeight<=0||exports.querySelector('script,svg,a,iframe')||!exports.querySelector('meta[http-equiv]').content.includes("default-src 'none'"))throw Error('静止画像とHTML境界');
+    if(!exports.body.textContent.includes(source)||!exports.body.textContent.includes(refused)||!exports.body.textContent.includes('// LOCAL'))throw Error('原文と通常引用の保持');
+    const visual=doc.editable(true);
+    if(!visual.slots.some(slot=>slot.kind==='range'&&slot.original===block(source)))throw Error('作図全体の直接編集範囲');
+    const many=await prepareDocument(block('flowchart LR\n'+'include::unused.txt[]\n'.repeat(65))+'\n\n[source]\n----\ninclude::legitimate.cs[lines=1]\n----');
+    if(many.quoteTargets().length!==1||many.quoteTargets()[0].target!=='legitimate.cs')throw Error('図の参照は通常引用の件数を消費しない');
+    const disabled=await prepareDocument(block(source));
+    const fallback=parse(await disabled.render([],[],false,[],['作図プラグインを有効にしてください。']));
+    if(fallback.querySelector('img')||!fallback.body.textContent.includes(source)||!fallback.body.textContent.includes('作図プラグインを有効にしてください。'))throw Error('無効時の原文');
+    // The managed host separately proves whole-source placement and limits;
+    // verify frame refreshes use that batch result even for identical drawings.
+    const repeated=await prepareDocument(Array.from({length:17},()=>block(source)).join('\n\n'),true,true);
+    const warning='作図数が上限（16件）を超えています。';
+    await repeated.render([],[],false,[],[...Array(16).fill(result),warning]);
+    const frame=document.createElement('iframe');frame.width='800';frame.height='500';
+    frame.sandbox.add('allow-scripts','allow-same-origin');frame.allow='focus-without-user-activation *';document.body.append(frame);
+    let batches=0;
+    const control=mountVisual(frame,repeated.editable(true).html,{invokeMethodAsync:async(method,generation,edits,sites)=>{
+        if(method==='LocateLiveDiagrams'){
+            batches++;
+            const removed=edits.some(e=>e.line===0&&e.text==='Removed.');
+            return sites.map(site=>({id:site.id,index:site.index,text:site.blockRaw,value:removed||site.line!==16*(block(source).split('\n').length+1)?result:warning}));
+        }
+        if(method==='RenderLiveDiagrams')throw Error('fragment drawing bypassed whole-document limit');
+        return [];
+    }},1);
+    const until=async f=>{for(let i=0;i<300;i++){if(f())return;await new Promise(r=>setTimeout(r,20));}throw Error('live diagram update timed out');};
+    await control.read();control.resume();
+    await until(()=>!frame.contentDocument.body.inert&&batches>0);
+    const d=frame.contentDocument, images=()=>d.querySelectorAll('img[alt="Mermaid フローチャート"]'), last=d.querySelectorAll('[data-diagram-line]')[16].closest('.live-block');
+    const key=(element,k,options={})=>element.dispatchEvent(new KeyboardEvent('keydown',{key:k,bubbles:true,cancelable:true,...options}));
+    function edit(target,value){
+        target.focus();key(target,'Enter');const field=target.querySelector('textarea');
+        if(!field)throw Error('diagram raw editing is unavailable');
+        field.value=value;field.dispatchEvent(new InputEvent('input',{bubbles:true}));field.blur();
+    }
+    edit(last,block(source.replace('受付','申請')));
+    await until(()=>images().length===16&&d.body.innerText.includes('申請')&&d.body.innerText.includes(warning));
+    const first=images()[0].closest('.live-block');
+    edit(first,'Removed.');
+    await until(()=>images().length===16&&!d.body.innerText.includes(warning));
+    control.close();frame.remove();
+    output.textContent='PASS';
+}catch(e){output.textContent='FAIL: '+e.message;}
+</script>

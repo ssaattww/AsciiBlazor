@@ -6,6 +6,7 @@
 @inject IJSRuntime JS
 @inject IReadOnlyList<QuotePlugin> Plugins
 @inject IReadOnlyList<ICodeHighlighter> Highlighters
+@inject IReadOnlyList<IDiagramRenderer> DiagramRenderers
 @inject DocumentCloseGuard CloseGuard
 @inject StartupDocument Startup
 
@@ -463,7 +464,8 @@ else if (preview is not null)
         var quoteHints = excerpts.Select(excerpt => excerpt.Succeeded ? excerpt.Extension ?? "" : null).ToArray();
         var listingColors = (await document.InvokeAsync<CodeColoring.RenderInput[]>("codeListings", quoteResults, quoteHints))
             .Select(input => input.Paint(Highlighters)).ToArray();
-        var html = await document.InvokeAsync<string>("render", results, quoteResults, false, listingColors);
+        var diagrams = DiagramRendering.Render(await document.InvokeAsync<DiagramRendering.Input[]>("diagramInputs"), DiagramRenderers);
+        var html = await document.InvokeAsync<string>("render", results, quoteResults, false, listingColors, diagrams);
         var view = visualEditing ? await document.InvokeAsync<VisualDocument>("editable", syntax) : null;
         if (syntax && view is not null) view.QuoteReads = new(filePath, providers, [.. entries]);
         return (html, addition is null ? null : quoteResults[^1], requests.Length, quotes.RequiresExportWarning, view);

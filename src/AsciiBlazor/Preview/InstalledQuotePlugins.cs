@@ -12,6 +12,7 @@ internal static class InstalledQuotePlugins
         var modules = new List<(string Id, ServiceDescriptor[] Services)>();
         services.AddSingleton<IReadOnlyList<QuotePlugin>>(provider => Resolve<QuotePlugin>(provider, modules));
         services.AddSingleton<IReadOnlyList<ICodeHighlighter>>(provider => Resolve<ICodeHighlighter>(provider, modules));
+        services.AddSingleton<IReadOnlyList<IDiagramRenderer>>(provider => Resolve<IDiagramRenderer>(provider, modules));
         var directory = Path.Combine(installDirectory, "plugins");
         var manifest = Path.Combine(directory, "enabled.txt");
         string[] entries;
@@ -44,7 +45,7 @@ internal static class InstalledQuotePlugins
                 // Publish registrations only after the entire module initializes.
                 IServiceCollection staged = new ServiceCollection();
                 module.Register(staged);
-                static bool IsExtension(ServiceDescriptor d) => d.ServiceType == typeof(QuotePlugin) || d.ServiceType == typeof(ICodeHighlighter);
+                static bool IsExtension(ServiceDescriptor d) => d.ServiceType == typeof(QuotePlugin) || d.ServiceType == typeof(ICodeHighlighter) || d.ServiceType == typeof(IDiagramRenderer);
                 var quotes = staged.Where(IsExtension).ToArray();
                 if (quotes.Length == 0 || quotes.Any(service => service.IsKeyedService || service.Lifetime != ServiceLifetime.Singleton))
                     throw new InvalidOperationException("Invalid quote registration.");
@@ -89,7 +90,7 @@ internal static class InstalledQuotePlugins
         {
             // Contracts and host services are shared, private DLLs stay with the module.
             if(name.Name is not { } id || id==typeof(IQuotePluginModule).Assembly.GetName().Name ||
-                id.StartsWith("Microsoft.Extensions.",StringComparison.Ordinal) || id.IndexOfAny(Path.GetInvalidFileNameChars())>=0)
+                (id.StartsWith("Microsoft.Extensions.",StringComparison.Ordinal) && id != "Microsoft.Extensions.ObjectPool") || id.IndexOfAny(Path.GetInvalidFileNameChars())>=0)
                 return null;
             var candidate=Path.Combine(directory,id+".dll");
             return File.Exists(candidate) && !IsLink(directory) && !IsLink(candidate) &&

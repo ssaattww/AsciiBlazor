@@ -33,7 +33,7 @@ export async function canDisplayImage(data) {
     } catch { return false; }
 }
 
-function copyStructure(input, output, images, mapping, code) {
+function copyStructure(input, output, images, mapping, code, diagrams) {
     for (const node of input.childNodes) {
         if (node.nodeType === Node.TEXT_NODE) {
             output.append(document.createTextNode(node.data));
@@ -53,7 +53,7 @@ function copyStructure(input, output, images, mapping, code) {
                 placeholder.textContent = '［' + alt + ': 文書内の画像数が上限（128件）を超えています。］';
             }
         } else if (tag === 'a') {
-            copyStructure(node, output, images, mapping, code);
+            copyStructure(node, output, images, mapping, code, diagrams);
             output.append(document.createTextNode('［参照先の読み込みは後続対応］'));
         } else if (elements.has(tag)) {
             const element = document.createElement(tag);
@@ -72,7 +72,8 @@ function copyStructure(input, output, images, mapping, code) {
                 if (["1", "a", "A", "i", "I"].includes(node.type)) element.type = node.type;
                 if (node.reversed) element.reversed = true;
             }
-            copyStructure(node, element, images, mapping, code);
+            copyStructure(node, element, images, mapping, code, diagrams);
+            if(node.hasAttribute(diagrams.key)) diagrams.set(element,diagrams.inputs[Number(node.getAttribute(diagrams.key))]);
             mapping?.remember(node, element);
             output.append(element);
         } else {
@@ -137,23 +138,41 @@ export async function prepareDocument(source, visual = false, live = false, imag
     const quoteSlots = createQuoteSlots();
     const mapping = visual ? visualMapping(source, live, quoteSlots.localLine, units) : null;
     // Keep parser metadata separate from document markup. Only the active converter can issue a key.
-    const key='data-src-'+crypto.randomUUID(), formats=[];
+    const key='data-src-'+crypto.randomUUID(), formats=[], diagramKey=key+'-diagram', inputs=[];
+    const lines=source.replaceAll('\r\n','\n').replaceAll('\r','\n').split('\n');
     class ListingMetadata extends (mapping?.converter ?? Html5Converter) {
         async convert_listing(node) {
             const html=await super.convert_listing(node);
+            if(node.style==='mermaid'){
+                const open=(node.sourceLocation?.lineno??0)-1;
+                const fence=lines[open]??'', close=/^-{4,}$/.test(fence)?lines.indexOf(fence,open+1):-1;
+                const local=!node.sourceLocation?.file && close>open;
+                const supported=local && lines[open-1]==='[mermaid]' && fence==='----';
+                const text=local?lines.slice(open+1,close).join('\n'):'';
+                const id=inputs.push({text,supported,line:local?open-1:null})-1;
+                const tpl=document.createElement('template');tpl.innerHTML=html;
+                const root=tpl.content.firstElementChild, pre=root?.querySelector('pre');
+                if(!root||!pre)return html;
+                // Replace the include placeholders before binding quote requests.
+                // Diagrams never resolve a quoted file or URL as drawing input.
+                pre.textContent=local?text:'[mermaid]';
+                root.setAttribute(diagramKey,String(id));
+                return tpl.innerHTML;
+            }
             if(node.style!=='source') return html;
             const id=formats.push({language:node.getAttribute('language')??null,highlight:node.getAttribute('highlight')??null,start:node.getAttribute('start')??null})-1;
             return html.replace(/<pre\b([^>]*)><code\b/,m=>m+' '+key+'="'+id+'"');
         }
     }
-    const html = await convert(source, { converter: ListingMetadata, ...(mapping && { sourcemap: true }), extension_registry: quoteSlots.registry, safe: 'secure', standalone: false, attributes: { ...fragmentAttributes(source,context), showtitle: '', ...(imagesDir && {imagesdir:imagesDir}) } });
+    const html = await convert(source, { converter: ListingMetadata, sourcemap: true, extension_registry: quoteSlots.registry, safe: 'secure', standalone: false, attributes: { ...fragmentAttributes(source,context), showtitle: '', ...(imagesDir && {imagesdir:imagesDir}) } });
     // template は非活性。取得したノードをライブ文書へ移さず、許可した要素を新規作成する。
     const input = document.createElement('template');
     input.innerHTML = html;
     const clean = document.createElement('div');
     const images = [];
     const code = Object.assign(new Map(), {key,formats});
-    copyStructure(input.content, clean, images, mapping, code);
+    const diagrams=Object.assign(new Map(),{key:diagramKey,inputs});
+    copyStructure(input.content, clean, images, mapping, code, diagrams);
     const quotes = quoteSlots.bind(clean);
     return {
         editable: (syntax = false) => ({ ...editableDocument(clean, css, policy, mapping, syntax), quoteLines:quotes.lines }),
@@ -161,11 +180,12 @@ export async function prepareDocument(source, visual = false, live = false, imag
         listTagSites: changed => mapping.listTagSites(changed),
         imageTargets: () => images.map(image => image.target),
         quoteTargets: () => quotes.requests,
+        diagramInputs: () => [...diagrams.values()],
         codeListings(quoteResults, quoteHints=[]) {
             quotes.fill(quoteResults);
             return Array.from(code, ([node, format]) => ({ text:node.textContent, ...format, ...quotes.codeHint(node, quoteHints) }));
         },
-        async render(results, quoteResults = [], editFragment = false, colored = []) {
+        async render(results, quoteResults = [], editFragment = false, colored = [], drawn = []) {
             quotes.fill(quoteResults);
             for (const [index, image] of images.entries()) {
                 const value = results[index];
@@ -192,6 +212,27 @@ export async function prepareDocument(source, visual = false, live = false, imag
                 // Preserve AsciiDoc callouts and other authored inline structure.
                 if(typeof html==='string')applyCodeColors(node,html);
                 if(typeof html==='string'||format.highlight)mapping?.rememberCode(node,format);
+            }
+            let diagramIndex=0;
+            for(const [node,input] of diagrams){
+                const value=drawn[diagramIndex++], pre=node.querySelector('pre');
+                if(!pre)continue;
+                const holder=document.createElement('div');holder.className='diagram-preview';
+                pre.replaceWith(holder);holder.append(pre);
+                mapping?.rememberDiagram(holder,input.line);
+                if(editFragment && input.line!==null)holder.dataset.diagramLine=String(input.line);
+                if(localImageData.test(value)){
+                    try{
+                        const image=await decodeImage(value);
+                        if(image.naturalWidth>0 && image.naturalHeight>0){
+                            image.alt='Mermaid フローチャート';
+                            pre.replaceWith(image);continue;
+                        }
+                    }catch{}
+                }
+                const notice=document.createElement('p');
+                notice.textContent=localImageData.test(value)?'作図画像を表示できません。':value||(editFragment?'作図を更新中…':'作図プラグインを有効にしてください。');
+                pre.before(notice);
             }
             let body=clean.innerHTML;
             if(editFragment){
