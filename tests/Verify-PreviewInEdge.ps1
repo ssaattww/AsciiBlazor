@@ -4,7 +4,7 @@ $edge = Join-Path ${env:ProgramFiles(x86)} 'Microsoft/Edge/Application/msedge.ex
 
 # The browser is launched in a unique profile and only its own DevTools port is used.
 # Poll the actual output element rather than racing --dump-dom against module evaluation.
-$fixtures = @('Verify-FilePreview.html', 'Verify-ElementCatalog.html', 'Verify-VisualEditing.html', 'Verify-ElementSyntax.html', 'Verify-TableEditing.html', 'Verify-LocalImages.html', 'Verify-Quotes.html')
+$fixtures = @('Verify-FilePreview.html', 'Verify-ElementCatalog.html', 'Verify-VisualEditing.html', 'Verify-ElementSyntax.html', 'Verify-TableEditing.html', 'Verify-LocalImages.html', 'Verify-Quotes.html','Verify-CodeColors.html')
 if ($ExportedHtml) { $fixtures += $ExportedHtml }
 foreach ($fixture in $fixtures) {
     $profile = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString('N'))
@@ -20,6 +20,7 @@ foreach ($fixture in $fixtures) {
   const imgs = [...document.images], code = [...document.querySelectorAll('pre code')].map(c => c.textContent);
   if (document.querySelector('h1')?.textContent !== '書き出しの確認' || !document.body.textContent.includes('保存した本文。')) return 'FAIL: title or paragraph (h1=' + JSON.stringify(document.querySelector('h1')?.textContent) + ', charset=' + document.characterSet + ')';
   if (code.length !== 3 || code[0] !== '// SINGLE-TAG-VISIBLE' || code[1] !== '起動基盤の段階では、ホーム画面と「AsciiBlazor について」を表示できます。') return 'FAIL: source ranges';
+  if (document.querySelector('pre code .code-mark .tok-comment')?.textContent !== '// SINGLE-TAG-VISIBLE') return 'FAIL: selected local excerpt has no line and lexical coloring';
   if (!code[2].includes('外部引用') || document.documentElement.outerHTML.includes('fixture_redaction_canary')) return 'FAIL: external diagnostic';
   if (imgs.length !== expected.length) return 'FAIL: image count';
   for (const [i,img] of imgs.entries()) {

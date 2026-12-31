@@ -39,10 +39,17 @@ export function createQuoteSlots() {
                 node.replaceWith(fragment);
             }
             return {
+                codeHint(node, hints) {
+                    const parts = slots.map(([text], i) => ({text, hint:hints[i]})).filter(part=>node.contains(part.text));
+                    const part = parts.length===1 ? parts[0] : null;
+                    const sole = part && [...node.childNodes].every(n => n === part.text || (n.nodeType === Node.TEXT_NODE && !n.data));
+                    return {quoteExtension:sole && part.hint ? part.hint : null, hasFailedQuote:parts.some(p=>p.hint==null)};
+                },
                 requests: slots.map(([, index]) => requests[index]),
                 fill(results) {
                     slots.forEach(([text, index], i) => {
-                        text.data = results[i] ?? ('［' + requests[index].target + ': 引用元を取得できません。］');
+                        const target=requests[index].target;
+                        text.data = results[i] ?? ('［' + (target.includes('://')?'外部引用':target) + ': 引用元を取得できません。］');
                     });
                 }
             };

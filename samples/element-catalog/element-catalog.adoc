@@ -172,8 +172,8 @@ var temperature = 8; // <1>
 ----
 <1> 朝の測定値です。
 
-.ローカル引用（該当範囲だけ）
-[source,csharp]
+.ローカル引用（タグ内の1行を強調。言語は引用元の拡張子から判定）
+[source,highlight=1]
 ----
 include::assets/Reading.cs[tag=sample]
 ----
@@ -285,3 +285,14 @@ video::assets/window.webm[width=160]
 
 [index]
 ==== 索引
+
+== コードの色と注目行
+
+[source,csharp,highlight="2,4..5"]
+----
+var city = "東京";
+// ここは注目する行
+
+var markup = "<駅>🚃";
+return city + markup;
+----

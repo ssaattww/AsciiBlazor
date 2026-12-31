@@ -25,7 +25,7 @@ public partial class FilePreview
         try
         {
             await File.WriteAllTextAsync(file, doc);
-            var page = new FilePreview { CloseGuard = new(), JS = js, Plugins = [new(github, typeof(QuotePluginOutlet))],
+            var page = new FilePreview { CloseGuard = new(), JS = js, Highlighters = [], Plugins = [new(github, typeof(QuotePluginOutlet))],
                 buffer = new(doc), path = file, editing = true };
             await page.ShowPreviewAsync();
             Require(page.preview == FixtureExcerpt && page.requiresExportWarning);
@@ -106,6 +106,7 @@ public partial class FilePreview
             {
                 "import" or "prepareDocument" => this,
                 "quoteTargets" => new QuoteRequest[] {new(FixtureTarget,"lines","1")},
+                "codeListings" => Array.Empty<CodeColoring.RenderInput>(),
                 "imageTargets" => Array.Empty<string>(),
                 "render" => html = ((List<string>)args![1]!)[0],
                 "editable" => new VisualDocument(html, [], null, null),

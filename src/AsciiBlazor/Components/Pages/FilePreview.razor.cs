@@ -39,6 +39,11 @@ public partial class FilePreview : IAsyncDisposable
         return session == visualSession ? result.ToArray() : [];
     }
 
+    /// <summary>編集中のコードだけを現在有効なプラグインで色分けします。</summary>
+    [JSInvokable]
+    public string? ColorLiveCode(int session, CodeListing listing, bool hasFailedQuote = false) =>
+        session == visualSession && syntaxMode && visual is not null ? CodeColoring.Paint(listing, hasFailedQuote ? [] : Highlighters) : null;
+
     private bool syntaxMode;
     private Task EnterVisualAsync() => SwitchVisualAsync(false);
     private Task EnterSyntaxAsync() => SwitchVisualAsync(true);
