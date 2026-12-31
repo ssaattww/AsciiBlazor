@@ -946,7 +946,13 @@ try {
         [Convert]::ToBase64String([byte[]]($withBom.GetPreamble()+$withBom.GetBytes($expected)))
     }
     Use-FilePicker $catalogEdit
-    Assert-PreviewText @('Catalog','Left','Right','Neighbor','セル1・1','セル2・2') @('LeftRight')
+    Assert-PreviewText @('Catalog','Left','Right','Neighbor') @('LeftRight')
+    foreach ($value in @('セル1・1','セル1・2','セル2・1','セル2・2')) {
+        $null = Wait-Until -Description "Reopened table cell: $value" -Condition {
+            Find-RevealedName $value ([System.Windows.Automation.ControlType]::DataItem) $true
+        }
+    }
+    Assert-PaintedImage 'Revised' 24 12
     Write-Host 'PASS: Windows app edited local image, inserted table at a caret, saved exact source and opened it again.'
 
     # A hidden attribute and duplicate comments are physical source in the same editor.

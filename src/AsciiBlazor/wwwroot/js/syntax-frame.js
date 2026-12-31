@@ -98,6 +98,69 @@ export function syntaxFrame({headerLine, empty}) {
         });
         input.focus();input.select();return true;
     }
+
+    const inlineMarkers={STRONG:'*',EM:'_',CODE:String.fromCharCode(96)};
+    // Prove the whole surrounding paragraph from its DOM, keeping element identity.
+    // Equal-looking repeated tokens are distinguished by position, never a text search.
+    function formattedToken(b,target){
+        if(!['heading','paragraph','item'].includes(b.group.kind)||!target)return null;
+        let raw=parts(b.raw)[1]||'', candidate;
+        function walk(n){
+            if(n.nodeType===Node.TEXT_NODE){raw+=n.data;return true;}
+            if(n.nodeType!==Node.ELEMENT_NODE)return false;
+            const marker=inlineMarkers[n.tagName]||'';
+            if(!marker&&!/^(?:P|DIV|SPAN|H[1-6])$/.test(n.tagName))return false;
+            const start=raw.length;raw+=marker;
+            if(![...n.childNodes].every(walk))return false;
+            raw+=marker;if(n===target&&marker)candidate={start,end:raw.length,marker};
+            return true;
+        }
+        return [...b.el.childNodes].every(walk)&&raw===b.raw?candidate:null;
+    }
+    function editInline(b,node,token,offset){
+        const {start,end,marker}=token, original=b.raw.slice(start,end);
+        const prefix=b.raw.slice(0,start),suffix=b.raw.slice(end);
+        finish(active?.block===b);
+        // finish can repaint the former editor; discard a now-detached target.
+        if(!node.isConnected){edit(b,null);return;}
+        const holder=document.createElement('span'), input=document.createElement('textarea');
+        holder.className='inline-raw';input.className='live-input';input.rows=1;input.spellcheck=false;
+        input.setAttribute('aria-label',marker?'文字装飾の AsciiDoc 構文':'画像の AsciiDoc 構文');input.value=original;
+        node.replaceWith(holder);holder.append(input);
+        active={block:b,input,initial:original,inline:{start,prefix,suffix,holder,marker}};
+        const width=()=>{input.style.width=(Math.min(72,Math.max(5,[...input.value].length+2)))+'ch';};
+        const update=()=>{const old=snapshot(b.group);b.raw=prefix+input.value+suffix;
+            if(!composing)record(b.group,old,snapshot(b.group),b.group.blocks.indexOf(b),start+input.selectionStart);width();dirty();};
+        let composition;
+        input.addEventListener('input',update);
+        input.addEventListener('compositionstart',()=>{composing=true;composition=snapshot(b.group);});
+        input.addEventListener('compositionend',()=>{composing=false;update();if(composition)record(b.group,composition,snapshot(b.group),b.group.blocks.indexOf(b),start);composition=null;finishUnfocused();});
+        input.addEventListener('blur',()=>queueMicrotask(finishUnfocused));
+        input.addEventListener('keydown',e=>{
+            if(composing||e.isComposing)return;
+            if(e.key==='ContextMenu'||e.shiftKey&&e.key==='F10'){e.preventDefault();showHelper();return;}
+            if(e.key==='Escape'){e.preventDefault();if(helper){off();input.focus();return;}setText(original,0);finish();b.el.focus();}
+            if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();finish();b.el.focus();}
+        });
+        if(!marker)imageFields(b,input,0,holder);
+        input.focus({preventScroll:true});const caret=Math.min(original.length,Math.max(0,(offset??start)-start));
+        input.setSelectionRange(caret,caret);width();
+    }
+    function inlineStyleMenu(b,input){
+        const part=active.inline, marker=part.marker;
+        const sel=document.createElement('select');helper=sel;sel.setAttribute('aria-label','文字の装飾');
+        for(const [m,n] of [['','通常'],['*','太字'],['_','斜体'],[String.fromCharCode(96),'等幅']])sel.add(new Option(n,m));
+        sel.value=marker;sel.size=4;part.holder.append(sel);sel.focus();
+        sel.addEventListener('change',()=>{
+            const value=input.value;
+            if(!value.startsWith(marker)||!value.endsWith(marker)||value.length<2*marker.length){off();input.focus();return;}
+            const inner=marker?value.slice(marker.length,-marker.length):value, next=sel.value;
+            setText(next+inner+next,next.length);part.marker=next;off();input.focus();
+        });
+        sel.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();off();input.focus();}});
+        sel.addEventListener('blur',()=>queueMicrotask(()=>{if(helper===sel){off();finishUnfocused();}}));
+    }
+
     function add(g,raw,at) {
         const el=document.createElement(g.literal&&g.kind!=='range'?'span':'div');
         el.className='live-block'; el.tabIndex=0;
@@ -110,7 +173,7 @@ export function syntaxFrame({headerLine, empty}) {
         else g.anchor.after(el);
         g.blocks.splice(at,0,b); paint(b);
         el.addEventListener('click',event=>{
-            if (helper?.contains(event.target) || active?.block===b && (active.cellStart===undefined || event.target===active.input)) return;
+            if(helper?.contains(event.target)||active?.block===b&&(active.inline?active.inline.holder.contains(event.target):active.cellStart===undefined||event.target===active.input))return;
             if (!getSelection().isCollapsed) return;
             if(editInsertedCell(b,event.target.closest('td,th')))return;
             const point=document.caretRangeFromPoint?.(event.clientX,event.clientY);
@@ -127,6 +190,12 @@ export function syntaxFrame({headerLine, empty}) {
                 return src===image.dataset.editImageTarget&&alt===image.alt;
             });
             const idx=candidates.length===1?candidates[0].i:null;
+            if(idx!==null&&!parsed[idx][0].startsWith('image::')){
+                const m=parsed[idx];editInline(b,image,{start:m.index,end:m.index+m[0].length,marker:null},m.index);return;
+            }
+            const styled=event.target.closest('strong,em,code'), tok=formattedToken(b,styled);
+            if(tok){editInline(b,styled,tok,offset);return;}
+            if(active?.inline&&active.block===b)finish();
             edit(b,idx!==null?parsed[idx].index:image?null:offset,idx);
         });
         el.addEventListener('keydown',event=>{
@@ -137,7 +206,7 @@ export function syntaxFrame({headerLine, empty}) {
             event.preventDefault();
             if (active?.block!==b) {
                 const p=document.caretRangeFromPoint?.(event.clientX,event.clientY);
-                edit(b,p&&el.contains(p.startContainer)?(point(p.startContainer,p.startOffset)?.pos||0):0);
+                edit(b,p&&el.contains(p.startContainer)?(point(p.startContainer,p.startOffset)?.pos??null):0);
             }
             showHelper();
         });
@@ -188,13 +257,15 @@ export function syntaxFrame({headerLine, empty}) {
     }
     function finish(keepTable=false) {
         if (!active) return;
-        const {block,input,cellStart}=active; if(cellStart===undefined)block.raw=input.value;
-        lastCaret={block,start:(cellStart||0)+input.selectionStart,end:(cellStart||0)+input.selectionEnd,needsPosition:input.readOnly};
+        const {block,input,cellStart,inline}=active;
+        if(cellStart===undefined&&!inline)block.raw=input.value;
+        lastCaret={block,start:(inline?.start??cellStart??0)+input.selectionStart,end:(inline?.start??cellStart??0)+input.selectionEnd,needsPosition:input.readOnly};
         const selection=getSelection();
         const anchor=selection&&!selection.isCollapsed ? point(selection.anchorNode,selection.anchorOffset) : null;
         const focus=anchor ? point(selection.focusNode,selection.focusOffset) : null;
         active=null; off();
-        if(keepTable&&cellStart!==undefined)input.replaceWith(document.createTextNode(input.value));else paint(block);
+        if(keepTable&&inline)inline.holder.replaceWith(document.createTextNode(input.value));
+        else if(keepTable&&cellStart!==undefined)input.replaceWith(document.createTextNode(input.value));else paint(block);
         // An empty, newly split paragraph is only a caret position until the user types.
         if ((!block.raw || block.raw===block.placeholder) && block.group.blocks.length>1) {
             block.group.blocks.splice(block.group.blocks.indexOf(block),1);block.el.remove();
@@ -314,8 +385,9 @@ export function syntaxFrame({headerLine, empty}) {
     function setText(value,start,end=start) {
         if(!active)return;
         const {block:b,input}=active, g=b.group, old=snapshot(g);
-        input.value=b.raw=value; input.setSelectionRange(start,end);
-        record(g,old,snapshot(g),g.blocks.indexOf(b),start);grow(input);dirty();
+        input.value=value;b.raw=active.inline?active.inline.prefix+value+active.inline.suffix:value;
+        input.setSelectionRange(start,end);
+        record(g,old,snapshot(g),g.blocks.indexOf(b),(active.inline?.start||0)+start);grow(input);dirty();
     }
     function grow(input){input.style.height='auto';input.style.height=input.scrollHeight+'px';}
     function edit(b,offset,imageIndex=null) {
@@ -401,7 +473,7 @@ export function syntaxFrame({headerLine, empty}) {
         input.focus({preventScroll:true});input.setSelectionRange(offset,offset);grow(input);
     }
     function imageMacros(raw){return [...raw.matchAll(/(?<![\\\w])image:{1,2}([^\s[\]]+)\[([^\]\n]*)\]/gu)];}
-    function imageFields(b,raw,index){
+    function imageFields(b,raw,index,owner=b.el){
         // Positional macros have an unambiguous round trip. Named/quoted attributes
         // remain available in the same inline source editor; never normalize or discard them.
         const parse=()=>{
@@ -433,7 +505,7 @@ export function syntaxFrame({headerLine, empty}) {
         sync();raw.oninput=sync;
         box.addEventListener('focusout',()=>queueMicrotask(finishUnfocused));
         box.addEventListener('keydown',e=>{if(e.key==='Escape'&&active?.block===b){e.preventDefault();setText(active.initial,0);finish();b.el.focus();}});
-        b.el.append(box);
+        owner.append(box);
     }
     function canTitle(b){return b.group.blocks[0]===b && (b.group.line===headerLine || (empty && b.group.tail) || (headerLine===null && b.group.line===0));}
     function changeKind(prefix){
@@ -444,7 +516,7 @@ export function syntaxFrame({headerLine, empty}) {
     }
     function insertAtCaret(kind) {
         if (!Object.hasOwn(insertions,kind) || composing) return;
-        if(active?.cellStart!==undefined)finish();
+        if(active?.cellStart!==undefined||active?.inline)finish();
         const position=active?{block:active.block,start:active.input.selectionStart,end:active.input.selectionEnd,needsPosition:active.input.readOnly}:lastCaret;
         let b=position?.block;
         if (!b || !b.el.isConnected) b=groups.at(-1)?.blocks.at(-1);
@@ -543,10 +615,11 @@ export function syntaxFrame({headerLine, empty}) {
         let {block:b,input}=active;
         if(active.cellStart!==undefined){finish();edit(b,0);input=active.input;}
         off();
+        if(active.inline&&active.inline.marker!==null){inlineStyleMenu(b,input);return;}
         const macros=[...input.value.matchAll(/(?<![\\\w])image:{1,2}[^\s[\]]+\[[^\]\n]*\]/gu)];
         const index=macros.findIndex(m=>m.index<=input.selectionStart&&input.selectionStart<=m.index+m[0].length);
         if(index>=0||b.group.kind==='image'){
-            imageFields(b,input,Math.max(0,index));
+            imageFields(b,input,Math.max(0,index),active.inline?.holder||b.el);
             const field=b.el.querySelector('.image-options input');
             if(field){field.focus();field.select();return;}
         }

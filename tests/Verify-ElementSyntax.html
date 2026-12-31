@@ -105,6 +105,7 @@ try {
         const x=await fixture(src,{'shown.svg':svg});
         const image=x.at(0).querySelector('img');check(image.alt==='Second'&&x.at(0).querySelectorAll('img').length===1,'missing-image fixture');
         image.click();const box=x.d.querySelector('.image-options');
+        check(x.input()?.value==='image:shown.svg[Second]'&&x.at(0).textContent.includes(' end.'),'inline macro replaced its paragraph');
         check(box?.querySelector('[aria-label=参照先]').value==='shown.svg','absent image shifted macro identity');
         const alt=box.querySelector('[aria-label=代替テキスト]');alt.value='Visible';alt.dispatchEvent(new Event('input',{bubbles:true}));
         check((await x.read())[0].text===src.replace('Second','Visible'),'edited wrong macro in mixed results');
@@ -127,6 +128,19 @@ try {
         x.key('z',{ctrlKey:true});x.input()?.blur();await wait(0);
         clickChar(3);check(x.input()?.readOnly,'uncertain caret was treated as literal source');
         await x.ctrl.insertElement('heading');check((await x.read()).length===0,'unresolved caret accepted top-menu insert');
+        x.ctrl.close();x.f.remove();
+    }
+    {
+        const source='Before *Same* and *Same* then _Italic_ and '+String.fromCharCode(96)+'Code'+String.fromCharCode(96)+'.';
+        const x=await fixture(source),p=x.at(0),bold=p.querySelectorAll('strong');check(bold.length===2,'duplicate strong fixture');
+        bold[1].click();
+        check(x.input().value==='*Same*'&&p.querySelector('strong')===bold[0]&&p.querySelector('em')&&p.textContent.includes('Before '),'editing bold replaced its paragraph');
+        x.input().setSelectionRange(1,5);x.type('Other');
+        check((await x.read())[0].text===source.replace('and *Same*','and *Other*'),'edited first of two equal strings');
+        x.input().dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}));
+        const menu=p.querySelector('[aria-label="文字の装飾"]');check(menu?.value==='*','inline context GUI missing');menu.value='_';menu.dispatchEvent(new Event('change'));
+        check(x.input().value==='_Other_'&&(await x.read())[0].text===source.replace('and *Same*','and _Other_'),'inline GUI rewrote neighbor');
+        x.key('z',{ctrlKey:true});check((await x.read())[0].text.includes('*Other*'),'GUI undo');x.key('z',{ctrlKey:true});check(!(await x.read()).length,'typing undo');
         x.ctrl.close();x.f.remove();
     }
     for(const [where,op] of [['after','image-blocks'],['before','image-blocks'],['inside',null]]){
