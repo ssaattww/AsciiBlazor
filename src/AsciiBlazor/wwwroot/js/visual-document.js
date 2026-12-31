@@ -1,3 +1,4 @@
+import { tableGrid } from './table-grid.js';
 import { attachSourceRegions } from './source-regions.js';
 import { syntaxFrame } from './syntax-frame.js';
 import { Html5Converter } from '../vendor/asciidoctor-4.4.0/index.js';
@@ -188,12 +189,24 @@ export function visualMapping(source, live = false) {
         async convert_table(n) {
             const html = await super.convert_table(n);
             if (!local(n)) return html;
-            const ranges = tableSlots(n, lines, allowed);
-            if (!ranges?.length) return html;
+            
             const template = document.createElement('template');
             template.innerHTML = html;
             const table = template.content.firstElementChild;
             if (table?.tagName !== 'TABLE') return html;
+            if(live){
+                const open=n.sourceLocation.lineno-1, fence=lines[open];
+                if(!/^[|!,:]={3,}$/.test(fence))return html;
+                const last=lines.indexOf(fence,open+1);
+                if(last<0)return html;
+                let from=open;
+                while(from>0&&(/^(?:\[[^\r\n]+\]|\.[^\s.].*)$/.test(lines[from-1])))from--;
+                const original=lines.slice(from,last+1).join('\n');
+                table.setAttribute(key,register({line:from,count:last-from+1,part:0,offset:0,prefix:'',original,kind:'range'}));
+                return template.innerHTML;
+            }
+            const ranges=tableSlots(n,lines,allowed);
+            if(!ranges?.length)return html;
             const cells = [...table.rows].flatMap(row => [...row.cells]);
             if (ranges.length !== cells.length) return html;
             for (const [i, cell] of cells.entries()) {
@@ -202,17 +215,6 @@ export function visualMapping(source, live = false) {
                 if (label.childNodes.length !== 1 || label.firstChild.nodeType !== Node.TEXT_NODE ||
                     label.textContent !== ranges[i].original) return html;
                 label.setAttribute(key, register(ranges[i]));
-            }
-            // A rectangular PSV table with an ordinary column list owns one source span.
-            // Both the cell editor and the end-user layout editor write this same snapshot.
-            const open=n.sourceLocation.lineno-1, attrs=lines[open-1]||'';
-            if(live&&/^\[cols="1(?:,1)*"(?:,options="header")?\]$/.test(attrs)){
-                const last=lines.indexOf('|===',open+1), cols=attrs.match(/cols="([^"]+)"/)[1].split(',').length;
-                if(last>open+1&&lines.slice(open+1,last).every(r=>r.startsWith('|')&&r.slice(1).split('|').length===cols)){
-                    const original=lines.slice(open-1,last+1).join('\n');
-                    table.setAttribute(key,register({line:open-1,count:last-open+2,part:0,offset:0,prefix:'',original,kind:'range'}));
-                    for(const cell of cells){cell.removeAttribute(key);cell.firstElementChild?.removeAttribute(key);}
-                }
             }
             return template.innerHTML;
         }
@@ -339,7 +341,7 @@ export function editableDocument(sourceTree, baseCss, policy, mapping, syntax = 
         policy + "; script-src 'nonce-" + nonce + "'; connect-src 'none'" + '"><style>' + baseCss +
         '.live-block{position:relative;min-height:1.25em}.live-block:focus-visible{outline:1px dotted currentColor}.live-block:last-of-type:empty{min-height:1.5em}.live-input{display:block;box-sizing:border-box;width:100%;min-height:1.5em;border:0;padding:0;margin:0;resize:none;overflow:hidden;background:transparent;color:inherit;font:inherit;line-height:inherit}.live-input:focus{outline:0}.inline-raw{position:relative;display:inline;vertical-align:baseline}.inline-raw>.live-input{display:inline-block;vertical-align:middle;max-width:100%;outline:1px dotted currentColor}.inline-raw>select,.inline-raw>.image-options{position:absolute;top:100%;left:0;z-index:3;background:Canvas;color:CanvasText}.live-block:has(>select){z-index:1}.live-block>select{position:absolute;top:100%;left:0;font:menu;z-index:2}.live-block p:only-child{margin-block:.4em}' +
         '[contenteditable]:focus{outline:2px solid #467ab2;outline-offset:2px}</style></head><body>' + clean.innerHTML +
-        '<script nonce="' + nonce + '">(' + (syntax ? syntaxFrame : frameEditor).toString() + ')(' + (syntax ? JSON.stringify(mapping.structure) : '') + ')</' + 'script></body></html>';
+        '<script nonce="' + nonce + '">(' + (syntax ? syntaxFrame : frameEditor).toString() + ')(' + (syntax ? JSON.stringify(mapping.structure)+','+tableGrid.toString() : '') + ')</' + 'script></body></html>';
     return { html, slots, headerLine: mapping.structure.headerLine, bodyStartLine: mapping.structure.bodyStartLine };
 }
 
