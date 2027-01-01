@@ -41,7 +41,15 @@ dotnet run --project src/AsciiBlazor/AsciiBlazor.csproj -f net10.0-windows10.0.1
 
 公開 GitHub のコードを入れるには、文書を開き、「挿入 → コード引用」の「GitHub からコードを引用」にファイルの URL を貼り付けます。たとえば [MainPage.xaml.cs の7行目](https://github.com/ssaattww/AsciiBlazor/blob/main/src/AsciiBlazor/MainPage.xaml.cs#L7) は、そのまま「引用をプレビュー」で確認できます。「文書末尾に引用を保存」で、その時点のコミットと行番号を含む標準の AsciiDoc を追記します。次回も同じコミットから取得します。
 
-URL が手元にない場合は、「挿入 → コード引用」→「GitHub からコードを引用」→「一覧から引用元を選ぶ」でリポジトリ、版、ファイル、引用範囲を選べます。たとえば `ssaattww/AsciiBlazor` → ブランチ `main` → `src/AsciiBlazor/MainPage.xaml.cs` → `lines=7` の順に選び、「選択した範囲をプレビュー」で内容を確かめてから保存します。非公開リポジトリは「設定 → 引用元の設定」の「GitHub 認証設定」に読み取り用トークンを登録し、所有者/リポジトリ名で検索します。
+URL が手元にない場合は、「挿入 → コード引用」→「GitHub からコードを引用」→「一覧から引用元を選ぶ」でリポジトリ、版、ファイル、引用範囲を選べます。たとえば `ssaattww/AsciiBlazor` → ブランチ `main` → `src/AsciiBlazor/MainPage.xaml.cs` → `lines=7` の順に選び、「選択した範囲をプレビュー」で内容を確かめてから保存します。非公開リポジトリは、次の設定を済ませてから所有者/リポジトリ名で検索します。
+
+**公開リポジトリはトークン不要です。非公開リポジトリには、対象と権限を絞れる Fine-grained personal access token（PAT）を推奨します。**
+
+1. GitHub の **Settings → Developer settings → Personal access tokens → Fine-grained tokens** からトークンを作ります。
+2. **Resource owner** で引用元の個人または Organization を選び、**Repository access → Only select repositories** で対象リポジトリを指定します。**Repository permissions → Contents** を **Read-only** にします（**Metadata** の読み取りは自動で付きます）。Organization が承認を求める場合は、承認後に使えます。
+3. AsciiBlazor の **設定 → 引用元の設定 → GitHub 認証設定** で、その Owner 名とトークンを登録します。別の Owner からも非公開コードを引用する場合は、その Owner 用のトークンを追加します。
+
+既存の classic PAT も対象 Owner に登録できますが、非公開コードに必要な `repo` スコープは書き込みを含む広い権限です。[GitHub のトークン作成手順](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens)／[ファイル読み取りに必要な権限](https://docs.github.com/en/rest/repos/contents#get-repository-content)
 
 GitHub 引用は既定で有効です。個別に入れ替えるときや、ほかの引用プラグインを追加するときは[引用プラグインの導入](docs/specification.md#引用プラグイン)を参照してください。
 
