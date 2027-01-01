@@ -1,4 +1,4 @@
-import { convert, Html5Converter } from '../vendor/asciidoctor-4.4.0/index.js';
+import { load, convert, Html5Converter } from '../vendor/asciidoctor-4.4.0/index.js';
 import { createQuoteSlots } from './quote-slots.js';
 import { tableSignature } from './table-grid.js';
 import { visualMapping, editableDocument } from './visual-document.js';
@@ -188,7 +188,7 @@ export async function prepareDocument(source, visual = false, live = false, imag
     copyStructure(input.content, clean, images, mapping, code, diagrams);
     const quotes = quoteSlots.bind(clean);
     return {
-        editable: (syntax = false) => ({ ...editableDocument(clean, css, policy, mapping, syntax), quoteLines:quotes.lines }),
+        editable: (syntax = false, owners = []) => ({ ...editableDocument(clean, css, policy, mapping, syntax, owners), quoteLines:quotes.lines }),
         listItems: () => mapping.listItems(),
         listTagSites: changed => mapping.listTagSites(changed),
         imageTargets: () => images.map(image => image.target),
@@ -324,3 +324,11 @@ export async function verifyTableRanges({candidate,placements,ranges,units}){
 }
 
 export function showTableMenu(dialog) { dialog.showModal(); }
+
+// Return only physical positions from the bundled parser; never fetch includes from a probe.
+export async function metadataNodes(source, key) {
+    const doc=await load(source,{safe:'secure',sourcemap:true,extension_registry:createQuoteSlots().registry});
+    return doc.findBy({}).filter(n=>n.sourceLocation&&!n.sourceLocation.file&&!n.document.isNested())
+        .map(n=>({line:n.sourceLocation.lineno-1,context:n.context,lines:n.lines?.length??0,
+            marker:key&&Object.hasOwn(n.attributes??{},key)?Number(n.attributes[key]):null}));
+}

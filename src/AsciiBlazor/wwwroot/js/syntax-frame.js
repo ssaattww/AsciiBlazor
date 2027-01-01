@@ -525,6 +525,10 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
         if (g.blocks[at]) g.blocks[at].el.before(el);
         else if (at) g.blocks[at-1].el.after(el);
         else g.anchor.after(el);
+        if(at===0&&g.originalNode?.dataset?.blockOrigin){
+            el.dataset.blockOrigin=g.originalNode.dataset.blockOrigin;
+            if(g.originalNode.dataset.metadataLine)el.dataset.metadataLine=g.originalNode.dataset.metadataLine;
+        }
         g.blocks.splice(at,0,b);refreshSourceOwners(g);paint(b);
         el.addEventListener('click',event=>{
             if(helper?.contains(event.target)||active?.block===b&&(active.inline?active.inline.holder.contains(event.target):active.cellStart===undefined||event.target===active.input))return;
@@ -1256,6 +1260,14 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
             e.preventDefault();e.stopPropagation();
             if(selectedPanel){selectedPanel.open=true;selectedPanel.querySelector('summary').focus();}
         }
+    },true);
+    document.addEventListener('click',event=>{
+        if(event.button || event.detail>1 || getSelection()?.toString() || event.target.closest('textarea,input,button,summary,details,td,th,.table-cell-menu'))return;
+        const block=event.target.closest('[data-block-origin]');
+        const line=block?.dataset.metadataLine;if(line==null)return;
+        event.stopPropagation();
+        const rect=block.getBoundingClientRect();
+        port?.postMessage({type:'edit-element-metadata',line:Number(line),x:rect.x,y:rect.y,width:rect.width});
     },true);
     const controls=[...document.querySelectorAll('[data-edit-line]')];
     // Asciidoctor wraps paragraphs and lists in separate anonymous divs. Flatten

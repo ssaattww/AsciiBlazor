@@ -183,6 +183,7 @@ public partial class FilePreview : IAsyncDisposable
                     pendingTextRedo = null;
                     var beforeFrame = pendingBeforeFrame;
                     pendingBeforeFrame = null;
+                    await visualFrame.FocusAsync(preventScroll: true);
                     await mounted.InvokeVoidAsync("focusListItem", focus, redo, beforeFrame);
                 }
             }

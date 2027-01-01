@@ -123,7 +123,7 @@ export function visualMapping(source, live = false, quoteLine = ()=>undefined, u
     class MappedHtml extends Html5Converter {
         convert(node,transform=null,options=null) {
             const html=super.convert(node,transform,options);
-            if(!live||transform && transform!==node.nodeName||!local(node)||!node.sourceLocation
+            if(!live||transform && transform!==node.nodeName||node.document.isNested()||node.sourceLocation?.file||!node.sourceLocation
                 ||!['admonition','audio','colist','dlist','example','floating_title','image','listing','literal','stem','toc','olist','open','paragraph','pass','quote','sidebar','table','thematic_break','ulist','verse','video','page_break'].includes(node.context))return html;
             const id=anchors.size;
             anchors.set(id,{line:node.sourceLocation.lineno-1,context:node.context});
@@ -385,7 +385,7 @@ export function visualMapping(source, live = false, quoteLine = ()=>undefined, u
                 [...input.querySelectorAll('*')].every(n=>['STRONG','EM','CODE'].includes(n.tagName)) &&
                 slot.original.replace(/[*_`]/g,'')===input.textContent) nodes.set(output,slot);
         },
-        decorate(sourceTree) {
+        decorate(sourceTree,owners=[]) {
             // Keep local-only source strips and private author metadata out of exports.
             const clean=sourceTree.cloneNode(true), editableNodes=new Map(), editableAnchors=new Map();
             const originalWalker=document.createTreeWalker(sourceTree,NodeFilter.SHOW_ELEMENT);
@@ -400,6 +400,16 @@ export function visualMapping(source, live = false, quoteLine = ()=>undefined, u
             }
             // Add an editor only to the live clone; exported markup and native <dt>/<em>
             // retain their original structure, and a checkbox stays outside the input.
+            const ownerAt=new Map(owners.map(o=>[o.body,o]));
+            for(const [node,mark] of editableAnchors) {
+                // A nearer parsed child is a boundary even when it has no attributes.
+                node.dataset.blockOrigin=String(mark.line);
+                if(ownerAt.get(mark.line)?.context===mark.context)node.dataset.metadataLine=String(mark.line);
+            }
+            for(const [node,slot] of editableNodes)if(slot.kind==='heading'){
+                node.dataset.blockOrigin=String(slot.line);
+                if(ownerAt.has(slot.line))node.dataset.metadataLine=String(slot.line);
+            }
             for (const [node,slot] of [...editableNodes]) {
                 if(slot.kind!=='list-text')continue;
                 const span=document.createElement('span');span.textContent=slot.listPrefix&&slot.displayed==='{empty}'?'\u200b':slot.lead+slot.displayed;
@@ -476,8 +486,8 @@ function frameEditor() {
     parent.postMessage('ascii-visual-ready', '*');
 }
 
-export function editableDocument(sourceTree, baseCss, policy, mapping, syntax = false) {
-    const {clean, slots} = mapping.decorate(sourceTree);
+export function editableDocument(sourceTree, baseCss, policy, mapping, syntax = false, owners = []) {
+    const {clean, slots} = mapping.decorate(sourceTree,owners);
     const nonce = crypto.randomUUID().replaceAll('-', '');
     const html = '<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="' +
         policy + "; script-src 'nonce-" + nonce + "'; connect-src 'none'" + '"><style>' + baseCss +
@@ -589,6 +599,11 @@ export function mountVisual(frame, html, dotnet, generation) {
                     port1.postMessage({type:'block-html',id,revision,html:parsed.body.innerHTML});
                 }).catch(()=>{ if(e.data.tableExpected)port1.postMessage({type:'table-invalid',id,revision}); });
                 return;
+            }
+            if(e.data?.type==='edit-element-metadata'){
+                const v=e.data,box=frame.getBoundingClientRect();
+                dotnet.invokeMethodAsync('OpenElementMetadata',generation,v.line,Math.round(box.left+frame.clientLeft+v.x),
+                    Math.round(Math.min(innerHeight-90,Math.max(0,box.top+frame.clientTop+v.y))),Math.round(v.width)).catch(()=>{});return;
             }
             if (e.data === 'save-document') { dotnet.invokeMethodAsync('SaveLiveDocument', generation).catch(() => {}); return; }
             if(e.data?.type==='list-retag'){

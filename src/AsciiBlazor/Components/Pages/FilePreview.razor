@@ -141,6 +141,10 @@ else if (editing && buffer is not null)
 else if (visual is not null)
 {
     <article class="document-panel" aria-label="選択した文書" inert="@(panel == Panel.Settings)">
+        @if (metadataEdit is { } meta)
+        {
+            <ElementMetadataEditor @key="meta" Original="@ElementMetadata.Read(meta.Source,meta.Range)" X="@meta.X" Y="@meta.Y" Width="@meta.Width" Commit="CommitMetadataAsync" />
+        }
         @if (tableMenu is { } menu)
         {
             <TableSelectionMenu @key="menu" Row="menu.Row" Column="menu.Column" EndRow="menu.EndRow" EndColumn="menu.EndColumn" SpanReason="@menu.SpanChoice.Reason" Split="menu.Split" X="menu.X" Y="menu.Y" RowReason="@menu.RowChoice.Reason" ColumnReason="@menu.ColumnChoice.Reason" Choose="CloseTableMenu" />
@@ -470,7 +474,9 @@ else if (preview is not null)
             .Select(input => input.Paint(Highlighters)).ToArray();
         var diagrams = DiagramRendering.Render(await document.InvokeAsync<DiagramRendering.Input[]>("diagramInputs"), DiagramRenderers);
         var html = await document.InvokeAsync<string>("render", results, quoteResults, false, listingColors, diagrams);
-        var view = visualEditing ? await document.InvokeAsync<VisualDocument>("editable", syntax) : null;
+        var owners = visualEditing && syntax ? await MetadataAsync(module,source) : [];
+        var view = visualEditing ? await document.InvokeAsync<VisualDocument>("editable", syntax, owners.Values.ToArray()) : null;
+        if (syntax) ownedMetadata = owners;
         if (syntax && view is not null) view.QuoteReads = new(filePath, providers, [.. entries]);
         return (html, addition is null ? null : quoteResults[^1], requests.Length, quotes.RequiresExportWarning, view);
     }

@@ -108,6 +108,7 @@ public partial class FilePreview
                 "quoteTargets" => new QuoteRequest[] {new(FixtureTarget,"lines","1")},
                 "codeListings" => Array.Empty<CodeColoring.RenderInput>(),
                 "imageTargets" => Array.Empty<string>(),
+                "metadataNodes" => Array.Empty<ElementMetadata.Node>(),
                 "diagramInputs" => Array.Empty<DiagramRendering.Input>(),
                 "render" => html = ((List<string>)args![1]!)[0],
                 "editable" => new VisualDocument(html, [], null, null),
