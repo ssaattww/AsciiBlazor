@@ -17,7 +17,7 @@
             using var receiver = DotNetObjectReference.Create(this);
             await using var module = await JS.InvokeAsync<IJSObjectReference>("import","./js/editing-interop-probe.js");
             using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(7));
-            var report = await module.InvokeAsync<JsonElement>("measure", timeout.Token, receiver);
+            var report = await module.InvokeAsync<JsonElement>("measure", timeout.Token, receiver, InsertionCatalog.Available(false));
             await WriteResult(path, report.GetRawText());
         }
         catch (Exception ex)

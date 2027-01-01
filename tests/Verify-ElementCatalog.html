@@ -6,7 +6,7 @@ import { visualVerification } from './VisualVerificationFixture.js';
 import { physicalUnits } from './SourceRegionFixture.js';
 import { prepareDocument as managedDocument } from '../src/AsciiBlazor/wwwroot/js/file-preview.js';
 const verifyVisual=(source,edits,slots)=>verifyVisualPlan(visualVerification(source,edits,slots));
-import {mountVisual} from '../src/AsciiBlazor/wwwroot/js/visual-document.js';
+import {mountVisual} from './InsertionFixture.js';
 const out=document.querySelector('output');
 try{
     const dir='../samples/element-catalog/';

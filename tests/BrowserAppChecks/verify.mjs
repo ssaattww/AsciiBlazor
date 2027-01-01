@@ -1,3 +1,4 @@
+import { verifyInsertions, verifyDelayedInsertions } from "./insertions.mjs";
 import { verifyQuoteRanges } from "./quote-ranges.mjs";
 import { verifyDrawioShare } from "./drawio-share.mjs";
 import { verifyAdmonitions, verifyDocinfo } from "./appearance.mjs";
@@ -98,6 +99,8 @@ try {
 
     await verifyAdmonitions({page, frame, action, evidence, browser});
     await verifyQuoteRanges({page,frame,action,pick,evidence,temp});
+    await verifyInsertions({page,frame,action,pick,evidence,temp});
+    await verifyDelayedInsertions({page,frame,action,pick,evidence,temp});
 
     const source = join(temp,"entry.adoc");
     const original = Buffer.from("\ufeff= 動作確認\r\n\r\n最初の本文\r\n");

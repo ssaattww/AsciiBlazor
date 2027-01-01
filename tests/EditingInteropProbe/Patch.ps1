@@ -13,7 +13,7 @@ $preview="$base/wwwroot/js/file-preview.js"
 Change $preview '    // Keep parser metadata separate' '    if(mapping)mapping.structure.probeManaged=globalThis.__editingProbeManaged===true; // Measurement only
     // Keep parser metadata separate'
 $syntax="$base/wwwroot/js/syntax-frame.js"
-Change $syntax 'headerLine, empty, tailTableContext' 'headerLine, empty, tailTableContext, probeManaged'
+Change $syntax 'headerLine, empty, tailTableContext, insertions: catalog' 'headerLine, empty, tailTableContext, insertions: catalog, probeManaged'
 Change $syntax '    const pending = new Map();' @'
     const pending = new Map();
     let probeCallback;

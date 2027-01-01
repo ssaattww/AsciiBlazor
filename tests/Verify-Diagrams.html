@@ -3,7 +3,7 @@
 <output>RUNNING</output>
 <script type="module">
 import {prepareDocument} from './PreviewFixture.js';
-import {mountVisual} from '../src/AsciiBlazor/wwwroot/js/visual-document.js';
+import {mountVisual} from './InsertionFixture.js';
 const output=document.querySelector('output');
 try {
     const {source,result}=await (await fetch('../artifacts/verification/diagram-result.json')).json();

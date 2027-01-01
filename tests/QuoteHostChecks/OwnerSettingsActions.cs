@@ -1,6 +1,7 @@
 using AsciiBlazor.Plugins.GitHub;
 using AsciiBlazor.Preview;
 using Microsoft.JSInterop;
+using Microsoft.Extensions.DependencyInjection;
 using System.Net;
 using System.Text;
 using System.Text.Json;
@@ -20,12 +21,13 @@ public partial class FilePreview
         using var http = new HttpClient(new FixtureGitHub());
         var github = new GitHubQuotes(http, credentials.AccessAsync);
         var js = new FixtureJs();
+        using var services = new ServiceCollection().BuildServiceProvider();
         var doc = "= Doc\n\ninclude::" + FixtureTarget + "[lines=1]\n";
         var file = Path.GetTempFileName();
         try
         {
             await File.WriteAllTextAsync(file, doc);
-            var page = new FilePreview { CloseGuard = new(), JS = js, Highlighters = [], DiagramRenderers = [], Plugins = [new(github, typeof(QuotePluginOutlet))],
+            var page = new FilePreview { CloseGuard = new(), ExtensionServices = services, JS = js, Highlighters = [], DiagramRenderers = [], Plugins = [new(github, typeof(QuotePluginOutlet))],
                 buffer = new(doc), path = file, editing = true };
             await page.ShowPreviewAsync();
             Require(page.preview == FixtureExcerpt && page.requiresExportWarning);
@@ -151,6 +153,13 @@ public partial class FilePreview
         public ValueTask<T> InvokeAsync<T>(string method, object?[]? args) => InvokeAsync<T>(method, default, args);
         public ValueTask<T> InvokeAsync<T>(string method, CancellationToken ct, object?[]? args)
         {
+            if (method == "editable")
+            {
+                // This fixture constructs the component outside Razor DI. It now
+                // also verifies the actual initial HTML-generation arguments.
+                Require(args is [bool syntax, _, IReadOnlyList<InsertionElement> elements] &&
+                    elements.Select(e => e.Key).SequenceEqual(syntax ? new[] { "table", "image", "heading", "ulist", "olist", "code", "quote" } : Array.Empty<string>()));
+            }
             object? value = method switch
             {
                 "import" or "prepareDocument" => this,

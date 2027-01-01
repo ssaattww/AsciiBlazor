@@ -17,11 +17,7 @@ public partial class FilePreview : IAsyncDisposable
     private IJSObjectReference? controller;
     private DotNetObjectReference<FilePreview>? receiver;
 
-    private static readonly (string Key, string Label)[] InsertableElements =
-    [
-        ("table", "表"), ("image", "画像"), ("heading", "見出し"), ("ulist", "箇条書き"),
-        ("olist", "番号付きリスト"), ("code", "コードブロック"), ("quote", "引用")
-    ];
+    private IReadOnlyList<InsertionElement> InsertableElements => InsertionCatalog.Available(FigureEditor is not null);
 
     private async Task InsertElementAsync(string kind)
     {

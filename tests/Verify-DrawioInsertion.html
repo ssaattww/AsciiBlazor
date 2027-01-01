@@ -3,7 +3,7 @@
 <output>RUNNING</output>
 <script type="module">
 import {prepareDocument} from './PreviewFixture.js';
-import {mountVisual} from '../src/AsciiBlazor/wwwroot/js/visual-document.js';
+import {mountVisual} from './InsertionFixture.js';
 const svg='data:image/svg+xml;base64,'+btoa('<svg xmlns="http://www.w3.org/2000/svg" width="40" height="30"><rect width="40" height="30" fill="blue"/></svg>');
 const tiny='data:image/svg+xml;base64,'+btoa('<svg xmlns="http://www.w3.org/2000/svg" width="1px" height="1px" viewBox="0 0 1 1"><g/></svg>');
 function check(value,message){if(!value)throw Error(message);}
@@ -20,7 +20,7 @@ function apply(source,edits){
 }
 async function insert(source,line,dir,{typed=null,earlier=null,cancel=false,small=false}={}){
     const view=await prepareDocument(source,true,true);
-    const {html}=view.editable(true), frame=document.createElement('iframe');
+    const {html}=view.editable(true,[],true), frame=document.createElement('iframe');
     frame.allow='focus-without-user-activation *';frame.style='width:800px;height:450px';frame.sandbox.add('allow-scripts','allow-same-origin');document.body.append(frame);
     const received=[], images={};
     let expected,macro,planned,nextImage=null;
@@ -59,7 +59,13 @@ async function insert(source,line,dir,{typed=null,earlier=null,cancel=false,smal
             return input;
         }
         if(earlier){openInput(earlier.line,earlier.text).blur();await until(()=>!doc.querySelector('textarea'),'earlier edit stayed active');}
-        openInput(line,typed);
+        const input=openInput(line,typed);
+        if(!earlier && !typed){
+            input.dispatchEvent(new KeyboardEvent('keydown',{key:'ContextMenu',bubbles:true,cancelable:true}));
+            const option=doc.querySelector('optgroup option[value="insert:drawing"]');
+            check(option?.textContent==='図を挿入','enabled Draw.io insertion missing from context options');
+            option.parentElement.parentElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+        }
         await ctrl.insertElement('drawing');
         await until(()=>received.length===1&&!doc.body.inert,'drawio did not complete insertion');
         if(cancel){
@@ -117,7 +123,7 @@ async function reopenSmall(enabled){
     const view=await prepareDocument(source,true,true);
     const shared=await view.render([tiny,tiny],[],false,[],[],[target]);
     check(!shared.includes('data-small-diagram')&&!shared.includes('図を編集'),'sharing includes editing affordance');
-    const {html}=view.editable(true),frame=document.createElement('iframe');frame.allow='focus-without-user-activation *';frame.style='width:800px;height:450px';frame.sandbox.add('allow-scripts','allow-same-origin');document.body.append(frame);
+    const {html}=view.editable(true,[],enabled),frame=document.createElement('iframe');frame.allow='focus-without-user-activation *';frame.style='width:800px;height:450px';frame.sandbox.add('allow-scripts','allow-same-origin');document.body.append(frame);
     const calls=[];let current=tiny,nextImage=null;
     const ctrl=mountVisual(frame,html,{invokeMethodAsync:async(method,...args)=>{
         if(method==='EditFigure'){

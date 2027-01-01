@@ -1,7 +1,7 @@
 <!doctype html><meta charset="utf-8"><title>表内での編集と構造操作</title><output>RUNNING</output>
 <script type="module">
 import {prepareDocument,verifyTableRanges} from './PreviewFixture.js';
-import {mountVisual} from '../src/AsciiBlazor/wwwroot/js/visual-document.js';
+import {mountVisual} from './InsertionFixture.js';
 const check=(value,msg)=>{if(!value)throw Error(msg)},wait=ms=>new Promise(r=>setTimeout(r,ms));
 async function until(fn,msg){for(let i=0;i<200;i++){const v=fn();if(v)return v;await wait(10)}throw Error(msg)}
 async function fixture(source,invoke=async()=>null){

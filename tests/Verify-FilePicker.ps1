@@ -790,6 +790,16 @@ try {
     if ((Find-VisibleName 'ファイル').Current.BoundingRectangle -ne $barBounds) { throw 'Scrolling document moved its menu bar.' }
     $null = Wait-Until -Description 'Return to top of document' -Condition { Find-RevealedName '保存した本文。' -PreviewOnly $true }
     Write-Host 'PASS: compact menu stays in the client area, supports keyboard commands, and stays fixed when scrolling.'
+    Click-VisibleButton (Find-VisibleName '挿入') -Pointer
+    foreach ($name in @('表','画像','見出し','箇条書き','番号付きリスト','コードブロック','引用','コード引用')) {
+        $item = Wait-Until -Description "Compact insertion command: $name" -Condition { Find-VisibleName $name }
+        $bounds = $item.Current.BoundingRectangle
+        if ($bounds.Left -lt $compact.Left -or $bounds.Right -gt $compact.Left + $compact.Width) { throw "Insertion command clipped: $name" }
+    }
+    $null = Assert-PreviewFillsWindow 'compact-insertions'
+    Send-OwnedMenuKey '{ESC}'
+    $null = Wait-Until -Description 'Insertion menu closed' -Condition { !(Find-VisibleName 'コード引用') }
+
     $null = [AppSmokeInput]::ShowWindow($AppHandle, 3)
     $null = Wait-Until -Description 'Owned app maximized' -Condition { [AppSmokeInput]::IsZoomed($AppHandle) }
     $maximized = Assert-PreviewFillsWindow 'maximized'
