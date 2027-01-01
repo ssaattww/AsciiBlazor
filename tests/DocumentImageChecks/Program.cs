@@ -12,6 +12,13 @@ foreach (var (path, target, mime) in new[]
 {
     var actual = await new DocumentImages(path).ReadAsync(target);
     var bytes = await File.ReadAllBytesAsync(Path.Combine(Path.GetDirectoryName(path)!, target));
+    if (target.EndsWith(".dio.svg", StringComparison.Ordinal))
+    {
+        var xml = System.Xml.Linq.XElement.Parse(System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(actual.Split(',')[1])));
+        var raw = System.Xml.Linq.XElement.Parse(System.Text.Encoding.UTF8.GetString(bytes));
+        if (xml.Attribute("content") is not null || raw.Attribute("content") is null || !xml.Elements().Any() || !System.Linq.Enumerable.SequenceEqual(xml.Elements().Select(e => e.ToString()), raw.Elements().Select(e => e.ToString()))) throw new Exception("Editable model escaped into presentation or visible geometry changed.");
+        continue;
+    }
     if (actual != $"data:{mime};base64,{Convert.ToBase64String(bytes)}")
         throw new InvalidOperationException("Wrong file or media type: " + target);
 }
@@ -29,7 +36,10 @@ foreach (var (target, reason) in new[]
     if (await new DocumentImages(first).ReadAsync(target) != reason)
         throw new InvalidOperationException("Wrong failure message: " + target);
 }
-Console.WriteLine("PASS: five document-relative files matched byte for byte; six unavailable references explained.");
+Console.WriteLine("PASS: four ordinary images unchanged; editable SVG retains visible geometry only; six unavailable references explained.");
+
+await EditableDiagramChecks.RunAsync();
+DiagramAssetChecks.Run(args);
 
 var workspace = new FolderWorkspace(Path.Combine(AppContext.BaseDirectory, "fixtures"));
 foreach (var (parent, width, height) in new[] { ("first", 24, 12), ("second", 10, 25) })

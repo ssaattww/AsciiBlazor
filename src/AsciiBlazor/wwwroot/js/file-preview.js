@@ -220,7 +220,7 @@ export async function prepareDocument(source, visual = false, live = false, imag
             quotes.fill(quoteResults);
             return Array.from(code, ([node, format]) => ({ text:node.textContent, ...format, ...quotes.codeHint(node, quoteHints) }));
         },
-        async render(results, quoteResults = [], editFragment = false, colored = [], drawn = []) {
+        async render(results, quoteResults = [], editFragment = false, colored = [], drawn = [], smallFigures = []) {
             quotes.fill(quoteResults);
             for (const [index, image] of images.entries()) {
                 const value = results[index];
@@ -232,7 +232,7 @@ export async function prepareDocument(source, visual = false, live = false, imag
                         for (const key of ['width', 'height'])
                             if (/^[1-9]\d{0,3}$/.test(image[key])) element[key] = Number(image[key]);
                         image.placeholder.replaceWith(element);
-                        image.element=element;mapping?.rememberImage(element,image.target);
+                        image.element=element;mapping?.rememberImage(element,image.target,smallFigures.includes(image.target));
                         continue;
                     } catch { reason = '画像の内容を表示できません。'; }
                 }
@@ -273,7 +273,10 @@ export async function prepareDocument(source, visual = false, live = false, imag
             if(editFragment){
                 const clone=clean.cloneNode(true),targets=new Map(images.filter(i=>i.element).map(i=>[i.element,i.target]));
                 const originals=clean.querySelectorAll('img');
-                clone.querySelectorAll('img').forEach((el,i)=>{const target=targets.get(originals[i]);if(target)el.dataset.editImageTarget=target;});
+                clone.querySelectorAll('img').forEach((el,i)=>{
+                    const target=targets.get(originals[i]);
+                    if(target){el.dataset.editImageTarget=target;if(smallFigures.includes(target))el.dataset.smallDiagram='';}
+                });
                 body=clone.innerHTML;
             }
             return '<!doctype html><html lang="ja"><head><meta charset="utf-8">' +

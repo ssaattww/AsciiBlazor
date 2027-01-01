@@ -29,15 +29,17 @@ public partial class FilePreview : IAsyncDisposable
             await controller.InvokeVoidAsync("insertElement", kind);
     }
 
+    public sealed record LiveImages(string[] Values, string[] SmallEditableFigures);
+
     [JSInvokable]
-    public async Task<string[]> ReadLiveImages(int session, string[] targets)
+    public async Task<LiveImages> ReadLiveImages(int session, string[] targets)
     {
         if (session != visualSession || !syntaxMode || visual is null || buffer is null || targets.Length > 128)
-            return [];
+            return new([], []);
         var resolver = new DocumentImages(path);
         var result = new List<string>(targets.Length);
         foreach (var target in targets) result.Add(await resolver.ReadAsync(target));
-        return session == visualSession ? result.ToArray() : [];
+        return session == visualSession ? new(result.ToArray(), resolver.SmallEditableFigures.Count != 0 && FigureEditor is not null ? [.. resolver.SmallEditableFigures] : []) : new([], []);
     }
 
     /// <summary>編集中のコードだけを現在有効なプラグインで色分けします。</summary>
@@ -179,7 +181,7 @@ public partial class FilePreview : IAsyncDisposable
             await using var module = await JS.InvokeAsync<IJSObjectReference>("import", "./js/visual-document.js");
             if (session != visualSession) return;
             receiver ??= DotNetObjectReference.Create(this);
-            var mounted = await module.InvokeAsync<IJSObjectReference>("mountVisual", visualFrame, current.Html, receiver, session);
+            var mounted = await module.InvokeAsync<IJSObjectReference>("mountVisual", visualFrame, current.Html, receiver, session, FigureEditor is not null);
             if (session == visualSession)
             {
                 controller = mounted;

@@ -36,6 +36,9 @@ jobs:
       - name: Verify startup document arguments in the Windows app
         shell: powershell
         run: ./tests/Verify-StartupDocument.ps1 -ExePath artifacts/windows/AsciiBlazor.exe
+      - name: Exercise the locally installed official draw.io editor
+        shell: powershell
+        run: ./tests/Verify-DrawioPackage.ps1 -BuildDirectory artifacts/windows -EvidenceDirectory artifacts/verification
       - name: Exercise actual Windows app
         shell: powershell
         run: ./tests/Verify-PluginPackage.ps1 -BuildDirectory artifacts/windows

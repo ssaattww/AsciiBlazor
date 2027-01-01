@@ -8,6 +8,14 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
     let diagramRevision=0, diagramTimer, diagramSignature;
     const names = {heading:'見出し', paragraph:'段落', cell:'表のセル', quote:'引用本文', item:'項目','list-text':'項目本文','block-text':'ブロック本文', code:'コード',image:'画像',range:'原文'};
     const insertions = {table:'表',image:'画像',heading:'見出し',ulist:'箇条書き',olist:'番号付きリスト',code:'コードブロック',quote:'引用'};
+    function editFigure(target,draft=null) {
+        const channel=new MessageChannel();
+        document.body.inert=true;
+        return new Promise(resolve=>{
+            channel.port1.onmessage=e=>{channel.port1.close();document.body.inert=false;resolve(e.data);};
+            port.postMessage({type:'edit-figure',target,draft},[channel.port2]);
+        });
+    }
     const parts = value => value.match(/^(={1,6} |\* |\. )?(.*)$/su);
     const groupValue = g => g.blocks.filter(b=>b.raw.length && b.raw!==b.placeholder).map(b=>b.raw).join('\n\n');
     function tableChecks(g){
@@ -98,7 +106,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
         b.revision=token;
         if (!port || !b.raw || b.group.literal&&b.group.kind!=='range' || b.raw===b.group.original&&!b.group.quoteChanged) return;
         pending.set(b.id,{b,raw:b.raw});
-        port.postMessage({type:'render-block', id:b.id, revision:token, raw:b.raw,imagesDir:b.group.imagesDir,tableExpected:b.tableExpected,expectedCaption:b.tableCaptionExpected,isTable:b.group.tableRange,tableCaption:b.group.tableCaption,tableContext:b.group.paragraphRange||b.tableExpected||b.group.tableRange||/^\[cols=.*\]\n\|===/.test(b.raw)?b.group.tableContext:null});
+        port.postMessage({type:'render-block', id:b.id, revision:token, raw:b.raw,imagesDir:b.imagesDir??b.group.imagesDir,tableExpected:b.tableExpected,expectedCaption:b.tableCaptionExpected,isTable:b.group.tableRange,tableCaption:b.group.tableCaption,tableContext:b.group.paragraphRange||b.tableExpected||b.group.tableRange||/^\[cols=.*\]\n\|===/.test(b.raw)?b.group.tableContext:null});
     }
     const off = () => { if (helper) { helper.remove(); helper=null; } };
     function label(b) {
@@ -106,8 +114,16 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
         return g.tail ? '文書末尾の入力位置' : (names[g.kind]||'本文')+' '+(g.line+1)+' 行目'+(g.part?' '+g.part+' 番目':'');
     }
     const cellName=(cell,value)=>value||'空のセル ('+(cell.parentElement.rowIndex+1)+' 行 '+(cell.cellIndex+1)+' 列)';
+    function syncFigureHandle(image){
+        const existing=image.nextElementSibling?.matches('button.drawio-handle')?image.nextElementSibling:null;
+        if(!insertions.drawing||!image.hasAttribute('data-small-diagram')){existing?.remove();return;}
+        if(existing)return;
+        const button=document.createElement('button');
+        button.type='button';button.className='drawio-handle';button.textContent='図を編集';image.after(button);
+    }
     function paint(b) {
         paintContent(b);
+        for(const image of b.el.querySelectorAll('img[data-small-diagram]'))syncFigureHandle(image);
         // A newly restored block must not reuse a picture allocated by an older document quota.
         if(port)for(const node of b.el.querySelectorAll('[data-diagram-line]')){
             if(node.querySelector('img'))updateDiagram(node,b.raw,'作図を更新中…');
@@ -532,7 +548,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
             if(g.originalNode.dataset.metadataChildren)el.dataset.metadataChildren=g.originalNode.dataset.metadataChildren;
         }
         g.blocks.splice(at,0,b);refreshSourceOwners(g);paint(b);
-        el.addEventListener('click',event=>{
+        el.addEventListener('click',async event=>{
             if(helper?.contains(event.target)||active?.block===b&&(active.inline?active.inline.holder.contains(event.target):active.cellStart===undefined||event.target===active.input))return;
             if (!getSelection().isCollapsed) return;
             // Restore the previous inline token without replacing the newly clicked sibling.
@@ -554,14 +570,40 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
                 const r=document.createRange();r.selectNodeContents(el);r.setEnd(point.startContainer,point.startOffset);
                 offset=rawOffset(b,r.toString().length);
             }
-            const image=event.target.closest('img');
+            const image=event.target.closest('img')??event.target.closest('button.drawio-handle')?.previousElementSibling;
             const parsed=image&&image.dataset.editImageTarget?imageMacros(b.raw):[];
             const candidates=parsed.map((m,i)=>({m,i})).filter(({m})=>{
-                const dir=b.group.imagesDir?.replace(/\/$/,'');
+                const dir=(b.imagesDir??b.group.imagesDir)?.replace(/\/$/,'');
                 const src=dir?dir+'/'+m[1]:m[1], alt=m[2].split(',')[0];
                 return src===image.dataset.editImageTarget&&alt===image.alt;
             });
             const idx=candidates.length===1?candidates[0].i:null;
+            if(insertions.drawing && image && /\.(?:dio|drawio)\.svg$/i.test(image.dataset.editImageTarget??'')){
+                const target=image.dataset.editImageTarget;
+                const result=await editFigure(target);
+                if(!result?.ordinary){
+                    if(result?.image){
+                        function update(node){
+                            if(node.dataset.editImageTarget!==target)return false;
+                            node.src=result.image;node.toggleAttribute('data-small-diagram',!!result.needsEditHandle);
+                            if(node.isConnected)syncFigureHandle(node);
+                            return true;
+                        }
+                        for(const node of document.querySelectorAll('img[data-edit-image-target]'))update(node);
+                        for(const group of groups){
+                            for(const node of group.originalNode?.querySelectorAll('img[data-edit-image-target]')??[])update(node);
+                            for(const block of group.blocks){
+                                if(!block.html?.includes('data-edit-image-target='))continue;
+                                const cached=document.createElement('template');cached.innerHTML=block.html;
+                                let changed=false;
+                                for(const node of cached.content.querySelectorAll('img[data-edit-image-target]'))if(update(node))changed=true;
+                                if(changed)block.html=cached.innerHTML;
+                            }
+                        }
+                    }
+                    return;
+                }
+            }
             if(idx!==null&&!parsed[idx][0].startsWith('image::')){
                 const m=parsed[idx];editInline(b,image,{start:m.index,end:m.index+m[0].length,marker:null},m.index);return;
             }
@@ -740,10 +782,10 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
         if(active&&!composing&&!pointerTransfer&&!active.block.el.contains(document.activeElement))finish();
     }
     function blockState(b){
-        return {raw:b.raw,lineMap:b.lineMap,tableExpected:b.tableExpected,tableCaptionExpected:b.tableCaptionExpected,invalidTable:b.invalidTable};
+        return {raw:b.raw,lineMap:b.lineMap,tableExpected:b.tableExpected,tableCaptionExpected:b.tableCaptionExpected,invalidTable:b.invalidTable,imagesDir:b.imagesDir};
     }
     function sameState(a,b){
-        return a.raw===b.raw&&a.lineMap===b.lineMap&&a.tableExpected===b.tableExpected&&a.tableCaptionExpected===b.tableCaptionExpected&&a.invalidTable===b.invalidTable;
+        return a.raw===b.raw&&a.lineMap===b.lineMap&&a.tableExpected===b.tableExpected&&a.tableCaptionExpected===b.tableCaptionExpected&&a.invalidTable===b.invalidTable&&a.imagesDir===b.imagesDir;
     }
     function restoreBlockState(b,state){
         if(sameState(b,state))return;
@@ -1111,7 +1153,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
         const match=parts(input.value), old=(match[1]||'').length;
         setText(prefix+match[2],Math.max(prefix.length,input.selectionStart-old+prefix.length));off();input.focus();
     }
-    function insertAtCaret(kind) {
+    async function insertAtCaret(kind) {
         if (!Object.hasOwn(insertions,kind) || composing) return;
         if(active?.cellStart!==undefined||active?.inline)finish();
         const position=active?{block:active.block,start:active.input.selectionStart,end:active.input.selectionEnd,needsPosition:active.input.readOnly}:lastCaret;
@@ -1140,20 +1182,38 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
         if(!active)edit(b,start);
         const input=active.input;
         off();
-        const submit=raw=>{
+        const insertion=raw=>{
             const index=group.blocks.indexOf(b);
-            if(index<0)return;
+            if(index<0)return null;
             const before=snapshot(group), left=b.raw.slice(0,start), right=b.raw.slice(end);
-            active=null;off();
             // Retain the two exact text fragments on opposite sides of the new block.
             const values=[...before.slice(0,index),...(left?[left]:[]),raw,...(right?[right]:[]),...before.slice(index+1)];
             values.states=[...before.states.slice(0,index),...(left?[left===b.raw?before.states[index]:null]:[]),null,
                 ...(right?[right===b.raw?before.states[index]:null]:[]),...before.states.slice(index+1)];
+            return {before,values,index,at:index+Number(!!left)};
+        };
+        const submit=(raw,plan=insertion(raw))=>{
+            if(!plan)return;
+            const {before,values,index,at}=plan;
+            active=null;off();
             rebuild(group,values);layoutLists();
-            const inserted=group.blocks[index+Number(!!left)];
+            const inserted=group.blocks[at];
             lastCaret={block:inserted,start:0,end:0};inserted.el.focus();
             record(group,before,snapshot(group),index,start);dirty();
         };
+        if(kind==='drawing'){
+            const name='figure-'+crypto.randomUUID().replaceAll('-','')+'.drawio.svg';
+            const raw='image::'+name+'[図]',plan=insertion(raw);
+            if(!plan)return;
+            const draft=changes(groups.map(g=>g===group?{...g,blocks:plan.values.map((raw,i)=>({...plan.values.states[i],raw}))}:g));
+            const result=await editFigure(null,{name,edits:draft});
+            if(result?.reference===name&&result.target&&b.el.isConnected){
+                const dir=result.target===name?'':result.target.slice(0,-name.length-1);
+                plan.values.states[plan.at]={imagesDir:dir};
+                submit(raw,plan);
+            }
+            return;
+        }
         if(kind==='table'){
             const form=document.createElement('fieldset');helper=form;form.className='insert-table';
             const fields=[];
@@ -1444,6 +1504,9 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
                 return;
             }
             if(data?.type==='metadata-scroll'){window.scrollTo(0,data.scroll);return;}
+            if(data?.type==='enable-figures'){
+                insertions.drawing='図';for(const image of document.querySelectorAll('img[data-small-diagram]'))syncFigureHandle(image);return;
+            }
             if(data?.type==='insert-element'){insertAtCaret(data.kind);return;}
             if(data?.type==='focus-list-item'){
                 if(data.redo)restoreSteps(redo,data.redo);

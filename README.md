@@ -37,6 +37,16 @@ dotnet run --project src/AsciiBlazor/AsciiBlazor.csproj -f net10.0-windows10.0.1
 
 詳しい操作は[文書の閲覧](docs/specification.md#文書の閲覧)、[挿入と要素の原文編集](docs/specification.md#挿入と要素の原文編集)、[コード引用](docs/specification.md#コード引用)を参照してください。
 
+### 図を編集する
+
+Windows 版でローカルの Draw.io 図を直接編集できます。初回のみ、.NET 10 SDK を入れた環境でアプリのフォルダから次を実行します。公式の固定版を取得・検証して展開します（取得約 54 MiB、展開約 129 MiB）。
+
+```powershell
+dotnet run --file .\tools\InstallDrawio.cs -- .
+```
+
+直接編集画面で右クリックし「図」を選ぶと新規作成、既存の `.drawio.svg` または `.dio.svg` の図をクリックすると再編集できます。「図を保存」で図を確定し、新しく挿入した文書は Ctrl+S で保存します。通常の画像表示と HTML 共有は、編集資産を導入する前から使えます。
+
 ### GitHub 認証設定
 
 **公開リポジトリはトークン不要です。非公開リポジトリには、対象と権限を絞れる Fine-grained personal access token（PAT）を推奨します。**

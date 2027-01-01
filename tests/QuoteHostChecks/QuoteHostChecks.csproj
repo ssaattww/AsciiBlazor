@@ -31,6 +31,7 @@
     <Compile Include="../../src/AsciiBlazor/Preview/DocumentCloseGuard.cs" />
     <Compile Include="../../src/AsciiBlazor/Preview/StartupDocument.cs" />
     <Compile Include="../../src/AsciiBlazor/Preview/DocumentEditBuffer.cs" />
+    <Compile Include="../../src/AsciiBlazor/Preview/EditableDiagramSvg.cs" />
     <Compile Include="../../src/AsciiBlazor/Preview/DocumentImages.cs" />
     <Compile Include="../../src/AsciiBlazor/Preview/ElementSyntax.cs" />
     <Compile Include="../../src/AsciiBlazor/Preview/ListStructure.cs" />

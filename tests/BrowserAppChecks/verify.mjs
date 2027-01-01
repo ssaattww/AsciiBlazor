@@ -1,3 +1,4 @@
+import { verifyDrawioShare } from "./drawio-share.mjs";
 import { verifyAdmonitions, verifyDocinfo } from "./appearance.mjs";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
@@ -78,6 +79,7 @@ try {
     const selected = join(temp,"catalog");
     await cp(catalog,selected,{recursive:true});
     await pick("フォルダを開く",selected);
+    await verifyDrawioShare({page, action, frame, browser, selected, evidence, temp});
     await page.getByRole("button",{name:"element-catalog.adoc",exact:true}).click();
     await frame().getByRole("heading",{name:/観測ノート/}).first().waitFor();
     await frame().locator("img[alt='四角い観測窓']").first().waitFor();
