@@ -7,6 +7,7 @@ using Microsoft.Extensions.Logging;
 
 await ExportActions.RunAsync();
 await FilePreview.CheckOwnerSettingsAsync();
+await FilePreview.CheckMetadataCloseAsync();
 await CodeColorChecks.RunAsync(args.Length > 1 ? args[1] : null);
 DiagramChecks.Run(args.Length > 1 ? args[1] : null);
 FormattedTableChecks.Run();

@@ -140,7 +140,11 @@ else if (editing && buffer is not null)
 }
 else if (visual is not null)
 {
-    <article class="document-panel" aria-label="選択した文書" inert="@(panel == Panel.Settings)">
+    <article class="document-panel" aria-label="選択した文書" inert="@(panel == Panel.Settings)" tabindex="-1" @ref="visualKeyboardTarget" @onkeydown="VisualKeyAsync">
+        @if (metadataEdit is { Position: not null } meta)
+        {
+            <ElementMetadataEditor @key="meta" Text="@meta.Draft" TextChanged="text => UpdateMetadataDraft(meta, text)" PositionStyle="@meta.Position.Style" Commit="exit => CommitMetadataAsync(meta, exit)" />
+        }
         @if (tableMenu is { } menu)
         {
             <TableSelectionMenu @key="menu" Row="menu.Row" Column="menu.Column" EndRow="menu.EndRow" EndColumn="menu.EndColumn" SpanReason="@menu.SpanChoice.Reason" Split="menu.Split" X="menu.X" Y="menu.Y" RowReason="@menu.RowChoice.Reason" ColumnReason="@menu.ColumnChoice.Reason" Choose="CloseTableMenu" />
@@ -165,7 +169,7 @@ else if (preview is not null)
     private bool openExportAfterRender;
     private bool busy { get => CloseGuard.IsBusy || panel == Panel.Settings; set => CloseGuard.IsBusy = value; }
     private bool requiresExportWarning, editing, confirmOpen;
-    private bool Dirty => visual is null ? buffer?.IsDirty == true : visualDirty || visualSource != buffer?.Original;
+    private bool Dirty => metadataEdit?.HasChanges == true || (visual is null ? buffer?.IsDirty == true : visualDirty || visualSource != buffer?.Original);
     private DocumentEditBuffer? buffer;
     private int quoteCount;
     private string path = "";
@@ -470,7 +474,20 @@ else if (preview is not null)
             .Select(input => input.Paint(Highlighters)).ToArray();
         var diagrams = DiagramRendering.Render(await document.InvokeAsync<DiagramRendering.Input[]>("diagramInputs"), DiagramRenderers);
         var html = await document.InvokeAsync<string>("render", results, quoteResults, false, listingColors, diagrams);
-        var view = visualEditing ? await document.InvokeAsync<VisualDocument>("editable", syntax) : null;
+        var owners = visualEditing && syntax ? await MetadataAsync(module,source) : [];
+        var view = visualEditing ? await document.InvokeAsync<VisualDocument>("editable", syntax, owners.Values.ToArray()) : null;
+        if (syntax && view is not null)
+        {
+            var covered = owners.Values.Where(owner => owner.Context == "table" && view.Slots.Any(slot =>
+                slot.TableRange && slot.Line == owner.Start && slot.Count == owner.End-owner.Start &&
+                slot.Original == ElementMetadata.Read(source, owner))).ToArray();
+            if (covered.Length > 0)
+            {
+                foreach(var owner in covered) owners.Remove(owner.Body);
+                view = await document.InvokeAsync<VisualDocument>("editable", syntax, owners.Values.ToArray());
+            }
+            view.Metadata = owners;
+        }
         if (syntax && view is not null) view.QuoteReads = new(filePath, providers, [.. entries]);
         return (html, addition is null ? null : quoteResults[^1], requests.Length, quotes.RequiresExportWarning, view);
     }

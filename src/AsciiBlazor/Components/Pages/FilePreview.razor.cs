@@ -111,7 +111,13 @@ public partial class FilePreview : IAsyncDisposable
     [JSInvokable]
     public Task SaveLiveDocument(int session) => InvokeAsync(async () =>
     {
-        if (session != visualSession || confirmOpen) return;
+        if (confirmOpen) return;
+        if (visualRemountPending && (session == visualSession || session == visualRemountFromSession))
+        {
+            QueueVisualCommand(VisualCommand.Save);
+            return;
+        }
+        if (session != visualSession) return;
         await SaveDocumentAsync();
         StateHasChanged();
     });
@@ -176,6 +182,11 @@ public partial class FilePreview : IAsyncDisposable
             if (session == visualSession)
             {
                 controller = mounted;
+                if (metadataEdit is { PendingMount: true } element)
+                {
+                    element.PendingMount = false;
+                    await ReserveMetadataAsync(element);
+                }
                 if (pendingListFocus is { } focus)
                 {
                     pendingListFocus = null;
@@ -183,7 +194,23 @@ public partial class FilePreview : IAsyncDisposable
                     pendingTextRedo = null;
                     var beforeFrame = pendingBeforeFrame;
                     pendingBeforeFrame = null;
+                    // Finish the space release after the new frame is connected,
+                    // then transfer focus before asking it to restore the selected element.
+                    if (visualKeyboardHandoff)
+                        await mounted.InvokeVoidAsync("metadataSpace", 0, focus.Line, metadataToken, false);
+                    await visualFrame.FocusAsync(preventScroll: true);
                     await mounted.InvokeVoidAsync("focusListItem", focus, redo, beforeFrame);
+                }
+                if(pendingMetadataScroll is int scroll){pendingMetadataScroll=null;await mounted.InvokeVoidAsync("metadataScroll",scroll);}
+                if (visualRemountPending && session == visualSession && session != visualRemountFromSession)
+                {
+                    var metadataHistory = visualMetadataHistory;
+                    EndVisualRemount();
+                    if (visualCommands.Count > 0 && metadataEdit is null)
+                    {
+                        await CompleteVisualCommandsAsync(metadataHistory);
+                        StateHasChanged();
+                    }
                 }
             }
             else { await mounted.InvokeVoidAsync("close"); await mounted.DisposeAsync(); }
@@ -228,7 +255,7 @@ public partial class FilePreview : IAsyncDisposable
                 try { changed = (await controller.InvokeAsync<VisualTextEdit[]>("read")).Length > 0; }
                 catch (JSException) { }
             }
-            if ((!changed && visualSource == buffer?.Original) || await confirmDiscard()) return true;
+            if ((!changed && metadataEdit?.HasChanges != true && visualSource == buffer?.Original) || await confirmDiscard()) return true;
             await ResumeVisualAsync();
             return false;
         }
@@ -250,7 +277,7 @@ public partial class FilePreview : IAsyncDisposable
     private async Task<bool> ReadVisualAsync(Action<string, VisualTextEdit, int, int, string>? trackReplacement = null)
     {
         if (visual is null) return true;
-        if (busy || buffer is null) return false;
+        if (busy || buffer is null || metadataEdit is not null) return false;
         busy = true;
         try
         {
@@ -303,6 +330,8 @@ public partial class FilePreview : IAsyncDisposable
     {
         if (!preserveListHistory)
         {
+            EndVisualRemount();
+            visualCommands.Clear();
             listUndo.Clear();
             listRedo.Clear();
             pendingListFocus = null;

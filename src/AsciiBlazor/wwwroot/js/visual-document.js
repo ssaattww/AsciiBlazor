@@ -123,10 +123,11 @@ export function visualMapping(source, live = false, quoteLine = ()=>undefined, u
     class MappedHtml extends Html5Converter {
         convert(node,transform=null,options=null) {
             const html=super.convert(node,transform,options);
-            if(!live||transform && transform!==node.nodeName||!local(node)||!node.sourceLocation
+            const directive=node.context==='listing'&&node.lines?.length===1?quoteLine(node.lines[0]):undefined;
+            if(!live||transform && transform!==node.nodeName||node.document.isNested()||node.sourceLocation?.file&&directive===undefined||!node.sourceLocation
                 ||!['admonition','audio','colist','dlist','example','floating_title','image','listing','literal','stem','toc','olist','open','paragraph','pass','quote','sidebar','table','thematic_break','ulist','verse','video','page_break'].includes(node.context))return html;
             const id=anchors.size;
-            anchors.set(id,{line:node.sourceLocation.lineno-1,context:node.context});
+            anchors.set(id,{line:node.sourceLocation.lineno-1,context:node.context,directive});
             return Promise.resolve(html).then(value=>mapLiteralBody(value,node)?.replace(/^<[a-z][a-z0-9]*\b/i,m=>m+' '+anchorKey+'="'+id+'"'));
         }
         async convert_embedded(n) {
@@ -385,7 +386,7 @@ export function visualMapping(source, live = false, quoteLine = ()=>undefined, u
                 [...input.querySelectorAll('*')].every(n=>['STRONG','EM','CODE'].includes(n.tagName)) &&
                 slot.original.replace(/[*_`]/g,'')===input.textContent) nodes.set(output,slot);
         },
-        decorate(sourceTree) {
+        decorate(sourceTree,owners=[]) {
             // Keep local-only source strips and private author metadata out of exports.
             const clean=sourceTree.cloneNode(true), editableNodes=new Map(), editableAnchors=new Map();
             const originalWalker=document.createTreeWalker(sourceTree,NodeFilter.SHOW_ELEMENT);
@@ -400,6 +401,23 @@ export function visualMapping(source, live = false, quoteLine = ()=>undefined, u
             }
             // Add an editor only to the live clone; exported markup and native <dt>/<em>
             // retain their original structure, and a checkbox stays outside the input.
+            const ownerAt=new Map(owners.map(o=>[o.body,o]));
+            const childBoundaries=new Set(owners.flatMap(o=>o.childBoundaries));
+            const citationAt=new Map(owners.filter(o=>o.citation!=null).map(o=>[o.citation,o]));
+            for(const [node,mark] of editableAnchors) {
+                // A nearer parsed child is a boundary even when it has no attributes.
+                const owner=mark.directive==null?ownerAt.get(mark.line):citationAt.get(mark.directive);
+                if(owner?.context!==mark.context&&!childBoundaries.has(mark.line+":"+mark.context))continue;
+                node.dataset.blockOrigin=String(mark.line);
+                if(owner?.context===mark.context){
+                    node.dataset.metadataLine=String(owner.body);
+                    if(owner.childControls)node.dataset.metadataChildren=owner.childControls;
+                }
+            }
+            for(const [node,slot] of editableNodes)if(slot.kind==='heading'&&ownerAt.has(slot.line)){
+                node.dataset.blockOrigin=String(slot.line);
+                node.dataset.metadataLine=String(slot.line);
+            }
             for (const [node,slot] of [...editableNodes]) {
                 if(slot.kind!=='list-text')continue;
                 const span=document.createElement('span');span.textContent=slot.listPrefix&&slot.displayed==='{empty}'?'\u200b':slot.lead+slot.displayed;
@@ -476,8 +494,8 @@ function frameEditor() {
     parent.postMessage('ascii-visual-ready', '*');
 }
 
-export function editableDocument(sourceTree, baseCss, policy, mapping, syntax = false) {
-    const {clean, slots} = mapping.decorate(sourceTree);
+export function editableDocument(sourceTree, baseCss, policy, mapping, syntax = false, owners = []) {
+    const {clean, slots} = mapping.decorate(sourceTree,owners);
     const nonce = crypto.randomUUID().replaceAll('-', '');
     const html = '<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="' +
         policy + "; script-src 'nonce-" + nonce + "'; connect-src 'none'" + '"><style>' + baseCss +
@@ -590,6 +608,19 @@ export function mountVisual(frame, html, dotnet, generation) {
                 }).catch(()=>{ if(e.data.tableExpected)port1.postMessage({type:'table-invalid',id,revision}); });
                 return;
             }
+            if(e.data?.type==='metadata-destination'){
+                const {token,ownerLine,line,part,offset,row,column}=e.data;
+                dotnet.invokeMethodAsync('MetadataDestination',generation,token,ownerLine,line,part,offset,row,column,frame.clientHeight).catch(()=>{});return;
+            }
+            if(e.data?.type==='metadata-position'){
+                const v=e.data,box=frame.getBoundingClientRect();
+                dotnet.invokeMethodAsync('PositionElementMetadata',generation,v.token,Math.round(box.left+frame.clientLeft+v.x),
+                    Math.round(box.top+frame.clientTop+v.y),Math.round(v.width),Math.round(v.height),
+                    Math.round(box.top+frame.clientTop),Math.round(box.top+frame.clientTop+frame.clientHeight),Math.round(v.scroll)).catch(()=>{});return;
+            }
+            if(e.data?.type==='edit-element-metadata'){
+                dotnet.invokeMethodAsync('OpenElementMetadata',generation,e.data.line,frame.clientHeight).catch(()=>{});return;
+            }
             if (e.data === 'save-document') { dotnet.invokeMethodAsync('SaveLiveDocument', generation).catch(() => {}); return; }
             if(e.data?.type==='list-retag'){
                 const {line,part,beforeFrame,timeline,focus}=e.data;
@@ -633,6 +664,8 @@ export function mountVisual(frame, html, dotnet, generation) {
         insertElement(kind) { return ready.then(()=>port1.postMessage({type:'insert-element',kind})); },
         focusListItem(focus,redo=null,beforeFrame=null) { return ready.then(()=>port1.postMessage({type:'focus-list-item',focus,redo,beforeFrame})); },
         resume() { port1.postMessage('resume'); },
+        metadataSpace(height,line,token,focus) { return ready.then(()=>port1.postMessage({type:'metadata-space',height,line,token,focus})); },
+        metadataScroll(scroll) { return ready.then(()=>port1.postMessage({type:'metadata-scroll',scroll})); },
         close() {
             window.removeEventListener('message', connect);
             port1.close();

@@ -1732,30 +1732,229 @@ try {
     Write-Host 'PASS: Native titled CSV insertion while paragraph is active, caption, undo/redo and exact save/reopen.'
 
 
-    # Open only the second of two identical code blocks' source attributes.
+    # The clicked block owns the local metadata. The raw editor is a Razor
+    # control in the app, so query the app root, not just the WebView subdocument.
+    function Select-ElementMetadata([string]$Label,[string]$Expected) {
+        $group=Wait-Until -Description $Label -Condition {Find-RevealedName $Label ([System.Windows.Automation.ControlType]::Group) $true}
+        Click-VisibleButton $group -Pointer
+        $null=Wait-Until -Description "Metadata and body at $Label" -Condition {
+            $e=Get-PickerItem '属性を含む要素の AsciiDoc 構文' $true
+            $e -and $e.Current.HasKeyboardFocus -and ($e.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value.Replace("`r`n","`n") -ceq $Expected)
+        }
+    }
     $attributeFile=Join-Path $fixtures.FullName 'context-attributes.adoc'
     $attributeOriginal="= Note`r`n`r`nBefore`n`n[source,csharp]`n----`r`nvar a = 6;`n----`r`n`r`n[source,csharp]`n----`nvar a = 6;`r`n----"
     [IO.File]::WriteAllText($attributeFile,$attributeOriginal,$withBom)
     Use-FilePicker $attributeFile
     Select-LiveLine '段落 3 行目' 'Before'
-    if (Find-RevealedName '属性・区切り' ([System.Windows.Automation.ControlType]::Button) $true) {throw 'Inactive attribute control visible.'}
-    Select-LiveLine 'コード 12 行目' 'var a = 6;'
-    $entry=Wait-Until -Description 'Selected listing attributes' -Condition { Find-RevealedName '属性・区切り' ([System.Windows.Automation.ControlType]::Button) $true }
-    Click-VisibleButton $entry -Pointer
-    Select-LiveLine '原文 10 行目' '[source,csharp]'
-    Send-OwnedMenuKey '{END}{LEFT}{BACKSPACE 6}java'
-    Select-LiveLine '段落 3 行目' 'Before'
-    if (Find-RevealedName '属性・区切り' ([System.Windows.Automation.ControlType]::Button) $true) {throw 'Attribute control stayed on unrelated paragraph.'}
+    if (Get-PickerItem '属性を含む要素の AsciiDoc 構文' $true) {throw 'Metadata editor visible on an unrelated paragraph.'}
+    $block="[source,csharp]`n----`nvar a = 6;`n----"
+    Select-ElementMetadata 'コード 12 行目' $block
+    Send-OwnedMenuKey '^{HOME}{END}{LEFT}{BACKSPACE 6}java{ESC}'
     Open-MenuCommand 'ファイル' '文書を保存'
     $attributeExpected=$attributeOriginal.Replace("[source,csharp]`n----`n","[source,java]`n----`n")
-    $null=Wait-Until -Description 'Only the second attribute changed; original BOM and EOL' -Condition {
-        [Convert]::ToBase64String([IO.File]::ReadAllBytes($attributeFile)) -ceq [Convert]::ToBase64String([byte[]]($withBom.GetPreamble()+$withBom.GetBytes($attributeExpected)))
+    try {
+        $null=Wait-Until -Description 'Only the second attribute changed; original BOM and EOL' -Condition {
+            [Convert]::ToBase64String([IO.File]::ReadAllBytes($attributeFile)) -ceq [Convert]::ToBase64String([byte[]]($withBom.GetPreamble()+$withBom.GetBytes($attributeExpected)))
+        }
+    } finally {
+        if ($ExportEvidencePath) {
+            $dir=[IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($ExportEvidencePath))
+            $null=[IO.Directory]::CreateDirectory($dir)
+            Copy-Item -LiteralPath $attributeFile -Destination (Join-Path $dir 'metadata-native-key-result.adoc')
+            try {(Capture-GridPreview (Find-VisibleName '文書のプレビュー').Current.BoundingRectangle 'metadata-native-key-result').Dispose()}
+            catch {Write-Warning "Could not capture the owned metadata fixture preview: $_"}
+        }
     }
     Use-FilePicker $attributeFile
-    Select-LiveLine 'コード 12 行目' 'var a = 6;'
-    Send-OwnedMenuKey '%{ENTER}'
-    Select-LiveLine '原文 10 行目' '[source,java]'
-    Write-Host 'PASS: selected listing attributes via pointer/keyboard, exact save and reopen.'
+    Select-ElementMetadata 'コード 12 行目' ($block.Replace('csharp','java'))
+    Send-OwnedMenuKey '{ESC}'
+    Write-Host 'PASS: selected listing attributes and source, exact save and reopen.'
+
+    $gridPath=Join-Path $fixtures.FullName 'element-metadata.adoc'
+    $source="= Demo`r`n:toc: macro`n:station: North`r`n`r`ntoc::[]`n`n== Overview`n`n[discrete]`r`n=== Local heading`n`nNeighbor`r`n"
+    [IO.File]::WriteAllText($gridPath,$source,$withBom)
+    Use-FilePicker $gridPath
+    $area=(Find-VisibleName '文書のプレビュー').Current.BoundingRectangle
+    if ($ExportEvidencePath){(Capture-GridPreview $area 'metadata-01-reading').Dispose()}
+    Select-ElementMetadata '見出し 10 行目' "[discrete]`n=== Local heading"
+    if ($ExportEvidencePath){(Capture-GridPreview $area 'metadata-02-selected').Dispose()}
+    Send-OwnedMenuKey '^{END}X'
+    $null=Wait-Until -Description 'Uncommitted metadata draft' -Condition {
+        $editor=Get-PickerItem '属性を含む要素の AsciiDoc 構文' $true
+        $editor -and $editor.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value.EndsWith('Local headingX')
+    }
+    $null=$process.CloseMainWindow()
+    $back=Wait-Until -Description 'Native close sees the uncommitted metadata draft' -Condition {Find-VisibleName '編集に戻る'}
+    Click-VisibleButton $back
+    $retained=Wait-Until -Description 'Draft retained after canceling native close' -Condition {
+        $editor=Get-PickerItem '属性を含む要素の AsciiDoc 構文' $true
+        if ($editor -and $editor.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value.EndsWith('Local headingX')) {$editor}
+    }
+    if ($ExportEvidencePath){(Capture-GridPreview $area 'metadata-05-close-retained').Dispose()}
+    Click-VisibleButton $retained -Pointer
+    Send-OwnedMenuKey '^{END}{BACKSPACE}'
+    Assert-GridBytes $source
+    Send-OwnedMenuKey '^{HOME}+{END}+{RIGHT}{BACKSPACE}{ESC}'
+    $null=Wait-Until -Description 'Floating title now included in TOC' -Condition {
+        $txt=Get-PreviewText -Observe @('Local heading')
+        $txt.Contains('Local heading［参照先の読み込みは後続対応］')
+    }
+    if ($ExportEvidencePath){(Capture-GridPreview $area 'metadata-03-toc').Dispose()}
+    Send-OwnedMenuKey '^z'
+    $null=Wait-Until -Description 'Undo excludes floating title from TOC' -Condition {
+        $txt=Get-PreviewText -Observe @('Local heading')
+        $txt.Contains('Local heading') -and !$txt.Contains('Local heading［参照先の読み込みは後続対応］')
+    }
+    Send-OwnedMenuKey '^y^s^s'
+    try {
+        Assert-GridBytes ($source.Replace("[discrete]`r`n",''))
+    } finally {
+        if ($ExportEvidencePath) {
+            $dir=[IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($ExportEvidencePath))
+            Copy-Item -LiteralPath $gridPath -Destination (Join-Path $dir 'metadata-redo-key-result.adoc')
+            try {(Capture-GridPreview (Find-VisibleName '文書のプレビュー').Current.BoundingRectangle 'metadata-redo-key-result').Dispose()}
+            catch {Write-Warning "Could not capture the owned metadata history fixture: $_"}
+        }
+    }
+    Use-FilePicker $gridPath
+    $null=Wait-Until -Description 'Reopened heading in TOC' -Condition {
+        $txt=Get-PreviewText -Observe @('Local heading')
+        $txt.Contains('Local heading［参照先の読み込みは後続対応］')
+    }
+    if ($ExportEvidencePath){(Capture-GridPreview $area 'metadata-04-reopened').Dispose()}
+    Write-Host 'PASS: pointer opens metadata and heading, TOC follows removal/undo/redo, exact bytes after save and reopen.'
+
+    Open-MenuCommand 'ファイル' 'HTML として保存'
+    $metadataHtml=Join-Path $fixtures.FullName 'element-metadata.html'
+    Set-PickerInput 'HTML の保存先' $metadataHtml
+    Use-PickerItem 'この場所に HTML を保存'
+    $null=Wait-Until -Description 'Export contains only rendered content' -Condition {
+        if (!(Test-Path $metadataHtml)) {return $false}
+        $h=[IO.File]::ReadAllText($metadataHtml)
+        $h.Contains('Local heading') -and !$h.Contains('data-metadata-line') -and !$h.Contains('ab-owner-') -and !$h.Contains('element-metadata-editor')
+    }
+
+    $gridPath=Join-Path $fixtures.FullName 'metadata-history-order.adoc'
+    $source="= History`r`n`r`n[discrete]`n== First`r`n`r`n[discrete]`n== Second`r`n`r`nNeighbor"
+    [IO.File]::WriteAllText($gridPath,$source,$withBom)
+    Use-FilePicker $gridPath
+    Select-ElementMetadata '見出し 4 行目' "[discrete]`n== First"
+    Send-OwnedMenuKey '^{END}X{ESC}'
+    Select-ElementMetadata '見出し 7 行目' "[discrete]`n== Second"
+    Send-OwnedMenuKey '^{END}X{ESC}'
+    $null=Wait-Until -Description 'Second changed element is visible' -Condition {(Get-PreviewText -Observe @('SecondX')).Contains('SecondX')}
+    Send-OwnedMenuKey '^z^s^s'
+    try {
+        Assert-GridBytes ($source.Replace('== First','== FirstX'))
+    } finally {
+        if ($ExportEvidencePath) {
+            $dir=[IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($ExportEvidencePath))
+            Copy-Item -LiteralPath $gridPath -Destination (Join-Path $dir 'metadata-undo-key-result.adoc')
+            try {(Capture-GridPreview (Find-VisibleName '文書のプレビュー').Current.BoundingRectangle 'metadata-undo-key-result').Dispose()}
+            catch {Write-Warning "Could not capture the owned metadata undo fixture: $_"}
+        }
+    }
+    Use-FilePicker $gridPath
+    Select-ElementMetadata '見出し 4 行目' "[discrete]`n== FirstX"
+    Send-OwnedMenuKey '{ESC}'
+    Select-ElementMetadata '見出し 7 行目' "[discrete]`n== Second"
+    Send-OwnedMenuKey '{ESC}'
+    Write-Host 'PASS: keyboard undo immediately followed by repeated save retains only the first changed element.'
+
+    $gridPath=Join-Path $fixtures.FullName 'same-heading-id.adoc'
+    $m1='[[first]]'; $m2='[[second]]'; $key1='[.blue,note-x="both",project-note="A,B"]'; $key2=$key1.Replace('A,B','B,C')
+    $source="= Test`r`n:station: North`n`n$m1`n$key1`r`n== Duplicate`r`n`r`nOne`n`n$m2`r`n$key2`n== Duplicate`r`n`r`nTwo`n"
+    [IO.File]::WriteAllText($gridPath,$source,$withBom)
+    Use-FilePicker $gridPath
+    Select-ElementMetadata '見出し 12 行目' "$m2`n$key2`n== Duplicate"
+    Send-OwnedMenuKey '^{HOME}{DOWN}{END}{LEFT 2}{BACKSPACE 3}D,E{ESC}'
+    Open-MenuCommand 'ファイル' '文書を保存'
+    Assert-GridBytes ($source.Replace('B,C','D,E'))
+    Use-FilePicker $gridPath
+    Select-ElementMetadata '見出し 6 行目' "$m1`n$key1`n== Duplicate"
+    Send-OwnedMenuKey '{ESC}'
+    Select-ElementMetadata '見出し 12 行目' ("$m2`n$key2`n== Duplicate".Replace('B,C','D,E'))
+    Send-OwnedMenuKey '{ESC}'
+    Write-Host 'PASS: duplicate heading, custom quoted attribute, distinct ID, unchanged neighboring bytes and document attribute.'
+
+    $gridPath=Join-Path $fixtures.FullName 'metadata-transition.adoc'
+    $source="= Transition`r`n`n[[one]]`n[discrete]`r`n== Duplicate`n`n[[two]]`r`n[discrete]`n== Duplicate`r`n`nNeighbor"
+    [IO.File]::WriteAllText($gridPath,$source,$withBom)
+    Use-FilePicker $gridPath
+    Select-ElementMetadata '見出し 5 行目' "[[one]]`n[discrete]`n== Duplicate"
+    Select-ElementMetadata '見出し 9 行目' "[[two]]`n[discrete]`n== Duplicate"
+    Send-OwnedMenuKey '{ESC}'
+    Select-ElementMetadata '見出し 5 行目' "[[one]]`n[discrete]`n== Duplicate"
+    Send-OwnedMenuKey '^{HOME}{DOWN}{HOME}+{END}+{RIGHT}{BACKSPACE}'
+    Select-ElementMetadata '見出し 9 行目' "[[two]]`n[discrete]`n== Duplicate"
+    if ($ExportEvidencePath){(Capture-GridPreview (Find-VisibleName '文書のプレビュー').Current.BoundingRectangle 'metadata-08-next-owner').Dispose()}
+    Send-OwnedMenuKey '{ESC}'
+    Send-OwnedMenuKey '^s'
+    Assert-GridBytes ($source.Replace("[discrete]`r`n",''))
+    Use-FilePicker $gridPath
+    Select-ElementMetadata '見出し 8 行目' "[[two]]`n[discrete]`n== Duplicate"
+    Send-OwnedMenuKey '{ESC}'
+    Write-Host 'PASS: native consecutive attributed headings, distinct IDs, removed metadata line rebased, Escape and keyboard save exact bytes.'
+
+    $gridPath=Join-Path $fixtures.FullName 'metadata-physical.adoc'
+    $physical="[discrete]  `r`n// preserve comment`n[[scope]]`n  `n////`n[.ignored]`n////`r`n[custom=`"x`"]`n== Alpha"
+    $source="= Context`r`n:station: North`n`n$physical`r`n`r`nNeighbor"
+    [IO.File]::WriteAllText($gridPath,$source,$withBom)
+    Use-FilePicker $gridPath
+    Select-ElementMetadata '見出し 12 行目' ($physical.Replace("`r`n","`n"))
+    if ($ExportEvidencePath){(Capture-GridPreview (Find-VisibleName '文書のプレビュー').Current.BoundingRectangle 'metadata-09-physical').Dispose()}
+    Send-OwnedMenuKey '^{END}X{ESC}'
+    Send-OwnedMenuKey '^s^s'
+    try {
+        Assert-GridBytes ($source.Replace('== Alpha','== AlphaX'))
+    } finally {
+        if ($ExportEvidencePath) {
+            $dir=[IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($ExportEvidencePath))
+            Copy-Item -LiteralPath $gridPath -Destination (Join-Path $dir 'metadata-physical-key-result.adoc')
+            try {(Capture-GridPreview (Find-VisibleName '文書のプレビュー').Current.BoundingRectangle 'metadata-physical-key-result').Dispose()}
+            catch {Write-Warning "Could not capture the owned physical metadata fixture: $_"}
+        }
+    }
+    Use-FilePicker $gridPath
+    Select-ElementMetadata '見出し 12 行目' ($physical.Replace("`r`n","`n").Replace('== Alpha','== AlphaX'))
+    Send-OwnedMenuKey '{ESC}'
+    Write-Host 'PASS: native attribute trailing spaces, whitespace-only line, line and block comments, ID, custom attribute and exact mixed line endings.'
+
+    $gridPath=Join-Path $fixtures.FullName 'metadata-short-open.adoc'
+    $physical="[.chosen]`n////`ncomment`n////`n[custom=`"one`"]`nUnique"
+    $source="= Context`r`n`n[source]`n--`r`n////`n--`r`n`n$physical`r`n`nNeighbor"
+    [IO.File]::WriteAllText($gridPath,$source,$withBom)
+    Use-FilePicker $gridPath
+    Select-ElementMetadata '段落 13 行目' $physical
+    if ($ExportEvidencePath){(Capture-GridPreview (Find-VisibleName '文書のプレビュー').Current.BoundingRectangle 'metadata-10-short-opaque').Dispose()}
+    Send-OwnedMenuKey '^{END}X^s'
+    Assert-GridBytes ($source.Replace('Unique','UniqueX'))
+    Use-FilePicker $gridPath
+    Select-ElementMetadata '段落 13 行目' ($physical.Replace('Unique','UniqueX'))
+    Send-OwnedMenuKey '{ESC}'
+    Write-Host 'PASS: native short source block, next owner comment and both attributes, direct Ctrl+S, exact bytes and reopen.'
+
+    $scrollFile=Join-Path $fixtures.FullName 'metadata-scroll.adoc'
+    $scrollSource="= Scroll`n`n[discrete]`n=== Scroll owner`n`n== Next visible`n`n" + ((1..35 | ForEach-Object {"Scroll paragraph $_`n`n"}) -join '')
+    [IO.File]::WriteAllText($scrollFile,$scrollSource,$withBom)
+    Use-FilePicker $scrollFile
+    Select-ElementMetadata '見出し 4 行目' "[discrete]`n=== Scroll owner"
+    Send-OwnedMenuKey '^{END}X'
+    Select-LiveLine '見出し 6 行目' '== Next visible'
+    Send-OwnedMenuKey '{ESC}'
+    Assert-PreviewText @('Scroll ownerX') @()
+    Send-OwnedMenuKey '^z'
+    Select-ElementMetadata '見出し 4 行目' "[discrete]`n=== Scroll owner"
+    $scrollArea=(Find-VisibleName '文書のプレビュー').Current.BoundingRectangle
+    if ($ExportEvidencePath){(Capture-GridPreview $scrollArea 'metadata-06-before-scroll').Dispose()}
+    for($i=0;$i -lt 12 -and (Get-PickerItem '属性を含む要素の AsciiDoc 構文' $true);$i++) {Scroll-OwnedPreview; Start-Sleep -Milliseconds 150}
+    $null=Wait-Until -Description 'Metadata editor disappears when its owner scrolls outside the frame' -Condition {!(Get-PickerItem '属性を含む要素の AsciiDoc 構文' $true)}
+    if ($ExportEvidencePath){(Capture-GridPreview $scrollArea 'metadata-07-after-scroll').Dispose()}
+    Select-LiveLine '見出し 6 行目' '== Next visible'
+    Send-OwnedMenuKey '{ESC}'
+    if([IO.File]::ReadAllText($scrollFile) -cne $scrollSource){throw 'Scrolling modified original source.'}
+    Write-Host 'PASS: scrolling exits the attribute editor and the next heading remains clickable.'
 
     # Inspect the changed excerpt in the live frame before saving or reopening.
     $liveQuoteFile = Join-Path $fixtures.FullName 'live-quote.adoc'

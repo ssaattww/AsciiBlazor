@@ -1,4 +1,5 @@
 using AsciiBlazor.Preview;
+ElementMetadataChecks.Run();
 
 {
     var baseDirectory = Path.GetFullPath(Path.GetTempPath());

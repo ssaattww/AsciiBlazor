@@ -1,0 +1,284 @@
+using AsciiBlazor.Preview;
+using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.Components.Web;
+using Microsoft.JSInterop;
+
+namespace AsciiBlazor.Components.Pages;
+
+public partial class FilePreview
+{
+    private sealed record SourceChange(string Before, int Start, int End, string Replacement);
+    private sealed record MetadataClick(int? OwnerLine, int Line, int Part, int? Offset, int? Row, int? Column, int ViewportHeight);
+    private sealed class MetadataEdit(string source, ElementMetadata.Range range, int frameLine, int viewportHeight,
+        int token, IReadOnlyDictionary<int, ElementMetadata.Range> owners, IReadOnlyList<SourceChange> changes)
+    {
+        internal string Source { get; } = source;
+        internal ElementMetadata.Range Range { get; } = range;
+        internal int FrameLine { get; } = frameLine;
+        internal int ViewportHeight { get; } = viewportHeight;
+        internal int Token { get; } = token;
+        internal string Original { get; } = ElementMetadata.Read(source, range);
+        internal string Draft { get; set; } = ElementMetadata.Read(source, range);
+        internal bool HasChanges => Draft != Original;
+        internal int Height => Math.Min(Math.Clamp(Original.Count(c => c == '\n') + 2, 3, 14) * 24, Math.Max(24, ViewportHeight * 3 / 5));
+        internal MetadataPosition? Position { get; set; }
+        internal MetadataClick? Destination { get; set; }
+        internal bool PendingMount { get; set; }
+        internal IReadOnlyDictionary<int, ElementMetadata.Range> Owners { get; } = owners;
+        internal IReadOnlyList<SourceChange> Changes { get; } = changes;
+
+        internal int? SourceLine(int line)
+        {
+            try
+            {
+                foreach (var change in Changes)
+                    line = ListStructure.RebaseLine(line, change.Before, change.Start, change.End, change.Replacement);
+                return line;
+            }
+            catch (InvalidDataException) { return null; }
+        }
+
+        internal int? DestinationLine(int frameLine)
+        {
+            if (SourceLine(frameLine) is not int line || line >= Range.Start && line < Range.End) return null;
+            return line < Range.End ? line : line + Draft.Count(c => c == '\n') + 1 - (Range.End - Range.Start);
+        }
+    }
+
+    private sealed record MetadataPosition(int X, int Y, int Width, int Height, int Top, int Bottom, int Scroll)
+    {
+        internal bool Outside => Height <= 0 || Y + Height <= Top || Y >= Bottom;
+        internal string Style => $"left:{X}px;top:{Y}px;width:{Width}px;height:{Height}px;clip-path:inset({Math.Max(0, Top - Y)}px 0 {Math.Max(0, Y + Height - Bottom)}px 0)";
+    }
+    private MetadataEdit? metadataEdit;
+    private int metadataToken;
+    private int? pendingMetadataScroll;
+    private ElementReference visualKeyboardTarget;
+    private bool visualRemountPending, visualKeyboardHandoff, visualMetadataHistory;
+    private int? visualRemountFromSession;
+    private enum VisualCommand { Save, Undo, Redo }
+    private readonly Queue<VisualCommand> visualCommands = new();
+
+    private async Task BeginVisualRemountAsync(bool keyboardHandoff, bool metadataHistory = false)
+    {
+        visualRemountPending = true;
+        visualRemountFromSession = visualSession;
+        visualKeyboardHandoff = keyboardHandoff;
+        visualMetadataHistory = keyboardHandoff && metadataHistory;
+        if (keyboardHandoff) await visualKeyboardTarget.FocusAsync(preventScroll: true);
+    }
+
+    private void EndVisualRemount()
+    {
+        visualRemountPending = visualKeyboardHandoff = visualMetadataHistory = false;
+        visualRemountFromSession = null;
+    }
+
+    private void QueueVisualCommand(VisualCommand command)
+    {
+        if (command != VisualCommand.Save || visualCommands.Count == 0 || visualCommands.Last() != VisualCommand.Save)
+            visualCommands.Enqueue(command);
+    }
+
+    private async Task VisualKeyAsync(KeyboardEventArgs key)
+    {
+        if (!(key.CtrlKey || key.MetaKey)) return;
+        if (key.Key.Equals("s", StringComparison.OrdinalIgnoreCase))
+        {
+            if (metadataEdit is { } active)
+            {
+                QueueVisualCommand(VisualCommand.Save);
+                if (!busy) await CommitMetadataAsync(active, ElementMetadataEditor.Exit.Save);
+            }
+            else if (visualRemountPending) QueueVisualCommand(VisualCommand.Save);
+        }
+        else if (visualRemountPending && visualMetadataHistory && metadataEdit is null)
+        {
+            // The replacement metadata frame has no local text history to intercept.
+            if (key.Key.Equals("z", StringComparison.OrdinalIgnoreCase))
+                QueueVisualCommand(key.ShiftKey ? VisualCommand.Redo : VisualCommand.Undo);
+            else if (key.Key.Equals("y", StringComparison.OrdinalIgnoreCase))
+                QueueVisualCommand(VisualCommand.Redo);
+        }
+    }
+
+    private async Task CompleteVisualCommandsAsync(bool metadataHistory = false)
+    {
+        while (!visualRemountPending && metadataEdit is null && visualCommands.TryDequeue(out var command))
+        {
+            if (command == VisualCommand.Save) await SaveDocumentAsync();
+            else if (metadataHistory)
+            {
+                var reverse = command == VisualCommand.Redo;
+                var history = reverse ? listRedo : listUndo;
+                if (history.TryPeek(out var step) && step.IsMetadata)
+                    await LiveListHistory(visualSession, reverse, null, false);
+                else await ResumeVisualAsync();
+            }
+        }
+    }
+
+    private static async Task<Dictionary<int, ElementMetadata.Range>> MetadataAsync(IJSObjectReference module, string source)
+    {
+        if (!ElementMetadata.MightHaveMetadata(source)) return [];
+        var actual = await module.InvokeAsync<ElementMetadata.Node[]>("metadataNodes", source.TrimStart('\uFEFF'), "");
+        var plan = ElementMetadata.Prepare(source, actual);
+        if (plan.Starts.Length == 0) return [];
+        var probe = await module.InvokeAsync<ElementMetadata.Node[]>("metadataNodes", plan.Source, plan.Key);
+        return ElementMetadata.Resolve(source, plan, actual, probe);
+    }
+
+    /// <summary>クリックした解析ブロックに所属する属性と局所原文を、その位置に開きます。</summary>
+    [JSInvokable]
+    public async Task OpenElementMetadata(int session, int line, int viewportHeight)
+    {
+        if (session != visualSession || !syntaxMode || buffer is null || visual is null ||
+            !visual.Metadata.TryGetValue(line, out var owner)) return;
+        if (metadataEdit is { } current)
+        {
+            if (current.FrameLine != line)
+                current.Destination = new(line, line, 0, null, null, null, viewportHeight);
+            return;
+        }
+        if (busy) return;
+        var frameLine = line;
+        var changes = new List<SourceChange>();
+        if (!await ReadVisualAsync((before, _, from, to, raw) =>
+        {
+            changes.Add(new(before, from, to, raw));
+            line = ListStructure.RebaseLine(line, before, from, to, raw);
+        })) return;
+        var source = buffer.Current;
+        var owners = visual.Metadata;
+        if (source != visualSource)
+        {
+            await using var module = await JS.InvokeAsync<IJSObjectReference>("import", "./js/file-preview.js");
+            owners = await MetadataAsync(module, source);
+            if (!owners.TryGetValue(line, out var next) || next.Context != owner.Context) { await ResumeVisualAsync(); return; }
+            owner = next;
+        }
+        metadataEdit = new(source, owner, frameLine, viewportHeight, ++metadataToken, owners, changes);
+        await ReserveMetadataAsync(metadataEdit);
+        await ResumeVisualAsync();
+    }
+
+    private async Task ReserveMetadataAsync(MetadataEdit edit)
+    {
+        if (controller is not null)
+            await controller.InvokeVoidAsync("metadataSpace", edit.Height, edit.FrameLine, edit.Token, false);
+    }
+
+    /// <summary>ブラウザから受け取った表示範囲に、局所編集欄を合わせます。</summary>
+    [JSInvokable]
+    public Task PositionElementMetadata(int session, int token, int x, int y, int width, int height, int top, int bottom, int scroll) => InvokeAsync(async () =>
+    {
+        if (session != visualSession || metadataEdit is not { } active || active.Token != token || busy) return;
+        var position = new MetadataPosition(x, y, width, height, top, bottom, scroll);
+        if (position.Outside)
+        {
+            await CommitMetadataAsync(active, ElementMetadataEditor.Exit.Scroll, scroll);
+            StateHasChanged();
+            return;
+        }
+        if (active.Position == position) return;
+        active.Position = position;
+        StateHasChanged();
+    });
+
+    /// <summary>クリック位置を保持し、確定後の解析結果から次の編集対象を選び直します。</summary>
+    [JSInvokable]
+    public Task MetadataDestination(int session, int token, int? ownerLine, int line, int part, int? offset, int? row, int? column, int viewportHeight) => InvokeAsync(() =>
+    {
+        if (session != visualSession || metadataEdit is not { } active || active.Token != token) return;
+        active.Destination = new(ownerLine, line, part, offset, row, column, viewportHeight);
+    });
+
+    private MetadataEdit? NextMetadata(MetadataEdit active, MetadataClick click, bool remounted, string source)
+    {
+        if (click.OwnerLine is not int frameLine || active.SourceLine(frameLine) is not int beforeLine ||
+            active.DestinationLine(frameLine) is not int afterLine || !active.Owners.TryGetValue(beforeLine, out var beforeOwner)) return null;
+        var owners = remounted ? visual!.Metadata : active.Owners;
+        if (!owners.TryGetValue(afterLine, out var owner) || owner.Context != beforeOwner.Context ||
+            ElementMetadata.Read(source, owner) != ElementMetadata.Read(active.Source, beforeOwner)) return null;
+        return new(source, owner, remounted ? afterLine : frameLine, click.ViewportHeight, ++metadataToken,
+            owners, remounted ? [] : active.Changes) { PendingMount = remounted };
+    }
+
+    private ListFocus? NextSlot(MetadataEdit active, MetadataClick click, VisualDocument before, bool remounted)
+    {
+        if (click.OwnerLine.HasValue || active.DestinationLine(click.Line) is not int line) return null;
+        var slot = before.Slots.SingleOrDefault(s => s.Line == click.Line && s.Part == click.Part);
+        if (slot is null) return null;
+        if (remounted && !visual!.Slots.Any(s => s.Line == line && s.Part == slot.Part && s.Kind == slot.Kind &&
+            s.Original == slot.Original && s.Prefix == slot.Prefix)) return null;
+        return new(remounted ? line : click.Line, click.Offset, Part: slot.Part, RawOffset: true,
+            CellRow: slot.TableRange ? click.Row : null, CellColumn: slot.TableRange ? click.Column : null);
+    }
+
+    private void UpdateMetadataDraft(MetadataEdit active, string text)
+    {
+        if (!ReferenceEquals(metadataEdit, active)) return;
+        active.Draft = text;
+        CloseGuard.IsDirty = Dirty;
+    }
+
+    private async Task CommitMetadataAsync(MetadataEdit active, ElementMetadataEditor.Exit exit, int? scroll = null)
+    {
+        if (!ReferenceEquals(metadataEdit, active) || busy || buffer is null || visual is not { } previous) return;
+        var source = active.Source;
+        busy = true;
+        try
+        {
+            var next = ElementMetadata.Replace(source, active.Range, active.Draft);
+            var changed = source != next;
+            var back = new ListFocus(active.Range.Body, null, DisplayOnly: true);
+            if (changed)
+            {
+                // Keep keyboard input in the Razor component while the old frame is replaced.
+                await BeginVisualRemountAsync(exit is ElementMetadataEditor.Exit.Escape or ElementMetadataEditor.Exit.Save or ElementMetadataEditor.Exit.Scroll, metadataHistory: true);
+                var after = new ListFocus(active.Range.Start, null, DisplayOnly: true);
+                pendingMetadataScroll = scroll;
+                await RemountListAsync(next, after);
+                var owner = visual!.Metadata.Values.SingleOrDefault(o => o.Start == active.Range.Start && o.Context == active.Range.Context);
+                var body = owner?.Body ?? active.Range.Start;
+                var slot = visual.Slots.FirstOrDefault(s => s.Line == body);
+                after = new ListFocus(body, null, DisplayOnly: true, Part: slot?.Part ?? 0);
+                pendingListFocus = after;
+                RememberListStep(new(source, next, back, after, source, null, IsMetadata: true));
+            }
+            else
+            {
+                if (exit is ElementMetadataEditor.Exit.Escape or ElementMetadataEditor.Exit.Scroll or ElementMetadataEditor.Exit.Save)
+                    await visualFrame.FocusAsync(preventScroll: true);
+                if (controller is not null)
+                    await controller.InvokeVoidAsync("metadataSpace", 0, active.FrameLine, active.Token, exit == ElementMetadataEditor.Exit.Escape);
+                await ResumeVisualAsync();
+            }
+
+            metadataEdit = null;
+            if (exit == ElementMetadataEditor.Exit.Blur && active.Destination is { } click)
+            {
+                metadataEdit = NextMetadata(active, click, changed, next);
+                if (metadataEdit is not null)
+                {
+                    pendingListFocus = null;
+                    if (!changed) await ReserveMetadataAsync(metadataEdit);
+                }
+                else if (NextSlot(active, click, previous, changed) is { } destination)
+                {
+                    if (changed) pendingListFocus = destination;
+                    else if (controller is not null) await controller.InvokeVoidAsync("focusListItem", destination);
+                }
+            }
+            CloseGuard.IsDirty = Dirty;
+        }
+        catch (Exception)
+        {
+            EndVisualRemount();
+            visualCommands.Clear();
+            notice = "この要素を再表示できませんでした。編集内容を確認してください。";
+        }
+        finally { busy = false; }
+        if (!visualRemountPending && metadataEdit is null) await CompleteVisualCommandsAsync();
+    }
+}
