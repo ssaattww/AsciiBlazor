@@ -290,6 +290,13 @@ export async function listTagSites(source,changed){
 
 // The local syntax editor owns one table, not a pair of loose delimiters that
 // could swallow the next table or paragraph. Parse without resolving any assets.
+// Call the bundled Asciidoctor renderer for the C# selection menu's candidate.
+export async function verifyRenderedTable(raw, expected, context, tableCaption, caption) {
+    const plan = await prepareDocument(raw, false, false, '', context, null, {autoCaption:tableCaption});
+    const doc = new DOMParser().parseFromString(await plan.render([], [], true), 'text/html');
+    return tableMatches(doc, expected, caption);
+}
+
 export function tableMatches(document,expected,caption=null){
     const tables=document.querySelectorAll('table');
     return tables.length===1&&(caption==null||(tables[0].caption?.textContent??'')===caption)&&JSON.stringify(tableSignature(tables[0]))===JSON.stringify(expected);

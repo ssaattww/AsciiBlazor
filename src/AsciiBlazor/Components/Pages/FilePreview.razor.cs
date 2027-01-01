@@ -310,6 +310,7 @@ public partial class FilePreview : IAsyncDisposable
             pendingBeforeFrame = null;
         }
         CloseGuard.CheckVisualClose = null;
+        CloseTableMenu();
         visual = null;
         quoteRevision = 0;
         mountFailed = false;
