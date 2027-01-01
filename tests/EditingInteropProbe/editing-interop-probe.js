@@ -24,7 +24,7 @@ async function operation(dotnet,managed,trial,insertions){
     const view=await prepareDocument(source,true,true,'',null,units);
     const f=document.createElement('iframe');f.allow='focus-without-user-activation *';
     f.style='width:900px;height:500px';f.sandbox.add('allow-scripts','allow-same-origin');document.body.append(f);
-    const ctrl=mountVisual(f,view.editable(true).html,dotnet,1,insertions);
+    const ctrl=mountVisual(f,view.editable(true,[],insertions).html,dotnet,1);
     try{
         await ctrl.read();ctrl.resume();const d=f.contentDocument;
         await waitFor(d,()=>!d.body.inert);

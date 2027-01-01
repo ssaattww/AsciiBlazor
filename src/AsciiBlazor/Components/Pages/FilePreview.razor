@@ -477,7 +477,8 @@ else if (preview is not null)
         var html = await document.InvokeAsync<string>("render", results, quoteResults, false, listingColors, diagrams,
             syntax && images.SmallEditableFigures.Count != 0 && FigureEditor is not null ? images.SmallEditableFigures : []);
         var owners = visualEditing && syntax ? await MetadataAsync(module,source) : [];
-        var view = visualEditing ? await document.InvokeAsync<VisualDocument>("editable", syntax, owners.Values.ToArray()) : null;
+        var insertions = syntax ? InsertableElements : Array.Empty<InsertionElement>();
+        var view = visualEditing ? await document.InvokeAsync<VisualDocument>("editable", syntax, owners.Values.ToArray(), insertions) : null;
         if (syntax && view is not null)
         {
             var covered = owners.Values.Where(owner => owner.Context == "table" && view.Slots.Any(slot =>
@@ -486,7 +487,7 @@ else if (preview is not null)
             if (covered.Length > 0)
             {
                 foreach(var owner in covered) owners.Remove(owner.Body);
-                view = await document.InvokeAsync<VisualDocument>("editable", syntax, owners.Values.ToArray());
+                view = await document.InvokeAsync<VisualDocument>("editable", syntax, owners.Values.ToArray(), insertions);
             }
             view.Metadata = owners;
         }

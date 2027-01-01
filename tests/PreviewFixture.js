@@ -3,10 +3,14 @@
 // representative source regions.
 import * as preview from '../src/AsciiBlazor/wwwroot/js/file-preview.js';
 import { physicalUnits } from './SourceRegionFixture.js';
+import { insertionFixture } from './InsertionFixture.js';
 const units = source => physicalUnits(source.split(/\r\n|\r|\n/));
 export * from '../src/AsciiBlazor/wwwroot/js/file-preview.js';
-export function prepareDocument(source,visual=false,live=false,imagesDir='',context=null){
-    return preview.prepareDocument(source,visual,live,imagesDir,context,live?units(source):null);
+export async function prepareDocument(source,visual=false,live=false,imagesDir='',context=null){
+    const doc=await preview.prepareDocument(source,visual,live,imagesDir,context,live?units(source):null);
+    const editable=doc.editable;
+    doc.editable=(syntax=false,owners=[],figures=false)=>editable(syntax,owners,insertionFixture(figures));
+    return doc;
 }
 export function verifyVisual(plan){
     return preview.verifyVisual({...plan,units:plan.live?units(plan.source):null});

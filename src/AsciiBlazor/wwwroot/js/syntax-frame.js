@@ -1,5 +1,5 @@
 // Runs inside the opaque preview frame. Only parser-issued source anchors become editable.
-export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, tableSignature, replaceAppearance) {
+export function syntaxFrame({headerLine, empty, tailTableContext, insertions: catalog}, tableGrid, tableSignature, replaceAppearance) {
     const groups = [], undo = [], redo = [], listRegions = [];
     let localBranchChanged = false;
     let port, active, helper, lastCaret, listRequestFocus, composing = false, pointerTransfer = false, listPending = false, nextId = 0, revision = 0;
@@ -7,7 +7,8 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
     let deferredLayout, quoteRefreshQueued = false;
     let diagramRevision=0, diagramTimer, diagramSignature;
     const names = {heading:'見出し', paragraph:'段落', cell:'表のセル', quote:'引用本文', item:'項目','list-text':'項目本文','block-text':'ブロック本文', code:'コード',image:'画像',range:'原文'};
-    const insertions = new Map();
+    const insertions = new Map(catalog.map(item=>[item.key,item]));
+    let figuresAvailable=false;
     function editFigure(target,draft=null) {
         const channel=new MessageChannel();
         document.body.inert=true;
@@ -116,7 +117,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
     const cellName=(cell,value)=>value||'空のセル ('+(cell.parentElement.rowIndex+1)+' 行 '+(cell.cellIndex+1)+' 列)';
     function syncFigureHandle(image){
         const existing=image.nextElementSibling?.matches('button.drawio-handle')?image.nextElementSibling:null;
-        if(!insertions.has('drawing')||!image.hasAttribute('data-small-diagram')){existing?.remove();return;}
+        if(!figuresAvailable||!image.hasAttribute('data-small-diagram')){existing?.remove();return;}
         if(existing)return;
         const button=document.createElement('button');
         button.type='button';button.className='drawio-handle';button.textContent='図を編集';image.after(button);
@@ -578,7 +579,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
                 return src===image.dataset.editImageTarget&&alt===image.alt;
             });
             const idx=candidates.length===1?candidates[0].i:null;
-            if(insertions.has('drawing') && image && /\.(?:dio|drawio)\.svg$/i.test(image.dataset.editImageTarget??'')){
+            if(figuresAvailable && image && /\.(?:dio|drawio)\.svg$/i.test(image.dataset.editImageTarget??'')){
                 const target=image.dataset.editImageTarget;
                 const result=await editFigure(target);
                 if(!result?.ordinary){
@@ -1154,7 +1155,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
         setText(prefix+match[2],Math.max(prefix.length,input.selectionStart-old+prefix.length));off();input.focus();
     }
     async function insertAtCaret(kind) {
-        if (!insertions.has(kind) || composing) return;
+        if (!insertions.has(kind) || composing || kind==='drawing'&&!figuresAvailable) return;
         if(active?.cellStart!==undefined||active?.inline)finish();
         const position=active?{block:active.block,start:active.input.selectionStart,end:active.input.selectionEnd,needsPosition:active.input.readOnly}:lastCaret;
         let b=position?.block;
@@ -1290,7 +1291,10 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
         for(const [p,n] of [['','段落'],['= ','文書の題名'],['== ','見出し 1'],['=== ','見出し 2'],['==== ','見出し 3'],['===== ','見出し 4'],['====== ','見出し 5'],['* ','箇条書き'],['. ','番号付きリスト']])
             if(p!=='= '||canTitle(active.block))sel.add(new Option(n,p));
         const inserts=document.createElement('optgroup');inserts.label='カーソル位置に挿入';
-        for(const {key,label} of insertions.values())inserts.append(new Option(label+'を挿入','insert:'+key));
+        for(const {key,label} of insertions.values()){
+            const option=new Option(label+'を挿入','insert:'+key);
+            option.disabled=key==='drawing'&&!figuresAvailable;inserts.append(option);
+        }
         sel.append(inserts);
         sel.value=parts(active.input.value)[1]||'';sel.size=sel.options.length;
         active.block.el.append(sel);sel.focus();
@@ -1484,8 +1488,12 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
     window.addEventListener('message',function connect(e){
         if(e.source!==parent||e.data?.type!=='ascii-visual-connect'||!e.ports[0])return;
         window.removeEventListener('message',connect);port=e.ports[0];
-        for(const item of e.data.insertions)insertions.set(item.key,item);
-        if(insertions.has('drawing'))for(const image of document.querySelectorAll('img[data-small-diagram]'))syncFigureHandle(image);
+        figuresAvailable=e.data.figures===true&&insertions.has('drawing');
+        if(figuresAvailable){
+            const option=helper?.querySelector('option[value="insert:drawing"]');
+            if(option)option.disabled=false;
+            for(const image of document.querySelectorAll('img[data-small-diagram]'))syncFigureHandle(image);
+        }
         port.onmessage=({data,ports})=>{
             if(data?.type==='appearance'){ports[0]?.postMessage(replaceAppearance(data.layout));return;}
             if(data?.type==='colored-code'){

@@ -515,7 +515,7 @@ function frameEditor(replaceAppearance) {
     parent.postMessage('ascii-visual-ready', '*');
 }
 
-export function editableDocument(sourceTree, baseCss, policy, mapping, syntax = false, owners = []) {
+export function editableDocument(sourceTree, baseCss, policy, mapping, syntax = false, owners = [], insertions = []) {
     const {clean, slots} = mapping.decorate(sourceTree,owners);
     const nonce = crypto.randomUUID().replaceAll('-', '');
     const html = '<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="' +
@@ -525,13 +525,12 @@ export function editableDocument(sourceTree, baseCss, policy, mapping, syntax = 
         '.live-block.editable-table{padding:12px}.live-block td,.live-block th{height:1.5em;min-width:1.5em}.table-boundary{position:absolute;z-index:4;transform:translate(-50%,-50%);padding:0;width:1.35rem;height:1.35rem;border:1px solid ButtonText;border-radius:50%;font:menu;background:ButtonFace;color:ButtonText;line-height:1}.table-cell-menu{position:absolute;z-index:5;display:grid;padding:.22rem;background:Canvas;border:1px solid GrayText}.table-cell-menu button{text-align:start}.live-block [data-span-selection]{background:color-mix(in srgb, Highlight 18%, Canvas);outline:2px solid Highlight;outline-offset:-2px}.live-block [data-table-selected]{outline:2px solid Highlight;outline-offset:-2px}.live-block td:focus-visible,.live-block th:focus-visible{outline:2px solid Highlight}' +
         '.live-block:has(>.code-mirror){display:block}.code-mirror{position:absolute;inset:0;box-sizing:border-box;pointer-events:none;user-select:none;white-space:pre-wrap;overflow-wrap:break-word;overflow:hidden;padding:0;border:0;background:transparent}.live-input.colored-input{position:relative;color:transparent;caret-color:#233347}.live-input.colored-input::selection{color:HighlightText;background:Highlight}@media(forced-colors:active){.code-mirror{display:none}.live-input.colored-input{color:CanvasText;caret-color:CanvasText}}' +
         '[contenteditable]:focus{outline:2px solid #467ab2;outline-offset:2px}</style></head><body>' + clean.innerHTML +
-        '<script nonce="' + nonce + '">(' + (syntax ? syntaxFrame : frameEditor).toString() + ')(' + (syntax ? JSON.stringify(mapping.structure).replaceAll('<','\\u003c')+','+tableGrid.toString()+','+tableSignature.toString()+',' : '') + replaceAppearance.toString() + ')</' + 'script></body></html>';
+        '<script nonce="' + nonce + '">(' + (syntax ? syntaxFrame : frameEditor).toString() + ')(' + (syntax ? JSON.stringify({...mapping.structure, insertions}).replaceAll('<','\\u003c')+','+tableGrid.toString()+','+tableSignature.toString()+',' : '') + replaceAppearance.toString() + ')</' + 'script></body></html>';
     return { html, slots, headerLine: mapping.structure.headerLine, bodyStartLine: mapping.structure.bodyStartLine };
 }
 
 const mounts = new WeakMap();
-export function mountVisual(frame, html, dotnet, generation, insertions) {
-    const figures=insertions.some(item=>item.key==='drawing');
+export function mountVisual(frame, html, dotnet, generation, figures = false) {
     const existing = mounts.get(frame);
     if (existing?.generation === generation) return existing.controller;
     existing?.controller.close();
@@ -676,7 +675,7 @@ export function mountVisual(frame, html, dotnet, generation, insertions) {
     function connect(e) {
         if (e.source !== frame.contentWindow || e.data !== 'ascii-visual-ready') return;
         window.removeEventListener('message', connect);
-        frame.contentWindow.postMessage({type:'ascii-visual-connect',insertions}, '*', [port2]);
+        frame.contentWindow.postMessage({type:'ascii-visual-connect',figures}, '*', [port2]);
     }
     window.addEventListener('message', connect);
     frame.srcdoc = html;

@@ -20,7 +20,7 @@ function apply(source,edits){
 }
 async function insert(source,line,dir,{typed=null,earlier=null,cancel=false,small=false}={}){
     const view=await prepareDocument(source,true,true);
-    const {html}=view.editable(true), frame=document.createElement('iframe');
+    const {html}=view.editable(true,[],true), frame=document.createElement('iframe');
     frame.allow='focus-without-user-activation *';frame.style='width:800px;height:450px';frame.sandbox.add('allow-scripts','allow-same-origin');document.body.append(frame);
     const received=[], images={};
     let expected,macro,planned,nextImage=null;
@@ -123,7 +123,7 @@ async function reopenSmall(enabled){
     const view=await prepareDocument(source,true,true);
     const shared=await view.render([tiny,tiny],[],false,[],[],[target]);
     check(!shared.includes('data-small-diagram')&&!shared.includes('図を編集'),'sharing includes editing affordance');
-    const {html}=view.editable(true),frame=document.createElement('iframe');frame.allow='focus-without-user-activation *';frame.style='width:800px;height:450px';frame.sandbox.add('allow-scripts','allow-same-origin');document.body.append(frame);
+    const {html}=view.editable(true,[],enabled),frame=document.createElement('iframe');frame.allow='focus-without-user-activation *';frame.style='width:800px;height:450px';frame.sandbox.add('allow-scripts','allow-same-origin');document.body.append(frame);
     const calls=[];let current=tiny,nextImage=null;
     const ctrl=mountVisual(frame,html,{invokeMethodAsync:async(method,...args)=>{
         if(method==='EditFigure'){

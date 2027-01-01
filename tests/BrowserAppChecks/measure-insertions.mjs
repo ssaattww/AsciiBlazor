@@ -3,7 +3,7 @@ import { mkdtemp, mkdir, readFile, rm } from "node:fs/promises";
 import { extname, join, resolve, sep } from "node:path";
 import { tmpdir } from "node:os";
 import { chromium } from "playwright-core";
-import { verifyInsertions } from "./insertions.mjs";
+import { verifyInsertions, verifyDelayedInsertions } from "./insertions.mjs";
 
 const root=resolve(process.argv[2]), evidence=resolve(process.argv[3]);
 const temp=await mkdtemp(join(tmpdir(),"ascii-insertions-"));
@@ -13,7 +13,9 @@ const mime={".js":"text/javascript",".html":"text/html",".wasm":"application/was
 // the editor or adding host requests. JSON sizes are UTF-8 at the JS boundary.
 function probe(file,bytes){
     if(!file.endsWith("/js/visual-document.js"))return bytes;
-    const src=bytes.toString("utf8");
+    let src=bytes.toString("utf8");
+    const entry="    const {clean, slots} = mapping.decorate(sourceTree,owners);";
+    if(src.includes(entry))src=src.replace(entry,entry+" globalThis.insertProbe.editable.push(Array.isArray(arguments[6])?new TextEncoder().encode(JSON.stringify(arguments[6])).length:0);");
     const old="    const existing = mounts.get(frame);";
     const dispatch="        port1.onmessage = e => {";
     const call="insertElement(kind) { return ready.then";
@@ -37,11 +39,12 @@ let browser;
 try {
     browser=await chromium.launch({executablePath:process.env.CHROMIUM,args:["--no-sandbox","--disable-dev-shm-usage","--disable-gpu"]});
     const page=await browser.newPage({viewport:{width:1280,height:900}});
-    await page.addInitScript(()=>{globalThis.insertProbe={mounts:[],events:[],inserts:0};});
+    await page.addInitScript(()=>{globalThis.insertProbe={editable:[],mounts:[],events:[],inserts:0};});
     await page.goto("http://127.0.0.1:"+server.address().port+"/app/");
     const action=async(group,text)=>{await page.getByRole("button",{name:group,exact:true}).click();await page.getByRole("button",{name:text,exact:true}).click();};
     const pick=async(name,file)=>{const [chooser]=await Promise.all([page.waitForEvent("filechooser"),action("ファイル",name)]);await chooser.setFiles(file);};
     const frame=()=>page.frameLocator("iframe");
-    await verifyInsertions({page,frame,action,pick,evidence,temp,measure:true});
+    if(process.argv[4]==="delayed")await verifyDelayedInsertions({page,frame,action,pick,evidence,temp});
+    else await verifyInsertions({page,frame,action,pick,evidence,temp,measure:true});
     console.log("INSERTION_PROBE "+JSON.stringify(await page.evaluate(()=>globalThis.insertProbe)));
 }finally{await browser?.close();server.close();await rm(temp,{force:true,recursive:true});}

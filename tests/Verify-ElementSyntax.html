@@ -29,7 +29,77 @@ async function fixture(source,assets={}){
     async function read(){const edits=await ctrl.read();ctrl.resume();await until(()=>!d.body.inert,'locked on read');return edits;}
     return {d,ctrl,at,key,input,type,focus,read,slots,f,calls};
 }
+// Hold the real ready event before mountVisual receives it. The iframe's
+// document and editing controls remain active, just as with a busy host.
+async function delayedInsertion(delay,{figures=false,mouse=false,early=false,close=false,replace=false}={}){
+    const source='= T\n\nLeftRight\n\nNeighbor';
+    const view=await prepareDocument(source,true,true), v=view.editable(true,[],figures);
+    const f=document.createElement('iframe');f.sandbox.add('allow-scripts','allow-same-origin');f.allow='focus-without-user-activation *';f.style='width:800px;height:450px';document.body.append(f);
+    let held, connected=false, figureCalls=0;
+    const hold=e=>{if(e.source===f.contentWindow&&e.data==='ascii-visual-ready'){e.stopImmediatePropagation();held=e;}};
+    window.addEventListener('message',hold,true);
+    const ctrl=mountVisual(f,v.html,{invokeMethodAsync:async method=>{
+        if(method==='VisualDirty')connected=true;
+        if(method==='EditFigure'){figureCalls++;return null;}
+        return null;
+    }},1,figures);
+    const release=()=>{window.removeEventListener('message',hold,true);window.dispatchEvent(new MessageEvent('message',{source:held.source,data:held.data}));};
+    try{
+        await until(()=>held&&f.contentDocument?.querySelector('[data-live-line="2"]'),'initial frame not ready');
+        const d=f.contentDocument, block=d.querySelector('[data-live-line="2"]');
+        const key=(target,key,ops={})=>target.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true,...ops}));
+        block.focus();key(block,'Enter');const input=d.querySelector('textarea');
+        input.setSelectionRange(4,4);
+        if(mouse)input.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}));
+        else key(input,'F10',{shiftKey:true});
+        const menu=d.querySelector('select:focus'), items=[...menu.querySelectorAll('optgroup option')];
+        check(items.length===(figures?8:7),'insertion candidates absent before connection');
+        check(items.slice(0,7).every(o=>!o.disabled),'ordinary insertion disabled before connection');
+        const drawing=items.find(o=>o.value==='insert:drawing');
+        check(!figures||drawing?.disabled,'figure available before connection');
+        if(figures){
+            menu.value='insert:drawing';menu.dispatchEvent(new Event('change',{bubbles:true}));
+            check(!d.body.inert&&figureCalls===0&&d.querySelector('select')===menu,'early figure selection locked the document');
+            menu.selectedIndex=0;
+        }
+        const selected=menu.selectedIndex;
+        if(early){menu.value='insert:heading';menu.dispatchEvent(new Event('change',{bubbles:true}));}
+        if(close){key(menu,'Escape');check(!d.querySelector('select'),'Escape did not close early menu');}
+        if(replace){
+            ctrl.close();f.remove();
+            const current=await fixture('Replacement');
+            current.focus(0);current.key('ContextMenu');const currentMenu=current.d.querySelector('select:focus');
+            await wait(delay);release();await wait(50);
+            check(current.d.querySelector('select:focus')===currentMenu&&currentMenu.querySelectorAll('optgroup option').length===7,'stale connection changed replaced frame');
+            current.ctrl.close();current.f.remove();return;
+        }
+        await wait(delay);release();
+        await until(()=>connected,'delayed frame did not connect');
+        if(close){check(!d.querySelector('select'),'closed menu reopened at connect');return;}
+        if(!early){
+            check(d.querySelector('select:focus')===menu&&menu.selectedIndex===selected,'connection moved focus or replaced the menu');
+            check([...menu.querySelectorAll('optgroup option')].every((o,i)=>o===items[i]&&!o.disabled),'connection replaced candidates or left them disabled');
+            if(figures){
+                menu.value='insert:drawing';menu.dispatchEvent(new Event('change',{bubbles:true}));
+                await until(()=>figureCalls===1&&!d.body.inert,'newly enabled figure did not run once');
+                check((await ctrl.read()).length===0,'cancelled figure changed source');ctrl.resume();return;
+            }
+            menu.value='insert:heading';menu.dispatchEvent(new Event('change',{bubbles:true}));
+        }
+        const read=async()=>{const edits=await ctrl.read();ctrl.resume();await until(()=>!d.body.inert,'locked on read');return edits;};
+        const expected='Left\n\n== 見出し\n\nRight';
+        check((await read())[0]?.text===expected,'delayed insertion changed source');
+        key(d.activeElement,'z',{ctrlKey:true});check((await read()).length===0,'delayed insertion undo');
+        key(d.activeElement,'y',{ctrlKey:true});check((await read())[0]?.text===expected,'delayed insertion redo');
+    }finally{window.removeEventListener('message',hold,true);ctrl.close();f.remove();}
+}
 try {
+    await delayedInsertion(500,{mouse:true});
+    await delayedInsertion(2000);
+    await delayedInsertion(500,{early:true});
+    await delayedInsertion(500,{figures:true});
+    await delayedInsertion(500,{close:true});
+    await delayedInsertion(500,{replace:true});
     {
         const x=await fixture('Before\n\n[.lead]\nAlpha\n\nAfter');
         const panel=x.d.querySelector('[data-source-panel]'), attr=x.at(2);
