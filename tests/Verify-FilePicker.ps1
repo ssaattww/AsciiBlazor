@@ -1611,8 +1611,13 @@ try {
     $source="= Delete`r`n`r`n.Survey`n[format=csv,options=header,description='literal,cols=`"1,1`",end']`n|===`nName,Value`nLeft,Right`nNorth,South`n|===`n`nNeighbor`r`n"
     [IO.File]::WriteAllText($gridPath,$source,$withBom)
     Use-FilePicker $gridPath
+    # Capture the same owned preview rectangle even while the modal makes its UIA document inert.
+    $null=Get-GridCell 'Right'
+    $deleteEvidenceArea=(Find-VisibleName '文書のプレビュー').Current.BoundingRectangle
+    if ($ExportEvidencePath) { (Capture-GridPreview $deleteEvidenceArea 'csv-delete-before').Dispose() }
     Open-SelectedCellMenu 'Right'
     $item=Wait-Until -Description 'CSV selected column deletion exposed' -Condition { Find-VisibleName '2 列目を削除' }
+    if ($ExportEvidencePath) { (Capture-GridPreview $deleteEvidenceArea 'csv-delete-menu').Dispose() }
     # Modal table commands must never move focus to the background preview.
     foreach($key in @('{TAB}','+{TAB}')) {
         for($step=0; $step -lt 6; $step++) {
@@ -1622,6 +1627,11 @@ try {
                 throw "Table dialog moved focus to its background: $($focus.Current.Name)"
             }
         }
+        if ($ExportEvidencePath) {
+            $direction=if($key -eq '{TAB}'){'tab'}else{'shift-tab'}
+            Write-Host "CSV dialog focus after ${direction}: $($focus.Current.Name)"
+            (Capture-GridPreview $deleteEvidenceArea "csv-delete-$direction").Dispose()
+        }
     }
     Send-OwnedMenuKey '{ESC}'
     $null=Wait-Until -Description 'CSV menu closes on Escape' -Condition { -not (Find-VisibleName '2 列目を削除') }
@@ -1629,14 +1639,17 @@ try {
     $item=Wait-Until -Description 'CSV menu reopened' -Condition { Find-VisibleName '2 列目を削除' }
     Click-VisibleButton $item -Pointer
     Assert-PreviewText @('Survey','Left','North','Neighbor') @('Right','South')
+    if ($ExportEvidencePath) { (Capture-GridPreview $deleteEvidenceArea 'csv-delete-column').Dispose() }
     Open-SelectedCellMenu 'North'
     $item=Wait-Until -Description 'CSV selected row deletion exposed' -Condition { Find-VisibleName '3 行目を削除' }
     Click-VisibleButton $item -Pointer
     Assert-PreviewText @('Survey','Left','Neighbor') @('North','Right','South')
+    if ($ExportEvidencePath) { (Capture-GridPreview $deleteEvidenceArea 'csv-delete-row').Dispose() }
     Open-MenuCommand 'ファイル' '文書を保存'
     Assert-GridBytes ($source.Replace('Name,Value','Name').Replace('Left,Right','Left').Replace("North,South`n",''))
     Use-FilePicker $gridPath
     $null=Get-GridCell 'Left'
+    if ($ExportEvidencePath) { (Capture-GridPreview $deleteEvidenceArea 'csv-delete-reopened').Dispose() }
     Write-Host 'PASS: native CSV selection, row/column deletion and byte-exact save/reopen.'
 
     # The special table is second in the document. While the preceding
