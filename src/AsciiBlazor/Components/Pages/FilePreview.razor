@@ -38,6 +38,10 @@
             {
                 <button type="button" @onclick="() => InsertElementAsync(key)" disabled="@(busy || !syntaxMode || visual is null)">@label</button>
             }
+            @if (FigureEditor is not null)
+            {
+                <button type="button" @onclick='() => InsertElementAsync("drawing")' disabled="@(busy || !syntaxMode || visual is null)">図を作成</button>
+            }
             <button type="button" @onclick="BeginQuoteAsync" disabled="@(busy || buffer is null || editing || visual is not null && !syntaxMode || Dirty)">コード引用</button>
         </div>
     </div>

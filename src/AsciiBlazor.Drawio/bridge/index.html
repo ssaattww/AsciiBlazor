@@ -1,0 +1,7 @@
+<!doctype html><html lang="ja"><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; frame-src https://editor.asciiblazor.localhost; base-uri 'none'; form-action 'none'">
+<title>図を編集</title>
+<style>html,body{height:100%;margin:0}body{display:flex;flex-direction:column;font:16px system-ui}header{display:flex;gap:.6rem;align-items:center;padding:.4rem}button{font:inherit}iframe{flex:1;width:100%;border:0}</style>
+<header><button id="save" disabled>図を保存</button><button id="cancel">取り消す</button><span id="status" role="status">図を開いています…</span></header>
+<iframe title="図を編集するキャンバス" sandbox="allow-scripts allow-same-origin" referrerpolicy="no-referrer"></iframe>
+<script src="surface.js"></script></html>

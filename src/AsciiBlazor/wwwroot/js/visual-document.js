@@ -526,7 +526,7 @@ export function editableDocument(sourceTree, baseCss, policy, mapping, syntax = 
 }
 
 const mounts = new WeakMap();
-export function mountVisual(frame, html, dotnet, generation) {
+export function mountVisual(frame, html, dotnet, generation, figures = false) {
     const existing = mounts.get(frame);
     if (existing?.generation === generation) return existing.controller;
     existing?.controller.close();
@@ -534,6 +534,13 @@ export function mountVisual(frame, html, dotnet, generation) {
     let latestQuoteRevision=0,latestDiagramRevision=0,latestBoundary=0;
     const ready = new Promise((resolve) => {
         port1.onmessage = e => {
+            if (e.data?.type === 'edit-figure' && e.ports[0]) {
+                const reply=e.ports[0];
+                if (!figures) { reply.postMessage(null);reply.close();return; }
+                dotnet.invokeMethodAsync('EditFigure',generation,e.data.target??null,e.data.dir??'')
+                    .then(value=>reply.postMessage(value)).catch(()=>reply.postMessage(null)).finally(()=>reply.close());
+                return;
+            }
             if (e.data?.type === 'color-code') {
                 const {id, revision, listing}=e.data;
                 if (typeof listing?.text === 'string' && listing.text.length <= 1048576)
@@ -665,6 +672,7 @@ export function mountVisual(frame, html, dotnet, generation) {
         if (e.source !== frame.contentWindow || e.data !== 'ascii-visual-ready') return;
         window.removeEventListener('message', connect);
         frame.contentWindow.postMessage('ascii-visual-connect', '*', [port2]);
+        if(figures)port1.postMessage({type:'enable-figures'});
     }
     window.addEventListener('message', connect);
     frame.srcdoc = html;

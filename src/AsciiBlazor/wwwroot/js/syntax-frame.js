@@ -8,6 +8,14 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
     let diagramRevision=0, diagramTimer, diagramSignature;
     const names = {heading:'見出し', paragraph:'段落', cell:'表のセル', quote:'引用本文', item:'項目','list-text':'項目本文','block-text':'ブロック本文', code:'コード',image:'画像',range:'原文'};
     const insertions = {table:'表',image:'画像',heading:'見出し',ulist:'箇条書き',olist:'番号付きリスト',code:'コードブロック',quote:'引用'};
+    function editFigure(target,dir) {
+        const channel=new MessageChannel();
+        document.body.inert=true;
+        return new Promise(resolve=>{
+            channel.port1.onmessage=e=>{channel.port1.close();document.body.inert=false;resolve(e.data);};
+            port.postMessage({type:'edit-figure',target,dir},[channel.port2]);
+        });
+    }
     const parts = value => value.match(/^(={1,6} |\* |\. )?(.*)$/su);
     const groupValue = g => g.blocks.filter(b=>b.raw.length && b.raw!==b.placeholder).map(b=>b.raw).join('\n\n');
     function tableChecks(g){
@@ -532,7 +540,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
             if(g.originalNode.dataset.metadataChildren)el.dataset.metadataChildren=g.originalNode.dataset.metadataChildren;
         }
         g.blocks.splice(at,0,b);refreshSourceOwners(g);paint(b);
-        el.addEventListener('click',event=>{
+        el.addEventListener('click',async event=>{
             if(helper?.contains(event.target)||active?.block===b&&(active.inline?active.inline.holder.contains(event.target):active.cellStart===undefined||event.target===active.input))return;
             if (!getSelection().isCollapsed) return;
             // Restore the previous inline token without replacing the newly clicked sibling.
@@ -562,6 +570,17 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
                 return src===image.dataset.editImageTarget&&alt===image.alt;
             });
             const idx=candidates.length===1?candidates[0].i:null;
+            if(insertions.drawing && image && /\.(?:dio|drawio)\.svg$/i.test(image.dataset.editImageTarget??'')){
+                const target=image.dataset.editImageTarget;
+                const result=await editFigure(target,'');
+                if(!result?.ordinary){
+                    if(result?.image){
+                        for(const node of document.querySelectorAll('img[data-edit-image-target]'))if(node.dataset.editImageTarget===target)node.src=result.image;
+                        for(const group of groups)for(const node of group.originalNode?.querySelectorAll('img[data-edit-image-target]')??[])if(node.dataset.editImageTarget===target)node.src=result.image;
+                    }
+                    return;
+                }
+            }
             if(idx!==null&&!parsed[idx][0].startsWith('image::')){
                 const m=parsed[idx];editInline(b,image,{start:m.index,end:m.index+m[0].length,marker:null},m.index);return;
             }
@@ -1111,7 +1130,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
         const match=parts(input.value), old=(match[1]||'').length;
         setText(prefix+match[2],Math.max(prefix.length,input.selectionStart-old+prefix.length));off();input.focus();
     }
-    function insertAtCaret(kind) {
+    async function insertAtCaret(kind) {
         if (!Object.hasOwn(insertions,kind) || composing) return;
         if(active?.cellStart!==undefined||active?.inline)finish();
         const position=active?{block:active.block,start:active.input.selectionStart,end:active.input.selectionEnd,needsPosition:active.input.readOnly}:lastCaret;
@@ -1154,6 +1173,11 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
             lastCaret={block:inserted,start:0,end:0};inserted.el.focus();
             record(group,before,snapshot(group),index,start);dirty();
         };
+        if(kind==='drawing'){
+            const result=await editFigure(null,b.group.imagesDir||'');
+            if(result?.reference && b.el.isConnected)submit('image::'+result.reference+'[図]');
+            return;
+        }
         if(kind==='table'){
             const form=document.createElement('fieldset');helper=form;form.className='insert-table';
             const fields=[];
@@ -1444,6 +1468,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
                 return;
             }
             if(data?.type==='metadata-scroll'){window.scrollTo(0,data.scroll);return;}
+            if(data?.type==='enable-figures'){insertions.drawing='図';return;}
             if(data?.type==='insert-element'){insertAtCaret(data.kind);return;}
             if(data?.type==='focus-list-item'){
                 if(data.redo)restoreSteps(redo,data.redo);

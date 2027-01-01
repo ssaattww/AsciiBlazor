@@ -1,3 +1,4 @@
 AsciiBlazor.GitHub
 AsciiBlazor.SyntaxHighlighting
 AsciiBlazor.Diagrams
+AsciiBlazor.Drawio
