@@ -402,19 +402,21 @@ export function visualMapping(source, live = false, quoteLine = ()=>undefined, u
             // Add an editor only to the live clone; exported markup and native <dt>/<em>
             // retain their original structure, and a checkbox stays outside the input.
             const ownerAt=new Map(owners.map(o=>[o.body,o]));
+            const childBoundaries=new Set(owners.flatMap(o=>o.childBoundaries));
             const citationAt=new Map(owners.filter(o=>o.citation!=null).map(o=>[o.citation,o]));
             for(const [node,mark] of editableAnchors) {
                 // A nearer parsed child is a boundary even when it has no attributes.
-                node.dataset.blockOrigin=String(mark.line);
                 const owner=mark.directive==null?ownerAt.get(mark.line):citationAt.get(mark.directive);
+                if(owner?.context!==mark.context&&!childBoundaries.has(mark.line+":"+mark.context))continue;
+                node.dataset.blockOrigin=String(mark.line);
                 if(owner?.context===mark.context){
                     node.dataset.metadataLine=String(owner.body);
                     if(owner.childControls)node.dataset.metadataChildren=owner.childControls;
                 }
             }
-            for(const [node,slot] of editableNodes)if(slot.kind==='heading'){
+            for(const [node,slot] of editableNodes)if(slot.kind==='heading'&&ownerAt.has(slot.line)){
                 node.dataset.blockOrigin=String(slot.line);
-                if(ownerAt.has(slot.line))node.dataset.metadataLine=String(slot.line);
+                node.dataset.metadataLine=String(slot.line);
             }
             for (const [node,slot] of [...editableNodes]) {
                 if(slot.kind!=='list-text')continue;

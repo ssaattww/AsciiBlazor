@@ -6,6 +6,9 @@ internal static class ElementMetadata
     internal sealed record Node(int Line, string Context, int? Marker, int Lines = 0, int Parent = -1, int? Citation = null);
     internal sealed record Range(int Start, int Body, int End, string Context, int? Citation = null)
     {
+        internal List<string> Children { get; } = [];
+        public IReadOnlyList<string> ChildBoundaries => Children;
+
         // The same HTML cell can mean either a table value or an admonition label.
         // Preserve child controls only for the parsed block that owns them.
         public string? ChildControls => Context switch
@@ -83,6 +86,26 @@ internal static class ElementMetadata
             else if (n.Context is "ulist" or "olist" or "dlist")
                 end = Math.Min(lines.Length, ends[match[0].index]);
             owners.TryAdd(body, new(start, body, end, n.Context, match[0].node.Citation));
+        }
+        // A nested child can end an enclosing raw region without becoming editable.
+        // Heading attributes belong to the heading line, not to all following blocks.
+        for (int i = 0; i < parsed.Length; i++)
+        {
+            var child = parsed[i];
+            if (child.Line < 0) continue;
+            for (int p = child.Parent; p >= 0 && p < i;)
+            {
+                var parent = parsed[p];
+                if (parent.Line != child.Line && owners.TryGetValue(parent.Line, out var owner) &&
+                    owner.Context == parent.Context && child.Line >= owner.Body && child.Line < owner.End)
+                {
+                    owner.Children.Add($"{child.Line}:{child.Context}");
+                    break;
+                }
+                var next = parent.Parent;
+                if (next >= p) break;
+                p = next;
+            }
         }
         return owners;
     }

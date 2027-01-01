@@ -7,7 +7,6 @@ public partial class FilePreview
 {
     private sealed record MetadataEdit(string Source, ElementMetadata.Range Range, int X, int Y, int Width);
     private MetadataEdit? metadataEdit;
-    private Dictionary<int,ElementMetadata.Range> ownedMetadata = [];
 
     private static async Task<Dictionary<int, ElementMetadata.Range>> MetadataAsync(IJSObjectReference module, string source)
     {
@@ -23,7 +22,7 @@ public partial class FilePreview
     public async Task OpenElementMetadata(int session,int line,int x,int y,int width)
     {
         if (session!=visualSession || !syntaxMode || busy || buffer is null || visual is null ||
-            !ownedMetadata.TryGetValue(line,out var owner) || metadataEdit is not null) return;
+            !visual.Metadata.TryGetValue(line,out var owner) || metadataEdit is not null) return;
         if (!await ReadVisualAsync((before,_,from,to,raw)=>line=ListStructure.RebaseLine(line,before,from,to,raw))) return;
         var source=buffer.Current;
         if (source!=visualSource) {

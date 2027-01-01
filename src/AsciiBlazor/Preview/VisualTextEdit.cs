@@ -35,6 +35,7 @@ internal sealed record TableVerification(string? Candidate, ExpectedTableAt[] Pl
 internal sealed record VisualDocument(string Html, VisualSlot[] Slots, int? HeaderLine, int? BodyStartLine)
 {
     public int?[] QuoteLines { get; init; } = [];
+    internal IReadOnlyDictionary<int, ElementMetadata.Range> Metadata { get; set; } = new Dictionary<int, ElementMetadata.Range>();
     internal LiveQuoteReads? QuoteReads { get; set; }
 }
 internal sealed record ExpectedVisualText(int Line, int Part, string Text, string Prefix, string Kind);

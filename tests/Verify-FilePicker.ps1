@@ -1791,6 +1791,32 @@ try {
     if ($ExportEvidencePath){(Capture-GridPreview $area 'metadata-04-reopened').Dispose()}
     Write-Host 'PASS: pointer opens metadata and heading, TOC follows removal/undo/redo, exact bytes after save and reopen.'
 
+    Open-MenuCommand 'ファイル' 'HTML として保存'
+    $metadataHtml=Join-Path $fixtures.FullName 'element-metadata.html'
+    Set-PickerInput 'HTML の保存先' $metadataHtml
+    Use-PickerItem 'この場所に HTML を保存'
+    $null=Wait-Until -Description 'Export contains only rendered content' -Condition {
+        if (!(Test-Path $metadataHtml)) {return $false}
+        $h=[IO.File]::ReadAllText($metadataHtml)
+        $h.Contains('Local heading') -and !$h.Contains('data-metadata-line') -and !$h.Contains('ab-owner-') -and !$h.Contains('element-metadata-editor')
+    }
+
+    $gridPath=Join-Path $fixtures.FullName 'same-heading-id.adoc'
+    $m1='[[first]]'; $m2='[[second]]'; $key1='[.blue,note-x="both",project-note="A,B"]'; $key2=$key1.Replace('A,B','B,C')
+    $source="= Test`r`n:station: North`n`n$m1`n$key1`r`n== Duplicate`r`n`r`nOne`n`n$m2`r`n$key2`n== Duplicate`r`n`r`nTwo`n"
+    [IO.File]::WriteAllText($gridPath,$source,$withBom)
+    Use-FilePicker $gridPath
+    Select-ElementMetadata '見出し 12 行目' "$m2`n$key2`n== Duplicate"
+    Send-OwnedMenuKey '^{HOME}{DOWN}{END}{LEFT 2}{BACKSPACE 3}D,E{ESC}'
+    Open-MenuCommand 'ファイル' '文書を保存'
+    Assert-GridBytes ($source.Replace('B,C','D,E'))
+    Use-FilePicker $gridPath
+    Select-ElementMetadata '見出し 6 行目' "$m1`n$key1`n== Duplicate"
+    Send-OwnedMenuKey '{ESC}'
+    Select-ElementMetadata '見出し 12 行目' ("$m2`n$key2`n== Duplicate".Replace('B,C','D,E'))
+    Send-OwnedMenuKey '{ESC}'
+    Write-Host 'PASS: duplicate heading, custom quoted attribute, distinct ID, unchanged neighboring bytes and document attribute.'
+
     # Inspect the changed excerpt in the live frame before saving or reopening.
     $liveQuoteFile = Join-Path $fixtures.FullName 'live-quote.adoc'
     $quoteAssets = Join-Path $fixtures.FullName 'quote-assets'

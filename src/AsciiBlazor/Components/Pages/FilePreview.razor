@@ -476,7 +476,7 @@ else if (preview is not null)
         var html = await document.InvokeAsync<string>("render", results, quoteResults, false, listingColors, diagrams);
         var owners = visualEditing && syntax ? await MetadataAsync(module,source) : [];
         var view = visualEditing ? await document.InvokeAsync<VisualDocument>("editable", syntax, owners.Values.ToArray()) : null;
-        if (syntax) ownedMetadata = owners;
+        if (syntax && view is not null) view.Metadata = owners;
         if (syntax && view is not null) view.QuoteReads = new(filePath, providers, [.. entries]);
         return (html, addition is null ? null : quoteResults[^1], requests.Length, quotes.RequiresExportWarning, view);
     }
