@@ -39,17 +39,25 @@ internal sealed class DiagramSurface : ILocalDiagramSurface
                 core.Settings.IsWebMessageEnabled = true;
                 core.SetVirtualHostNameToFolderMapping(Host, bridgeDirectory, CoreWebView2HostResourceAccessKind.Deny);
                 core.SetVirtualHostNameToFolderMapping(Editor, editorDirectory, CoreWebView2HostResourceAccessKind.DenyCors);
-                core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All);
+                core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All, CoreWebView2WebResourceRequestSourceKinds.All);
+                bool policyServed = false, editorResourceObserved = false;
                 var policy = File.ReadAllText(Path.Combine(bridgeDirectory, "editor.csp")).Trim();
                 core.WebResourceRequested += (_, request) =>
                 {
-                    var url = new Uri(request.Request.Uri);
-                    var allowed = url.Scheme == Uri.UriSchemeHttps && url.IsDefaultPort && url.Host is Host or Editor;
+                    var allowed = Uri.TryCreate(request.Request.Uri, UriKind.Absolute, out var url) &&
+                        url.Scheme == Uri.UriSchemeHttps && url.IsDefaultPort && url.Host is Host or Editor;
                     if (!allowed || request.Request.Method != "GET")
                         request.Response = core.Environment.CreateWebResourceResponse(null, 403, "Blocked", "");
-                    else if (url.Host == Editor && url.AbsolutePath == "/index.html")
-                        request.Response = core.Environment.CreateWebResourceResponse(File.OpenRead(Path.Combine(editorDirectory, "index.html")).AsRandomAccessStream(),
-                            200, "OK", "Content-Type: text/html; charset=utf-8\r\nContent-Security-Policy: " + policy);
+                    else if (url!.Host == Editor)
+                    {
+                        if (url.AbsolutePath == "/index.html")
+                        {
+                            request.Response = core.Environment.CreateWebResourceResponse(File.OpenRead(Path.Combine(editorDirectory, "index.html")).AsRandomAccessStream(),
+                                200, "OK", "Content-Type: text/html; charset=utf-8\r\nContent-Security-Policy: " + policy);
+                            policyServed = true;
+                        }
+                        else editorResourceObserved = true;
+                    }
                 };
                 core.NavigationStarting += (_, e) => e.Cancel = e.Uri != BridgeUrl;
                 core.FrameNavigationStarting += (_, e) =>
@@ -70,7 +78,12 @@ internal sealed class DiagramSurface : ILocalDiagramSurface
                         using var doc = JsonDocument.Parse(json);
                         switch (doc.RootElement.GetProperty("event").GetString())
                         {
-                            case "ready": core.PostWebMessageAsJson(JsonSerializer.Serialize(new { @event = "open", model })); break;
+                            case "ready":
+                                // Verify the separate-origin iframe is actually covered before sending document data.
+                                if (!policyServed || !editorResourceObserved)
+                                    throw new InvalidDataException("ローカルエディターの通信制限を確認できません。");
+                                core.PostWebMessageAsJson(JsonSerializer.Serialize(new { @event = "open", model }));
+                                break;
                             case "save": result = doc.RootElement.GetProperty("svg").GetString(); dialog.Hide(); break;
                             case "exit": dialog.Hide(); break;
                         }

@@ -1,0 +1,58 @@
+<!doctype html>
+<meta charset="utf-8"><title>作図の挿入位置と画像ディレクトリ</title>
+<output>RUNNING</output>
+<script type="module">
+import {prepareDocument} from './PreviewFixture.js';
+import {mountVisual} from '../src/AsciiBlazor/wwwroot/js/visual-document.js';
+const svg='data:image/svg+xml;base64,'+btoa('<svg xmlns="http://www.w3.org/2000/svg" width="40" height="30"><rect width="40" height="30" fill="blue"/></svg>');
+const name='figure-example.drawio.svg', macro='image::'+name+'[図]';
+function check(value,message){if(!value)throw Error(message);}
+async function until(test,message){for(let i=0;i<200;i++){if(test())return;await new Promise(r=>setTimeout(r,10));}throw Error(message);}
+async function insert(source,line,dir){
+    const view=await prepareDocument(source,true,true);
+    const {html}=view.editable(true), frame=document.createElement('iframe');
+    frame.allow='focus-without-user-activation *';frame.style='width:800px;height:450px';frame.sandbox.add('allow-scripts','allow-same-origin');document.body.append(frame);
+    const received=[], images={};
+    const expected=dir ? dir+'/'+name : name;
+    const ctrl=mountVisual(frame,html,{invokeMethodAsync:async(method,...args)=>{
+        if(method==='EditFigure'){
+            received.push(args.slice(1));
+            const target=args[2] ? args[2]+'/'+name : name;
+            images[target]=svg;
+            return {reference:name,image:svg};
+        }
+        if(method==='ReadLiveImages')return args[1].map(target=>images[target]);
+        return false;
+    }},1,true,source);
+    try{
+        await ctrl.read();ctrl.resume();const doc=frame.contentDocument;
+        await until(()=>!doc.body.inert,'locked at startup');
+        const field=doc.querySelector('[data-live-line="'+line+'"]');
+        field.focus();field.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
+        const input=doc.querySelector('textarea');check(input,'cannot open insertion position');
+        input.setSelectionRange(input.value.length,input.value.length);
+        await ctrl.insertElement('drawing');
+        await until(()=>received.length===1,'drawio did not receive insertion');
+        check(received[0][0]===null&&received[0][1]===dir,'line '+line+' expected '+JSON.stringify(dir)+', got '+JSON.stringify(received[0]));
+        await until(()=>doc.querySelector('img[data-edit-image-target="'+expected+'"]'),'inserted figure did not render at '+expected);
+        const [edit]=await ctrl.read();
+        check(edit.line===line&&edit.text.endsWith(macro),'source image directive changed unexpectedly');
+        const saved=line===-1 ? source+'\n\n'+edit.text : source.split('\n').map((text,index)=>index===line?edit.text:text).join('\n');
+        const reopened=await prepareDocument(saved);
+        check(reopened.imageTargets().join()===expected,'reopened reference differs from saved file');
+        const out=await reopened.render(reopened.imageTargets().map(target=>images[target]));
+        const shared=new DOMParser().parseFromString(out,'text/html').querySelector('img');
+        check(shared?.getAttribute('src')===svg,'shared HTML lost saved figure');
+    }finally{ctrl.close();frame.remove();}
+}
+try{
+    const changed='= T\n:imagesdir: assets\n\nFirst\n\n:imagesdir: other\n\nSecond';
+    await insert(changed,3,'assets');
+    await insert(changed,7,'other');
+    await insert(changed,-1,'other');
+    await insert(changed+'\n\n:imagesdir!:',-1,'');
+    await insert('= T\n\nBody',-1,'');
+    await insert('= T\n\nBody\n\n:imagesdir: ./assets/',-1,'./assets');
+    document.querySelector('output').textContent='PASS';
+}catch(e){document.querySelector('output').textContent='FAIL: '+e.message;}
+</script>

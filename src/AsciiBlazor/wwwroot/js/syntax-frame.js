@@ -8,12 +8,12 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
     let diagramRevision=0, diagramTimer, diagramSignature;
     const names = {heading:'見出し', paragraph:'段落', cell:'表のセル', quote:'引用本文', item:'項目','list-text':'項目本文','block-text':'ブロック本文', code:'コード',image:'画像',range:'原文'};
     const insertions = {table:'表',image:'画像',heading:'見出し',ulist:'箇条書き',olist:'番号付きリスト',code:'コードブロック',quote:'引用'};
-    function editFigure(target,dir) {
+    function editFigure(target,dir,tail=false) {
         const channel=new MessageChannel();
         document.body.inert=true;
         return new Promise(resolve=>{
             channel.port1.onmessage=e=>{channel.port1.close();document.body.inert=false;resolve(e.data);};
-            port.postMessage({type:'edit-figure',target,dir},[channel.port2]);
+            port.postMessage({type:'edit-figure',target,dir,tail},[channel.port2]);
         });
     }
     const parts = value => value.match(/^(={1,6} |\* |\. )?(.*)$/su);
@@ -627,7 +627,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
     function register(target,tail=false) {
         const original=tail?'':(target.dataset.liveRaw ?? target.dataset.syntaxPrefix+target.textContent);
         const g={sourceOwner:target.dataset.sourceOnly?undefined:target.closest('[data-source-owner]')?.dataset.sourceOwner,line:tail?-1:Number(target.dataset.editLine),part:Number(target.dataset.editPart||0),
-            original,quoteRaw:original,quoteDirective:target.dataset.quoteDirective==='true',quoteFormat:target.dataset.quoteDirective&&target.querySelector('[data-code-format]')?JSON.parse(target.querySelector('[data-code-format]').dataset.codeFormat):null,termDelimiter:target.dataset.termDelimiter,callout:target.dataset.callout==='true',definition:target.dataset.definition==='true',codeFormat:target.dataset.codeFormat ? JSON.parse(target.dataset.codeFormat) : null,listPrefix:target.dataset.listPrefix||null,paragraphRange:target.dataset.paragraphRange==='true',tableRange:target.dataset.tableRange==='true',tableCaption:target.dataset.tableCaption,kind:target.dataset.editKind,beforeMetadata:target.dataset.beforeMetadata==='true',sourceOnly:target.dataset.sourceOnly==='true',regionLabel:target.getAttribute('aria-label')||'',tableContext:tail?tailTableContext:(target.dataset.tableContext?JSON.parse(target.dataset.tableContext):null),imagesDir:target.dataset.imagesDir||'',tail,joinBefore:target.dataset.joinBefore==='true',blocks:[],anchor:document.createComment('source')};
+            original,quoteRaw:original,quoteDirective:target.dataset.quoteDirective==='true',quoteFormat:target.dataset.quoteDirective&&target.querySelector('[data-code-format]')?JSON.parse(target.querySelector('[data-code-format]').dataset.codeFormat):null,termDelimiter:target.dataset.termDelimiter,callout:target.dataset.callout==='true',definition:target.dataset.definition==='true',codeFormat:target.dataset.codeFormat ? JSON.parse(target.dataset.codeFormat) : null,listPrefix:target.dataset.listPrefix||null,paragraphRange:target.dataset.paragraphRange==='true',tableRange:target.dataset.tableRange==='true',tableCaption:target.dataset.tableCaption,kind:target.dataset.editKind,beforeMetadata:target.dataset.beforeMetadata==='true',sourceOnly:target.dataset.sourceOnly==='true',regionLabel:target.getAttribute('aria-label')||'',tableContext:tail?tailTableContext:(target.dataset.tableContext?JSON.parse(target.dataset.tableContext):null),imagesDir:tail?(tailTableContext?.imagesdir||''):(target.dataset.imagesDir||''),tail,joinBefore:target.dataset.joinBefore==='true',blocks:[],anchor:document.createComment('source')};
         g.literal=['cell','quote','code','range','list-text','block-text'].includes(g.kind);
         for(const node of target.querySelectorAll('[data-diagram-line]'))node.dataset.diagramLine=String(Number(node.dataset.diagramLine)-g.line);
         if(g.kind==='cell'){
@@ -1174,8 +1174,11 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
             record(group,before,snapshot(group),index,start);dirty();
         };
         if(kind==='drawing'){
-            const result=await editFigure(null,b.group.imagesDir||'');
-            if(result?.reference && b.el.isConnected)submit('image::'+result.reference+'[図]');
+            const result=await editFigure(null,b.group.imagesDir||'',b.group.tail);
+            if(result?.reference && b.el.isConnected){
+                if(b.group.tail) b.group.imagesDir=result.imagesDir;
+                submit('image::'+result.reference+'[図]');
+            }
             return;
         }
         if(kind==='table'){

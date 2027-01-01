@@ -48,8 +48,11 @@ try {
             Click-VisibleButton (Find-VisibleName '取り消す') -Pointer
             $null=Wait-Until -Description 'Document resumed after cancel' -Condition { !(Find-VisibleName '図を保存') }
         }
-        'new' {
-            $paragraph=Wait-Until -Description 'Paragraph for new diagram' -Condition { Find-VisibleName '編集を試すときは、この文書と assets を一緒にコピーしてください。' }
+        { $_ -in 'new','tail' } {
+            $paragraph=Wait-Until -Description 'Caret destination for new diagram' -Condition {
+                if ($DrawioMode -eq 'tail') { Find-VisibleName '文書末尾の入力位置' }
+                else { Find-VisibleName '編集を試すときは、この文書と assets を一緒にコピーしてください。' }
+            }
             Click-VisibleButton $paragraph -Pointer
             Send-OwnedMenuKey '{END}'
             $field=Wait-Until -Description 'Paragraph source at caret' -Condition {Find-VisibleName '要素の AsciiDoc 構文'}
@@ -62,6 +65,13 @@ try {
             $null=Wait-Until -Description 'Inserted diagram saved' -Condition { Find-VisibleName '図を保存しました。' }
             Open-MenuCommand 'ファイル' '文書を保存'
             $null=Wait-Until -Description 'Document saved with new image' -Condition { Find-VisibleName '文書を保存しました。' }
+        }
+        'reopen-new' {
+            $image=Wait-Until -Description 'Saved new figure rendered after app restart' -Condition { Find-VisibleName '図' }
+            Click-VisibleButton $image -Pointer
+            $null=Wait-DiagramReady
+            Click-VisibleButton (Find-VisibleName '取り消す') -Pointer
+            $null=Wait-Until -Description 'Document resumed after cancel' -Condition { !(Find-VisibleName '図を保存') }
         }
     }
 } catch {

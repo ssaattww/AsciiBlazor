@@ -36,8 +36,21 @@ internal sealed class EditableDiagramSvg
         return root?.Name == "mxfile" && root.Elements("diagram").Any() ? model : null;
     }
 
+    private static bool HasEmbeddedModel(byte[] svg)
+    {
+        // Treat an ordinary image exactly like other SVGs. Ignore declarations
+        // without resolving the DTD; strict parsing applies to embedded models.
+        using var input = new MemoryStream(svg);
+        using var reader = XmlReader.Create(input, new XmlReaderSettings {
+            DtdProcessing = DtdProcessing.Ignore, XmlResolver = null, MaxCharactersInDocument = Limit
+        });
+        return reader.MoveToContent() == XmlNodeType.Element && reader.LocalName == "svg" &&
+            reader.NamespaceURI == Svg.NamespaceName && reader.GetAttribute("content") is not null;
+    }
+
     internal static byte[] Presentation(byte[] svg)
     {
+        if (!HasEmbeddedModel(svg)) return svg;
         var xml = Parse(new UTF8Encoding(false, true).GetString(svg).TrimStart('\uFEFF'));
         if (xml.Root?.Name != Svg + "svg" || xml.Root.Attribute("content") is not { } embedded) return svg;
         // Include only the SVG drawing. In particular do not share other pages from the mxfile.
@@ -52,7 +65,7 @@ internal sealed class EditableDiagramSvg
         var relative = Uri.UnescapeDataString(reference).Replace('\\', '/');
         if (!Path.IsPathFullyQualified(documentPath) || documentPath.StartsWith(@"\\") ||
             (!OperatingSystem.IsBrowser() && new DriveInfo(Path.GetPathRoot(documentPath)!).DriveType == DriveType.Network) ||
-            !Supports(relative) || relative.Contains(':') || relative.Split('/').Any(s => s is "." or ".." || LocalDocumentPath.InvalidSegment(s)))
+            !Supports(relative) || relative.Contains(':') || relative.Split('/').Any(s => s == ".." || LocalDocumentPath.InvalidSegment(s)))
             throw new InvalidDataException("文書フォルダ内の編集可能な図を選んでください。");
         var full = Path.GetFullPath(relative, Path.GetDirectoryName(documentPath)!);
         if (LocalDocumentPath.HasLink(Path.GetDirectoryName(full)!) || File.Exists(full) && LocalDocumentPath.HasLink(full))
@@ -67,6 +80,7 @@ internal sealed class EditableDiagramSvg
         if (input.Length > Limit) throw new InvalidDataException("図が8 MiBを超えています。");
         var bytes = new byte[(int)input.Length];
         await input.ReadExactlyAsync(bytes);
+        if (!HasEmbeddedModel(bytes)) return null;
         var raw = new UTF8Encoding(false, true).GetString(bytes);
         return ModelOf(Parse(raw.TrimStart('\uFEFF'))) is { } model ? new(file, model, new(raw)) : null;
     }

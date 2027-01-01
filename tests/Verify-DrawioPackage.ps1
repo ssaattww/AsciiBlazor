@@ -32,6 +32,13 @@ try {
     $updated=[IO.File]::ReadAllText($doc)
     $refs=[regex]::Matches($updated,'image::(figure-[0-9a-f]{32}\.drawio\.svg)\[図\]')
     if ($refs.Count -ne 1 -or !(Test-Path (Join-Path $inputs ("assets/"+$refs[0].Groups[1].Value)))) { throw 'New image reference and file must agree.' }
+    $tailDoc=Join-Path $inputs 'tail.adoc'
+    [IO.File]::WriteAllLines($tailDoc, @('= Tail','','本文','',':imagesdir: ./assets/'))
+    & $test -ExePath $exe -StartupArguments @($tailDoc) -DrawioMode 'tail' -DrawioEvidence $evidence
+    $tailRef=[regex]::Matches([IO.File]::ReadAllText($tailDoc),'image::(figure-[0-9a-f]{32}\.drawio\.svg)\[図\]')
+    if ($tailRef.Count -ne 1 -or !(Test-Path (Join-Path $inputs ("assets/"+$tailRef[0].Groups[1].Value))) -or (Test-Path (Join-Path $inputs $tailRef[0].Groups[1].Value))) { throw 'Tail insertion did not respect the final imagesdir.' }
+    & $test -ExePath $exe -StartupArguments @($tailDoc) -DrawioMode 'reopen-new' -DrawioEvidence $evidence
+    Write-Host 'PASS: restored new image was opened in the official editor; the editor sends data only after observing the iframe policy and its local subresource request.'
     $manifest=Join-Path $run 'plugins/enabled.txt'
     [IO.File]::WriteAllLines($manifest,@([IO.File]::ReadAllLines($manifest) | Where-Object { $_ -ne 'AsciiBlazor.Drawio' }))
     & $test -ExePath $exe -StartupArguments @($doc) -DrawioMode 'disabled' -DrawioEvidence $evidence

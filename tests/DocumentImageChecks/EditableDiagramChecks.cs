@@ -20,6 +20,18 @@ static class EditableDiagramChecks
             await File.WriteAllTextAsync(doc, "image::図.dio.svg[]");
             const string name = "図.dio.svg";
             var file = Path.Combine(dir.FullName, name);
+            dir.CreateSubdirectory("assets");
+            var inAssets = EditableDiagramSvg.Create(doc, "./assets/" + name);
+            await inAssets.SaveAsync(draft);
+            if ((await EditableDiagramSvg.OpenAsync(doc, "assets/" + name))?.Model != model ||
+                (await EditableDiagramSvg.OpenAsync(doc, "./assets/" + name))?.Model != model ||
+                !(await new DocumentImages(doc).ReadAsync("./assets/" + name)).StartsWith("data:image/svg+xml;base64,"))
+                throw new Exception("Relative dot path did not save/reopen/display the same figure.");
+            foreach (var invalid in new[] { "../outside.dio.svg", "%2e%2e/outside.dio.svg", "/outside.dio.svg", "https://example.invalid/outside.dio.svg", "assets/../outside.dio.svg" })
+            {
+                try { EditableDiagramSvg.Create(doc, invalid); throw new Exception("Unsafe figure path accepted: " + invalid); }
+                catch (InvalidDataException) { }
+            }
             var newEditor = EditableDiagramSvg.Create(doc, name);
             if (File.Exists(file)) throw new Exception("Opening/cancelling new diagram wrote a file.");
             await newEditor.SaveAsync(draft);
@@ -50,6 +62,14 @@ static class EditableDiagramChecks
             try { await newEditor.SaveAsync(ordinary); throw new Exception("Damaged model accepted."); }
             catch (InvalidDataException) { }
             if (await File.ReadAllTextAsync(file) != ordinary) throw new Exception("Save failure changed original.");
+            var doctype = "<!DOCTYPE svg>" + ordinary;
+            await File.WriteAllTextAsync(file, doctype);
+            if (await EditableDiagramSvg.OpenAsync(doc, name) != null ||
+                await new DocumentImages(doc).ReadAsync(name) != "data:image/svg+xml;base64," + Convert.ToBase64String(Encoding.UTF8.GetBytes(doctype)))
+                throw new Exception("An ordinary SVG with a DOCTYPE is no longer displayed as-is.");
+            try { await newEditor.SaveAsync("<!DOCTYPE svg>" + draft); throw new Exception("A DOCTYPE in an editable model was accepted."); }
+            catch (System.Xml.XmlException) { }
+            if (await File.ReadAllTextAsync(file) != doctype) throw new Exception("Invalid edit overwrote a standard SVG.");
             Console.WriteLine("PASS: 2-page editable SVG preserved; HTML image omits private model/metadata, retains rich Japanese label. Cancel, existing/new conflicts and invalid editor output preserve original.");
         }
         finally { dir.Delete(recursive: true); }
