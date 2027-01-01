@@ -189,15 +189,17 @@ public partial class FilePreview : IAsyncDisposable
                     pendingTextRedo = null;
                     var beforeFrame = pendingBeforeFrame;
                     pendingBeforeFrame = null;
-                    if (!metadataMountPending) await visualFrame.FocusAsync(preventScroll: true);
+                    // Finish the metadata space release after the new frame is connected,
+                    // then transfer focus before asking it to restore the selected element.
+                    if (metadataKeyboardHandoff)
+                        await mounted.InvokeVoidAsync("metadataSpace", 0, focus.Line, metadataToken, false);
+                    await visualFrame.FocusAsync(preventScroll: true);
                     await mounted.InvokeVoidAsync("focusListItem", focus, redo, beforeFrame);
-                    // The metadata keyboard target remains focused until the new frame can receive keys.
-                    if (metadataMountPending) await visualFrame.FocusAsync(preventScroll: true);
                 }
                 if(pendingMetadataScroll is int scroll){pendingMetadataScroll=null;await mounted.InvokeVoidAsync("metadataScroll",scroll);}
                 if (metadataMountPending)
                 {
-                    metadataMountPending = false;
+                    metadataMountPending = metadataKeyboardHandoff = false;
                     if (metadataSavePending && metadataEdit is null)
                     {
                         await CompleteMetadataSaveAsync();
@@ -322,7 +324,7 @@ public partial class FilePreview : IAsyncDisposable
     {
         if (!preserveListHistory)
         {
-            metadataMountPending = metadataSavePending = false;
+            metadataMountPending = metadataSavePending = metadataKeyboardHandoff = false;
             listUndo.Clear();
             listRedo.Clear();
             pendingListFocus = null;

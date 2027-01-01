@@ -54,7 +54,7 @@ public partial class FilePreview
     private int metadataToken;
     private int? pendingMetadataScroll;
     private ElementReference metadataKeyboardTarget;
-    private bool metadataMountPending, metadataSavePending;
+    private bool metadataMountPending, metadataSavePending, metadataKeyboardHandoff;
 
     private async Task MetadataKeyAsync(KeyboardEventArgs key)
     {
@@ -192,8 +192,8 @@ public partial class FilePreview
             {
                 metadataMountPending = true;
                 // Keep keyboard input in the Razor component while the old frame is replaced.
-                if (exit is ElementMetadataEditor.Exit.Escape or ElementMetadataEditor.Exit.Save or ElementMetadataEditor.Exit.Scroll)
-                    await metadataKeyboardTarget.FocusAsync(preventScroll: true);
+                metadataKeyboardHandoff = exit is ElementMetadataEditor.Exit.Escape or ElementMetadataEditor.Exit.Save or ElementMetadataEditor.Exit.Scroll;
+                if (metadataKeyboardHandoff) await metadataKeyboardTarget.FocusAsync(preventScroll: true);
                 var after = new ListFocus(active.Range.Start, null, DisplayOnly: true);
                 pendingMetadataScroll = scroll;
                 await RemountListAsync(next, after);
@@ -232,7 +232,7 @@ public partial class FilePreview
         }
         catch (Exception)
         {
-            metadataMountPending = metadataSavePending = false;
+            metadataMountPending = metadataSavePending = metadataKeyboardHandoff = false;
             notice = "この要素を再表示できませんでした。編集内容を確認してください。";
         }
         finally { busy = false; }
