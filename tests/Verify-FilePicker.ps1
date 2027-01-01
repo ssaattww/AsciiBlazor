@@ -1593,6 +1593,46 @@ try {
     }
     Write-Host 'PASS: TSV, DSV and rich table native boundary insert, save and reopen.'
 
+    # The special table is second in the document. While the preceding
+    # paragraph owns focus, a native hover and click must commit it without
+    # resetting the parser's document-wide caption numbering.
+    $gridPath=Join-Path $fixtures.FullName 'format-active-caption.adoc'
+    $source="= Formats`r`n`r`nBefore`n`n.最初の表`n|===`n|A |B`n|===`n`n.書式の違う表`n[format=csv,options=header]`n|===`nName,Value`nLeft,Right`n|===`n"
+    [IO.File]::WriteAllText($gridPath,$source,$withBom)
+    Use-FilePicker $gridPath
+    Assert-PreviewText @('Table 1. 最初の表','Table 2. 書式の違う表') @('Table 1. 書式の違う表')
+    Select-LiveLine '段落 3 行目' 'Before'
+    Send-OwnedMenuKey '{END}X'
+    $null=Wait-Until -Description 'Paragraph still owns focus before hovering the formatted table' -Condition {
+        $edit=Get-PickerItem '要素の AsciiDoc 構文' $true
+        $edit -and $edit.Current.HasKeyboardFocus -and $edit.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -ceq 'BeforeX'
+    }
+    Invoke-GridBoundary 'Left' 'Right' '2 列目に空列を挿入'
+    $null=Get-GridCell '空のセル (2 行 2 列)'
+    Assert-PreviewText @('BeforeX','Table 1. 最初の表','Table 2. 書式の違う表') @('Table 1. 書式の違う表')
+    Send-OwnedMenuKey '^z'
+    $null=Wait-Until -Description 'Table undo restores the original CSV' -Condition {
+        $raw=Get-PickerItem '要素の AsciiDoc 構文' $true
+        $raw -and $raw.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value.Contains('Left,Right')
+    }
+    Send-OwnedMenuKey '{ESC}'
+    Assert-PreviewText @('BeforeX','Table 2. 書式の違う表') @('Table 1. 書式の違う表')
+    Send-OwnedMenuKey '^y'
+    $null=Wait-Until -Description 'Table redo restores the inserted empty column' -Condition {
+        $raw=Get-PickerItem '要素の AsciiDoc 構文' $true
+        $raw -and $raw.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value.Contains('Left,"",Right')
+    }
+    Send-OwnedMenuKey '{ESC}'
+    $null=Get-GridCell '空のセル (2 行 2 列)'
+    Assert-PreviewText @('BeforeX','Table 2. 書式の違う表') @('Table 1. 書式の違う表')
+    Open-MenuCommand 'ファイル' '文書を保存'
+    Assert-GridBytes ($source.Replace('Before','BeforeX').Replace('Name,Value','Name,"",Value').Replace('Left,Right','Left,"",Right'))
+    Use-FilePicker $gridPath
+    Assert-PreviewText @('BeforeX','Table 2. 書式の違う表') @('Table 1. 書式の違う表')
+    $null=Get-GridCell '空のセル (2 行 2 列)'
+    Write-Host 'PASS: Native titled CSV insertion while paragraph is active, caption, undo/redo and exact save/reopen.'
+
+
     # Open only the second of two identical code blocks' source attributes.
     $attributeFile=Join-Path $fixtures.FullName 'context-attributes.adoc'
     $attributeOriginal="= Note`r`n`r`nBefore`n`n[source,csharp]`n----`r`nvar a = 6;`n----`r`n`r`n[source,csharp]`n----`nvar a = 6;`r`n----"

@@ -4,10 +4,10 @@ import {prepareDocument,verifyTableRanges} from './PreviewFixture.js';
 import {mountVisual} from '../src/AsciiBlazor/wwwroot/js/visual-document.js';
 const check=(value,msg)=>{if(!value)throw Error(msg)},wait=ms=>new Promise(r=>setTimeout(r,ms));
 async function until(fn,msg){for(let i=0;i<200;i++){const v=fn();if(v)return v;await wait(10)}throw Error(msg)}
-async function fixture(source){
+async function fixture(source,invoke=async()=>null){
     const p=await prepareDocument(source,true,true),v=p.editable(true),f=document.createElement('iframe');
     f.sandbox.add('allow-scripts','allow-same-origin');f.setAttribute('allow','focus-without-user-activation *');f.style='width:850px;height:480px';document.body.append(f);
-    const ctl=mountVisual(f,v.html,{invokeMethodAsync:async()=>null},1),d=f.contentDocument;
+    const ctl=mountVisual(f,v.html,{invokeMethodAsync:invoke},1),d=f.contentDocument;
     async function read(){const edits=await ctl.read();ctl.resume();await until(()=>!f.contentDocument.body.inert,'editor locked');return edits}
     await read();
     return {d:f.contentDocument,f,v,source,read,close(){ctl.close();f.remove()}};
@@ -27,9 +27,9 @@ function fullCandidate(x,edits){
     const lines=x.source.split('\n'),placements=[],ranges=[];let delta=0;
     for(const edit of [...edits].sort((a,b)=>a.line-b.line)){
         const slot=x.v.slots.find(s=>s.line===edit.line&&s.part===edit.part);
-        check(slot&&edit.operation==='range','unexpected fixture operation');
+        check(slot&&['range','replace'].includes(edit.operation),'unexpected fixture operation');
         const replacement=edit.text.split('\n'),start=edit.line+delta,count=slot.count??1;
-        for(const proof of edit.tableChecks??[])placements.push({line:start+proof.relativeLine,raw:proof.raw,expected:proof.expected});
+        for(const proof of edit.tableChecks??[])placements.push({line:start+proof.relativeLine,raw:proof.raw,expected:proof.expected,caption:proof.caption});
         if(slot.tableRange)ranges.push({raw:edit.text,context:slot.tableContext});
         lines.splice(start,count,...replacement);delta+=replacement.length-count;
     }
@@ -280,6 +280,99 @@ try{
     const rawSpan=x.d.activeElement;rawSpan.value=span.replace('2+|Across','|Split|Across');rawSpan.dispatchEvent(new InputEvent('input',{bubbles:true}));rawSpan.blur();
     await until(()=>tables(x.d).length===2&&first(x.d).rows[0].cells.length===2,'intentional local raw structure change blocked');
     check(await fullCandidate(x,await x.read()),'intentional raw table structure change rejected on save');x.close();
+    // Standalone fragment reparse must retain the original parser-assigned
+    // document-wide caption prefix, not number the second table as Table 1.
+    const titled='.最初\n'+bodyTable;
+    const linkedSpan=span.replace('.結合','.結合セル');
+    const sep='\n\n';
+    const captionSource=prefix+titled+sep+linkedSpan+tail;
+    const spanEdit=linkedSpan.replace('1,1','1,1,1').replace('2+|Across','| 2+|Across').replace('|L |R','| |L |R');
+    const spanMock=async(method,_,raw,spans,axis,at,head)=>method==='InsertFormattedTable'&&raw===linkedSpan&&axis==='column'&&at===0
+        ?{raw:spanEdit,width:3,lineMap:raw.split('\n').map((_,i)=>i),physical:[0,0]}:null;
+    x=await fixture(captionSource,spanMock);
+    const captions=()=>tables(x.d).map(t=>t.caption?.textContent??'').join('/');
+    const priorCaptions='Table 1. 最初/Table 2. 結合セル/';
+    check(captions()===priorCaptions,'caption source fixture is incorrect');
+    hover(tables(x.d)[1].rows[0].cells[0],'left');
+    (await until(()=>x.d.querySelector('.table-boundary'),'numbered formatted boundary missing')).click();
+    await until(()=>tables(x.d)[1]?.rows[1]?.cells.length===3,'numbered table update did not render');
+    check(captions()===priorCaptions,'caption changed after formatted column insert');
+    const numbered=await x.read();
+    check(await fullCandidate(x,numbered),'caption-preserving candidate rejected');
+    const wrongCaption=structuredClone(numbered);wrongCaption[0].tableChecks[0].caption='Table 1. 結合セル';
+    check(!await fullCandidate(x,wrongCaption),'save accepted an incorrect caption');
+    key(x.d.activeElement,'z',{ctrlKey:true});key(x.d.activeElement,'Escape');
+    await until(()=>tables(x.d)[1]?.rows[1]?.cells.length===2,'numbered table undo');
+    check(captions()===priorCaptions,'caption changed after undo');
+    key(x.d.activeElement,'y',{ctrlKey:true});key(x.d.activeElement,'Escape');
+    await until(()=>tables(x.d)[1]?.rows[1]?.cells.length===3,'numbered table redo');
+    check(captions()===priorCaptions,'caption changed after redo');x.close();
+    x=await fixture(captionSource.replace(linkedSpan,spanEdit));
+    check(captions()===priorCaptions,'caption differs on reopen');x.close();
+    // Ordinary tables with document-specific, explicit or disabled captions
+    // retain one caption and do not acquire an automatic prefix.
+    for(const [attributes,second,caption] of [
+        [':table-caption: 表\n','.'+'次の表','表 2. 次の表'],
+        ['','.次の表\n[caption=""]','次の表'],
+        [':table-caption!:\n','.次の表','次の表'],
+        [':caption: 通し\n','.次の表','通し次の表']
+    ]){
+        // Use one ordinary table without additional conflicting attributes.
+        const body='|===\n|A |B\n|C |D\n|===';
+        x=await fixture('= T\n'+attributes+'\n.最初\n'+body+sep+second+'\n'+body,async(method,_,raw,spans,axis,at)=>method==='InsertFormattedTable'&&axis==='column'&&at===1
+            ?{raw:raw.replace('|A |B','|A | |B').replace('|C |D','|C | |D'),width:3,lineMap:raw.split('\n').map((_,i)=>i),physical:[1,1]}:null);
+        t=tables(x.d)[1];check(t.caption?.textContent===caption,'caption fixture '+caption);
+        hover(t.rows[1].cells[0],'right');
+        (await until(()=>x.d.querySelector('.table-boundary'),'captioned table hover '+caption)).click();
+        await until(()=>tables(x.d)[1]?.rows[1]?.cells.length===3,'ordinary titled table update');
+        check(tables(x.d)[1].caption?.textContent===caption&&tables(x.d)[1].querySelectorAll(':scope > caption').length===1,'ordinary table caption changed '+caption);
+        check(await fullCandidate(x,await x.read()),'ordinary table caption proof refused '+caption);x.close();
+    }
+    // While editing the preceding paragraph, formatted and ordinary tables
+    // must both expose the same affordance. The insertion commits the paragraph
+    // but is a separate history entry.
+    const csv='[format=csv,options=header]\n|===\nSite,Status\nNorth,Good\n|===';
+    const csvEdit=csv.replace('Site,','"",Site,').replace('North,','"",North,');
+    x=await fixture(prefix+csv+tail,async(method,_,raw,spans,axis,at)=>method==='InsertFormattedTable'&&raw===csv&&axis==='column'&&at===0
+        ?{raw:csvEdit,width:3,lineMap:raw.split('\n').map((_,i)=>i),physical:[0,0]}:null);
+    const intro=[...x.d.querySelectorAll('.live-block')].find(b=>b.textContent==='Intro');
+    intro.click();let paragraph=x.d.activeElement;
+    check(paragraph.tagName==='TEXTAREA','preceding paragraph not editable');
+    paragraph.value='IntroX';paragraph.dispatchEvent(new InputEvent('input',{bubbles:true}));
+    hover(first(x.d).rows[1].cells[0],'left');
+    const csvPlus=await until(()=>x.d.querySelector('.table-boundary'),'formatted hover while editing another paragraph');
+    check(x.d.activeElement===paragraph&&paragraph.value==='IntroX','hover ended active paragraph');
+    csvPlus.click();await until(()=>first(x.d)?.rows[1]?.cells.length===3,'formatted click lost after active paragraph');
+    check(intro.textContent==='IntroX','formatted click lost preceding paragraph');
+    let combined=await x.read();
+    check(combined.length===2&&await fullCandidate(x,combined),'formatted plus and paragraph were not both saved');
+    check(combined.find(e=>e.line===2)?.text==='IntroX'&&combined.find(e=>e.line===4)?.text===csvEdit,'wrong independent edits');
+    key(x.d.activeElement,'z',{ctrlKey:true});key(x.d.activeElement,'Escape');
+    await until(()=>first(x.d)?.rows[1]?.cells.length===2,'formatted step undo');
+    check(intro.textContent==='IntroX','table undo changed paragraph');
+    key(x.d.activeElement,'z',{ctrlKey:true});key(x.d.activeElement,'Escape');
+    check([...x.d.querySelectorAll('.live-block')].some(b=>b.textContent==='Intro'),'paragraph undo');
+    key(x.d.activeElement,'y',{ctrlKey:true});key(x.d.activeElement,'Escape');
+    key(x.d.activeElement,'y',{ctrlKey:true});key(x.d.activeElement,'Escape');
+    await until(()=>first(x.d)?.rows[1]?.cells.length===3,'formatted step redo');
+    combined=await x.read();check(combined.length===2&&await fullCandidate(x,combined),'redo lost paragraph or insertion');x.close();
+    // The pending proof belongs to the exact hovered table/raw/edge.
+    let answer, calls=0;
+    x=await fixture(prefix+csv+tail,async(method,_,raw,spans,axis,at)=>method==='InsertFormattedTable'
+        ?new Promise(resolve=>{calls++;answer=()=>resolve({raw:csvEdit,width:3,lineMap:raw.split('\n').map((_,i)=>i),physical:[0,0]});}):null);
+    t=first(x.d);hover(t.rows[1].cells[0],'left');await until(()=>answer,'delayed formatted request');
+    const body=t.rows[1].cells[0],r=body.getBoundingClientRect();
+    body.dispatchEvent(new PointerEvent('pointermove',{bubbles:true,clientX:r.left+r.width/2,clientY:r.top+r.height/2}));
+    answer();await wait(120);check(!x.d.querySelector('.table-boundary'),'stale result exposed + away from proven boundary');
+    const block=t.closest('.live-block');block.click();
+    check(x.d.activeElement.tagName==='TEXTAREA','formatted local raw edit unavailable');
+    await wait(30);check(!x.d.querySelector('.table-boundary'),'same-table raw edit exposed stale +');key(x.d.activeElement,'Escape');
+    t=first(x.d);const activeIntro=[...x.d.querySelectorAll('.live-block')].find(b=>b.textContent==='Intro');
+    activeIntro.click();const composingInput=x.d.activeElement;
+    composingInput.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}));
+    hover(t.rows[1].cells[0],'left');await wait(100);
+    check(calls===1&&!x.d.querySelector('.table-boundary'),'IME was interrupted by boundary proof');
+    composingInput.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true}));key(composingInput,'Escape');x.close();
     x=await fixture('====\n|===\n|Nested |Cell\n|===\n====\n\nTail');
     t=first(x.d);check(t,'nested table missing');check(!menu(t.rows[0].cells[0]).length&&!x.d.querySelector('textarea'),'nested table acquired local table authority');
     t.rows[0].cells[0].click();check(!x.d.querySelector('textarea'),'nested cell opened enclosing source');x.close();

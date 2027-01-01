@@ -13,7 +13,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
     function tableChecks(g){
         const checks=[];let line=0;
         for(const b of g.blocks.filter(b=>b.raw.length&&b.raw!==b.placeholder)){
-            if(b.tableExpected)checks.push({raw:b.raw,expected:b.tableExpected,context:g.tableContext,relativeLine:line});
+            if(b.tableExpected)checks.push({raw:b.raw,expected:b.tableExpected,context:g.tableContext,relativeLine:line,caption:b.tableCaptionExpected});
             line+=b.raw.split('\n').length+1;
         }
         return checks;
@@ -98,7 +98,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
         b.revision=token;
         if (!port || !b.raw || b.group.literal&&b.group.kind!=='range' || b.raw===b.group.original&&!b.group.quoteChanged) return;
         pending.set(b.id,{b,raw:b.raw});
-        port.postMessage({type:'render-block', id:b.id, revision:token, raw:b.raw,imagesDir:b.group.imagesDir,tableExpected:b.tableExpected,tableContext:b.group.paragraphRange||b.tableExpected||b.group.tableRange||/^\[cols=.*\]\n\|===/.test(b.raw)?b.group.tableContext:null});
+        port.postMessage({type:'render-block', id:b.id, revision:token, raw:b.raw,imagesDir:b.group.imagesDir,tableExpected:b.tableExpected,expectedCaption:b.tableCaptionExpected,isTable:b.group.tableRange,tableCaption:b.group.tableCaption,tableContext:b.group.paragraphRange||b.tableExpected||b.group.tableRange||/^\[cols=.*\]\n\|===/.test(b.raw)?b.group.tableContext:null});
     }
     const off = () => { if (helper) { helper.remove(); helper=null; } };
     function label(b) {
@@ -210,7 +210,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
         const {start,value}=found;
         finish(active?.block===b&&active.cellStart!==undefined);
         if(!cell.isConnected)return false;
-        const expected=b.tableExpected??tableSignature(table);
+        const expected=b.tableExpected??tableSignature(table), caption=table.caption?.textContent??'';
         const input=document.createElement('textarea');input.className='live-input';input.rows=1;
         input.setAttribute('aria-label',(ri+1)+' 行 '+(ci+1)+' 列のセル');input.value=value;
         const prefix=b.raw.slice(0,start), suffix=b.raw.slice(start+value.length), original=b.raw;
@@ -226,6 +226,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
             }
             accepted=input.value;warning.hidden=true;
             const old=snapshot(b.group);b.raw=prefix+accepted+suffix;
+            b.tableCaptionExpected=caption;
             b.tableExpected=expected.map((row,r)=>r!==ri?row:{...row,cells:row.cells.map((cell,c)=>c!==ci?cell:{...cell,text:accepted.trim()})});
             if(!composing)record(b.group,old,snapshot(b.group),b.group.blocks.indexOf(b),start);dirty();
         };
@@ -346,12 +347,12 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
         const blank=tag=>({tag,colSpan:1,rowSpan:1,text:'',shape:''});
         if(axis==='row')expected.splice(index,Number(remove),...(remove?[]:[{section:'TBODY',cells:Array(grid.cols).fill(null).map(()=>blank('TD'))}]));
         else for(const row of expected)row.cells.splice(index,Number(remove),...(remove?[]:[blank(row.cells[0].tag)]));
-        applyTableChange(b,next,expected);
+        applyTableChange(b,next,expected,table.caption?.textContent??'');
     }
-    function applyTableChange(b,next,expected){
+    function applyTableChange(b,next,expected,caption){
         finish(active?.block===b);off();clearBoundary();
         const old=snapshot(b.group);
-        b.tableExpected=expected;
+        b.tableExpected=expected;b.tableCaptionExpected=caption;
         if(b.lineMap)b.lineMap=next.lineMap.map(i=>i<0?-1:b.lineMap[i]);
         b.raw=next.raw;
         record(b.group,old,snapshot(b.group),b.group.blocks.indexOf(b),0);
@@ -414,11 +415,11 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
             if(ordinary.can(axis,at,false))showBoundary(b,cell,axis,at,edge,x,y,()=>tableChange(b,table,axis,at,false));
             return;
         }
-        if(!b.group.tableRange||active||!port||table.tFoot)return;
+        if(!b.group.tableRange||active?.block===b||!port||table.tFoot)return;
         const id=++formatId;
-        formatRequest={id,block:b,cell,axis,at,edge,x,y,raw:b.raw};
+        formatRequest={id,block:b,cell,axis,at,edge,x,y,raw:b.raw,caption:table.caption?.textContent??''};
         port.postMessage({type:'formatted-boundary',id,raw:b.raw,axis,at,head:table.tHead?.rows.length??0,
-            signature:tableSignature(table),context:b.group.tableContext});
+            signature:tableSignature(table),context:b.group.tableContext,tableCaption:b.group.tableCaption,expectedCaption:formatRequest.caption});
     }
     function showBoundary(b,cell,axis,at,edge,x,y,apply){
         const box=b.el.getBoundingClientRect(),button=document.createElement('button');
@@ -550,7 +551,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
     function register(target,tail=false) {
         const original=tail?'':(target.dataset.liveRaw ?? target.dataset.syntaxPrefix+target.textContent);
         const g={sourceOwner:target.dataset.sourceOnly?undefined:target.closest('[data-source-owner]')?.dataset.sourceOwner,line:tail?-1:Number(target.dataset.editLine),part:Number(target.dataset.editPart||0),
-            original,quoteRaw:original,quoteDirective:target.dataset.quoteDirective==='true',quoteFormat:target.dataset.quoteDirective&&target.querySelector('[data-code-format]')?JSON.parse(target.querySelector('[data-code-format]').dataset.codeFormat):null,termDelimiter:target.dataset.termDelimiter,callout:target.dataset.callout==='true',definition:target.dataset.definition==='true',codeFormat:target.dataset.codeFormat ? JSON.parse(target.dataset.codeFormat) : null,listPrefix:target.dataset.listPrefix||null,paragraphRange:target.dataset.paragraphRange==='true',tableRange:target.dataset.tableRange==='true',kind:target.dataset.editKind,beforeMetadata:target.dataset.beforeMetadata==='true',sourceOnly:target.dataset.sourceOnly==='true',regionLabel:target.getAttribute('aria-label')||'',tableContext:tail?tailTableContext:(target.dataset.tableContext?JSON.parse(target.dataset.tableContext):null),imagesDir:target.dataset.imagesDir||'',tail,joinBefore:target.dataset.joinBefore==='true',blocks:[],anchor:document.createComment('source')};
+            original,quoteRaw:original,quoteDirective:target.dataset.quoteDirective==='true',quoteFormat:target.dataset.quoteDirective&&target.querySelector('[data-code-format]')?JSON.parse(target.querySelector('[data-code-format]').dataset.codeFormat):null,termDelimiter:target.dataset.termDelimiter,callout:target.dataset.callout==='true',definition:target.dataset.definition==='true',codeFormat:target.dataset.codeFormat ? JSON.parse(target.dataset.codeFormat) : null,listPrefix:target.dataset.listPrefix||null,paragraphRange:target.dataset.paragraphRange==='true',tableRange:target.dataset.tableRange==='true',tableCaption:target.dataset.tableCaption,kind:target.dataset.editKind,beforeMetadata:target.dataset.beforeMetadata==='true',sourceOnly:target.dataset.sourceOnly==='true',regionLabel:target.getAttribute('aria-label')||'',tableContext:tail?tailTableContext:(target.dataset.tableContext?JSON.parse(target.dataset.tableContext):null),imagesDir:target.dataset.imagesDir||'',tail,joinBefore:target.dataset.joinBefore==='true',blocks:[],anchor:document.createComment('source')};
         g.literal=['cell','quote','code','range','list-text','block-text'].includes(g.kind);
         for(const node of target.querySelectorAll('[data-diagram-line]'))node.dataset.diagramLine=String(Number(node.dataset.diagramLine)-g.line);
         if(g.kind==='cell'){
@@ -682,10 +683,10 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
         if(active&&!composing&&!pointerTransfer&&!active.block.el.contains(document.activeElement))finish();
     }
     function blockState(b){
-        return {raw:b.raw,lineMap:b.lineMap,tableExpected:b.tableExpected,invalidTable:b.invalidTable};
+        return {raw:b.raw,lineMap:b.lineMap,tableExpected:b.tableExpected,tableCaptionExpected:b.tableCaptionExpected,invalidTable:b.invalidTable};
     }
     function sameState(a,b){
-        return a.raw===b.raw&&a.lineMap===b.lineMap&&a.tableExpected===b.tableExpected&&a.invalidTable===b.invalidTable;
+        return a.raw===b.raw&&a.lineMap===b.lineMap&&a.tableExpected===b.tableExpected&&a.tableCaptionExpected===b.tableCaptionExpected&&a.invalidTable===b.invalidTable;
     }
     function restoreBlockState(b,state){
         if(sameState(b,state))return;
@@ -701,7 +702,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
     // and suffix lines; changed lines retain their position if the count is stable.
     function setRaw(b,raw){
         if(active?.block===b&&active.initialState?.raw===raw){restoreBlockState(b,active.initialState);return;}
-        if(raw!==b.raw){b.tableExpected=null;b.invalidTable=null;}
+        if(raw!==b.raw){b.tableExpected=null;b.tableCaptionExpected=null;b.invalidTable=null;}
         if(b.lineMap&&raw!==b.raw){
             const old=b.raw.split('\n'),next=raw.split('\n');
             if(old.length!==next.length){
@@ -1330,12 +1331,12 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
             }
             if(data?.type==='formatted-boundary'){
                 const f=formatRequest;
-                if(!f||f.id!==data.id||!f.cell.isConnected||f.block.raw!==f.raw||active||helper||composing)return;
+                if(!f||f.id!==data.id||!f.cell.isConnected||f.block.raw!==f.raw||active?.block===f.block||helper||composing)return;
                 if(!data.edit){
                     f.cell.title='この境界は表の右クリックメニューから原文を編集できます。';f.hint=true;return;
                 }
                 showBoundary(f.block,f.cell,f.axis,f.at,f.edge,f.x,f.y,()=>{
-                    if(f.cell.isConnected&&f.block.raw===f.raw&&!active)applyTableChange(f.block,data.edit,data.expected);
+                    if(f.cell.isConnected&&f.block.raw===f.raw&&active?.block!==f.block&&!composing)applyTableChange(f.block,data.edit,data.expected,f.caption);
                 });return;
             }
             if(data?.type==='table-invalid'){

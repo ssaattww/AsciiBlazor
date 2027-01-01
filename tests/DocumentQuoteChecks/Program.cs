@@ -421,7 +421,7 @@ if (OperatingSystem.IsWindows())
     const string table = "|===\n|Left|Right\n|Other|Same\n|===";
     const string changed = "|===\n|After|Right\n|Other|Same\n|===";
     var placeholder = System.Text.Json.JsonDocument.Parse("[]").RootElement.Clone();
-    var proof = new TableCheck(changed, placeholder);
+    var proof = new TableCheck(changed, placeholder, Caption:"Table 2. 結合セル");
     var source = "= T\r\n:project: Mercury\n\n" + table + "\r\n\n:project: Venus\n\n" + table;
     var placementSlots = new VisualSlot[] {
         new(1,"",":project: Mercury",Kind:"range"),
@@ -444,6 +444,7 @@ if (OperatingSystem.IsWindows())
     placementSlots[1] = placementSlots[1] with { TableContext = context };
     var plan = TableVerification.For(actual, placementSlots, edits, placed);
     if (plan is null || plan.Candidate != actual || !plan.Placements.Select(p => p.Line).Order().SequenceEqual([4,11])
+        || plan.Placements.Any(p => p.Caption != proof.Caption)
         || !plan.Ranges.SequenceEqual([new TableFragment(changed,context), new TableFragment(changed,null)]))
         throw new InvalidOperationException("Table verification lost the final candidate, placement, or scoped context");
     var rawOnly = TableVerification.For(actual, placementSlots, [edits[1] with { TableChecks = null }], []);
