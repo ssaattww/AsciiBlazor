@@ -33,7 +33,7 @@ internal sealed partial class DocumentQuotes(string documentPath, params IQuoteS
             var relative = request.Target.Replace('\\', '/');
             var parts = relative.Split('/');
             if (directory is null || !Path.IsPathFullyQualified(documentPath) ||
-                documentPath.StartsWith(@"\\") || new DriveInfo(Path.GetPathRoot(documentPath)!).DriveType == DriveType.Network ||
+                documentPath.StartsWith(@"\\") || (!OperatingSystem.IsBrowser() && new DriveInfo(Path.GetPathRoot(documentPath)!).DriveType == DriveType.Network) ||
                 relative.StartsWith('/') || relative.Contains(':') || parts.Any(LocalDocumentPath.InvalidSegment))
                 return Error("ローカルの相対パスを指定してください。");
 
@@ -43,7 +43,7 @@ internal sealed partial class DocumentQuotes(string documentPath, params IQuoteS
             if (LocalDocumentPath.HasLink(directory) || LocalDocumentPath.HasLink(full))
                 return Error("リンクを経由しない文書・引用元を指定してください。");
 
-            await using var stream = File.OpenRead(full);
+            await using var stream = await LocalDocumentPath.OpenReadAsync(full, MiB);
             if (stream.Length > MiB || stream.Length > Remaining)
                 return Error("引用元は1ファイル1 MiB、1文書の合計4 MiBまでです。");
             var bytes = new byte[(int)stream.Length];
