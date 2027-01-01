@@ -584,12 +584,22 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
                 if(!result?.ordinary){
                     if(result?.image){
                         function update(node){
-                            if(node.dataset.editImageTarget!==target)return;
+                            if(node.dataset.editImageTarget!==target)return false;
                             node.src=result.image;node.toggleAttribute('data-small-diagram',!!result.needsEditHandle);
                             if(node.isConnected)syncFigureHandle(node);
+                            return true;
                         }
                         for(const node of document.querySelectorAll('img[data-edit-image-target]'))update(node);
-                        for(const group of groups)for(const node of group.originalNode?.querySelectorAll('img[data-edit-image-target]')??[])update(node);
+                        for(const group of groups){
+                            for(const node of group.originalNode?.querySelectorAll('img[data-edit-image-target]')??[])update(node);
+                            for(const block of group.blocks){
+                                if(!block.html?.includes('data-edit-image-target='))continue;
+                                const cached=document.createElement('template');cached.innerHTML=block.html;
+                                let changed=false;
+                                for(const node of cached.content.querySelectorAll('img[data-edit-image-target]'))if(update(node))changed=true;
+                                if(changed)block.html=cached.innerHTML;
+                            }
+                        }
                     }
                     return;
                 }
