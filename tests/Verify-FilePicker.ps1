@@ -1732,30 +1732,64 @@ try {
     Write-Host 'PASS: Native titled CSV insertion while paragraph is active, caption, undo/redo and exact save/reopen.'
 
 
-    # Open only the second of two identical code blocks' source attributes.
+    # The clicked block owns the local metadata. The raw editor is a Razor
+    # control in the app, so query the app root, not just the WebView subdocument.
+    function Select-ElementMetadata([string]$Label,[string]$Expected) {
+        $group=Wait-Until -Description $Label -Condition {Find-RevealedName $Label ([System.Windows.Automation.ControlType]::Group) $true}
+        Click-VisibleButton $group -Pointer
+        $null=Wait-Until -Description "Metadata and body at $Label" -Condition {
+            $e=Get-PickerItem '属性を含む要素の AsciiDoc 構文' $true
+            $e -and $e.Current.HasKeyboardFocus -and ($e.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value.Replace("`r`n","`n") -ceq $Expected)
+        }
+    }
     $attributeFile=Join-Path $fixtures.FullName 'context-attributes.adoc'
     $attributeOriginal="= Note`r`n`r`nBefore`n`n[source,csharp]`n----`r`nvar a = 6;`n----`r`n`r`n[source,csharp]`n----`nvar a = 6;`r`n----"
     [IO.File]::WriteAllText($attributeFile,$attributeOriginal,$withBom)
     Use-FilePicker $attributeFile
     Select-LiveLine '段落 3 行目' 'Before'
-    if (Find-RevealedName '属性・区切り' ([System.Windows.Automation.ControlType]::Button) $true) {throw 'Inactive attribute control visible.'}
-    Select-LiveLine 'コード 12 行目' 'var a = 6;'
-    $entry=Wait-Until -Description 'Selected listing attributes' -Condition { Find-RevealedName '属性・区切り' ([System.Windows.Automation.ControlType]::Button) $true }
-    Click-VisibleButton $entry -Pointer
-    Select-LiveLine '原文 10 行目' '[source,csharp]'
-    Send-OwnedMenuKey '{END}{LEFT}{BACKSPACE 6}java'
-    Select-LiveLine '段落 3 行目' 'Before'
-    if (Find-RevealedName '属性・区切り' ([System.Windows.Automation.ControlType]::Button) $true) {throw 'Attribute control stayed on unrelated paragraph.'}
+    if (Get-PickerItem '属性を含む要素の AsciiDoc 構文' $true) {throw 'Metadata editor visible on an unrelated paragraph.'}
+    $block="[source,csharp]`n----`nvar a = 6;`n----"
+    Select-ElementMetadata 'コード 12 行目' $block
+    Send-OwnedMenuKey '^{HOME}{END}{LEFT}{BACKSPACE 6}java{ESC}'
     Open-MenuCommand 'ファイル' '文書を保存'
     $attributeExpected=$attributeOriginal.Replace("[source,csharp]`n----`n","[source,java]`n----`n")
     $null=Wait-Until -Description 'Only the second attribute changed; original BOM and EOL' -Condition {
         [Convert]::ToBase64String([IO.File]::ReadAllBytes($attributeFile)) -ceq [Convert]::ToBase64String([byte[]]($withBom.GetPreamble()+$withBom.GetBytes($attributeExpected)))
     }
     Use-FilePicker $attributeFile
-    Select-LiveLine 'コード 12 行目' 'var a = 6;'
-    Send-OwnedMenuKey '%{ENTER}'
-    Select-LiveLine '原文 10 行目' '[source,java]'
-    Write-Host 'PASS: selected listing attributes via pointer/keyboard, exact save and reopen.'
+    Select-ElementMetadata 'コード 12 行目' ($block.Replace('csharp','java'))
+    Send-OwnedMenuKey '{ESC}'
+    Write-Host 'PASS: selected listing attributes and source, exact save and reopen.'
+
+    $gridPath=Join-Path $fixtures.FullName 'element-metadata.adoc'
+    $source="= Demo`r`n:toc: macro`n:station: North`r`n`r`ntoc::[]`n`n== Overview`n`n[discrete]`r`n=== Local heading`n`nNeighbor`r`n"
+    [IO.File]::WriteAllText($gridPath,$source,$withBom)
+    Use-FilePicker $gridPath
+    $area=(Find-VisibleName '文書のプレビュー').Current.BoundingRectangle
+    if ($ExportEvidencePath){(Capture-GridPreview $area 'metadata-01-reading').Dispose()}
+    Select-ElementMetadata '見出し 10 行目' "[discrete]`n=== Local heading"
+    if ($ExportEvidencePath){(Capture-GridPreview $area 'metadata-02-selected').Dispose()}
+    Send-OwnedMenuKey '^{HOME}+{END}+{RIGHT}{BACKSPACE}{ESC}'
+    $null=Wait-Until -Description 'Floating title now included in TOC' -Condition {
+        $txt=Get-PreviewText -Observe @('Local heading')
+        $txt.Contains('Local heading［参照先の読み込みは後続対応］')
+    }
+    if ($ExportEvidencePath){(Capture-GridPreview $area 'metadata-03-toc').Dispose()}
+    Send-OwnedMenuKey '^z'
+    $null=Wait-Until -Description 'Undo excludes floating title from TOC' -Condition {
+        $txt=Get-PreviewText -Observe @('Local heading')
+        $txt.Contains('Local heading') -and !$txt.Contains('Local heading［参照先の読み込みは後続対応］')
+    }
+    Send-OwnedMenuKey '^y'
+    Open-MenuCommand 'ファイル' '文書を保存'
+    Assert-GridBytes ($source.Replace("[discrete]`r`n",''))
+    Use-FilePicker $gridPath
+    $null=Wait-Until -Description 'Reopened heading in TOC' -Condition {
+        $txt=Get-PreviewText -Observe @('Local heading')
+        $txt.Contains('Local heading［参照先の読み込みは後続対応］')
+    }
+    if ($ExportEvidencePath){(Capture-GridPreview $area 'metadata-04-reopened').Dispose()}
+    Write-Host 'PASS: pointer opens metadata and heading, TOC follows removal/undo/redo, exact bytes after save and reopen.'
 
     # Inspect the changed excerpt in the live frame before saving or reopening.
     $liveQuoteFile = Join-Path $fixtures.FullName 'live-quote.adoc'
