@@ -21,8 +21,8 @@ include::skipped.cs[tag=skip]
 endif::[]`);
     const requests = doc.quoteTargets();
     if (JSON.stringify(requests) !== JSON.stringify([
-        { target:'../src/Example.cs', selector:'lines', value:'12..25' },
-        { target:'../src/Example.cs', selector:'tags', value:'first;second' }
+        { target:'../src/Example.cs', attributes:{lines:'12..25'} },
+        { target:'../src/Example.cs', attributes:{tags:'first;second'} }
     ])) throw Error('標準の属性・条件と引用の対応: ' + JSON.stringify(requests));
     const ranges = ['a < b && c > d\n----\ninclude::other.cs[lines=1]\n*two*', '最初\n次'];
     const html = await doc.render([], ranges);
@@ -33,7 +33,7 @@ endif::[]`);
         throw Error('引用の内容を記法として再解釈しました。');
     const target = "https://raw.githubusercontent.com/org/repo/" + "a".repeat(40) + "/src/Main.cs";
     const pinned = await prepareDocument("= Saved\n\n[source]\n----\ninclude::" + target + "[lines=7]\n----");
-    if (JSON.stringify(pinned.quoteTargets()) !== JSON.stringify([{target,selector:"lines",value:"7"}])) throw Error("固定URLの行指定が失われました");
+    if (JSON.stringify(pinned.quoteTargets()) !== JSON.stringify([{target,attributes:{lines:"7"}}])) throw Error("固定URLの行指定が失われました");
     const literal = "public MainPage() // <summary> & *literal*";
     const shown = new DOMParser().parseFromString(await pinned.render([], [literal]), "text/html");
     if (shown.querySelector("pre code")?.textContent !== literal) throw Error("固定URLのコードが変化しました");

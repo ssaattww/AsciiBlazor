@@ -81,7 +81,7 @@ public partial class FilePreview : IAsyncDisposable
         session == visualSession && syntaxMode && visual is not null ? FormattedTable.Insert(raw, spans, axis, at, head) : null;
 
     private long quoteRevision;
-    public sealed record LiveQuoteEdit(int Line, QuoteRequest? Request);
+    public sealed record LiveQuoteEdit(int Line, ParsedQuoteRequest? Request);
 
     /// <summary>引用の変更・除去を一括で反映し、現在の原文に対応する引用結果を返します。</summary>
     [JSInvokable]
@@ -97,8 +97,8 @@ public partial class FilePreview : IAsyncDisposable
             var index = Array.IndexOf(view.QuoteLines, line);
             if (index < 0 || Array.LastIndexOf(view.QuoteLines, line) != index ||
                 !view.Slots.Any(s => s.Line == line && s.Kind == "range" && s.Original.StartsWith("include::", StringComparison.Ordinal)) ||
-                (edit.Request is not null && edit.Request is not { Target.Length: > 0, Selector: not null, Value: not null }) ||
-                !changes.TryAdd(index, edit.Request)) return null;
+                (edit.Request is not null && edit.Request is not { Target.Length: > 0, Attributes: not null }) ||
+                !changes.TryAdd(index, edit.Request?.ToQuoteRequest())) return null;
         }
         quoteRevision = revision;
         bool Current() => session == visualSession && ReferenceEquals(view, visual) && panel != Panel.Settings && quoteRevision == revision;

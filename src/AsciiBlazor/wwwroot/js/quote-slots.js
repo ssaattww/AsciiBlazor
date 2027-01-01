@@ -8,9 +8,9 @@ export function createQuoteSlots() {
     const requests = [], localLines = new Map();
     class LocalInclude extends IncludeProcessor {
         process(doc, reader, target, attrs) {
-            const keys = ['lines', 'tag', 'tags'].filter(key => Object.hasOwn(attrs, key));
-            const selector = keys.length === 1 ? keys[0] : '';
-            const index = requests.push({ target, selector, value: attrs[selector] || '' }) - 1;
+            const attributes = Object.fromEntries(['lines', 'tag', 'tags'].filter(key => Object.hasOwn(attrs, key))
+                .map(key => [key, attrs[key] ?? null]));
+            const index = requests.push({ target, attributes }) - 1;
             const marker=prefix+index+'Z';
             // The reader has consumed the directive: lineno now points at the
             // following line. Record only directives in this local document.

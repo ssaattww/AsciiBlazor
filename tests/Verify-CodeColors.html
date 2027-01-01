@@ -18,7 +18,7 @@ try{
     const args=prepared.codeListings(excerpts,hints), requests=prepared.quoteTargets();
     if(args.length!==5||args[0].text!==values.source||args[0].highlight!=='10,12..13'||String(args[0].start)!=='10'||
        args[0].language!=='csharp'||args[1].quoteExtension!=='.cs'||args[2].quoteExtension!=='.cs'||
-       args[3].language!=='text'||args[4].quoteExtension!==null||args.some(x=>x.hasFailedQuote)||JSON.stringify(args).includes(git)||requests[0].value!=='sample'||requests[1].value!=='7')throw Error('render inputs: '+JSON.stringify(args));
+       args[3].language!=='text'||args[4].quoteExtension!==null||args.some(x=>x.hasFailedQuote)||JSON.stringify(args).includes(git)||requests[0].attributes.tag!=='sample'||requests[1].attributes.lines!=='7')throw Error('render inputs: '+JSON.stringify(args));
     const def=await prepareDocument('= Demo\n:source-language: csharp\n\n'+listing('source','return 1;')+'\n\n'+listing('source,text','return 2;'));
     if(def.codeListings([]).map(a=>a.language).join()!=='csharp,text')throw Error('document default vs explicit language');
     const html=await prepared.render([],excerpts,false,[values.a,values.local,values.git,null,null]);

@@ -4,6 +4,18 @@ using System.Text.RegularExpressions;
 
 namespace AsciiBlazor.Preview;
 
+/// <summary>変換エンジンが解釈した引用先と、指定された引用範囲の属性です。</summary>
+public sealed record ParsedQuoteRequest(string Target, Dictionary<string, string?> Attributes)
+{
+    internal QuoteRequest ToQuoteRequest()
+    {
+        var selectors = new[] { "lines", "tag", "tags" }.Where(Attributes.ContainsKey).ToArray();
+        return selectors.Length == 1
+            ? new(Target, selectors[0], Attributes[selectors[0]] ?? "")
+            : new(Target, "", "");
+    }
+}
+
 /// <summary>選択した文書の近くにあるソースを読み、指定された行だけを表示用に返します。</summary>
 internal sealed partial class DocumentQuotes(string documentPath, params IQuoteSource[] sources)
 {

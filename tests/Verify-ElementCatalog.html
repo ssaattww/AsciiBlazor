@@ -21,7 +21,7 @@ try{
     const images=doc.imageTargets();
     if(images.join('|')!=='assets/window.svg|assets/window.svg')throw Error('画像の参照先: '+images.join('|'));
     const targets=doc.quoteTargets();
-    if(targets.length!==1||targets[0].target!=='assets/Reading.cs'||targets[0].selector!=='tag'||targets[0].value!=='sample')throw Error('コードの引用範囲');
+    if(targets.length!==1||targets[0].target!=='assets/Reading.cs'||targets[0].attributes.tag!=='sample'||Object.keys(targets[0].attributes).length!==1)throw Error('コードの引用範囲');
     const snippet=(await read(targets[0].target)).split('// tag::sample[]\n')[1].split('\n// end::sample[]')[0];
     const data='data:image/svg+xml;base64,'+btoa(await read(images[0]));
     const html=await doc.render(images.map(()=>data),[snippet]);

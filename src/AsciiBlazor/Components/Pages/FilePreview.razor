@@ -468,7 +468,8 @@ else if (preview is not null)
         foreach (var target in targets) results.Add(await images.ReadAsync(target));
         var providers = Plugins.Select(p => p.Source).ToArray();
         var quotes = new DocumentQuotes(filePath, providers);
-        var requests = await document.InvokeAsync<QuoteRequest[]>("quoteTargets");
+        var parsedRequests = await document.InvokeAsync<ParsedQuoteRequest[]>("quoteTargets");
+        var requests = parsedRequests.Select(request => request.ToQuoteRequest()).ToArray();
         if (addition is not null && (requests.Length != quoteCount + 1 || requests[^1] != addition))
             throw new InvalidDataException("文書末尾で引用を表示できません。引用の件数と文書の構文を確認してください。");
         var excerpts = new List<DocumentQuotes.PreviewResult>();
