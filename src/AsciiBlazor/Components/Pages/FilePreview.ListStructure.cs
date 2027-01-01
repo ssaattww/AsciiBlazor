@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Microsoft.AspNetCore.Components;
 using AsciiBlazor.Preview;
 using Microsoft.JSInterop;
 
@@ -125,10 +126,12 @@ public partial class FilePreview
             if (branchChanged) listRedo.Clear();
             var from = reverse ? listRedo : listUndo;
             var to = reverse ? listUndo : listRedo;
-            if (!from.TryPeek(out var step) || !await ReadVisualAsync()) return;
-            busy = true;
+            if (!from.TryPeek(out var step)) return;
             try
             {
+                await BeginVisualRemountAsync(keyboardHandoff: true);
+                if (!await ReadVisualAsync()) return;
+                busy = true;
                 if (buffer.Current != (reverse ? step.Before : step.After)) return;
                 await RemountListAsync(reverse ? step.After : step.BeforeFrameSource, reverse ? step.AfterFocus : step.BeforeFocus);
                 pendingTextRedo = reverse ? step.AfterRedo : null;
@@ -141,8 +144,14 @@ public partial class FilePreview
             catch (Exception) { notice = "リストの変更履歴を表示できませんでした。"; }
             finally
             {
-                if (!accepted) await ResumeVisualAsync();
                 busy = false;
+                if (!accepted)
+                {
+                    EndVisualRemount();
+                    await ResumeVisualAsync();
+                    await visualFrame.FocusAsync(preventScroll: true);
+                    await CompleteVisualSaveAsync();
+                }
                 StateHasChanged();
             }
         });

@@ -111,8 +111,13 @@ public partial class FilePreview : IAsyncDisposable
     [JSInvokable]
     public Task SaveLiveDocument(int session) => InvokeAsync(async () =>
     {
-        if (session != visualSession || confirmOpen) return;
-        if (metadataMountPending) { metadataSavePending = true; return; }
+        if (confirmOpen) return;
+        if (visualRemountPending && (session == visualSession || session == visualRemountFromSession))
+        {
+            visualSavePending = true;
+            return;
+        }
+        if (session != visualSession) return;
         await SaveDocumentAsync();
         StateHasChanged();
     });
@@ -189,20 +194,20 @@ public partial class FilePreview : IAsyncDisposable
                     pendingTextRedo = null;
                     var beforeFrame = pendingBeforeFrame;
                     pendingBeforeFrame = null;
-                    // Finish the metadata space release after the new frame is connected,
+                    // Finish the space release after the new frame is connected,
                     // then transfer focus before asking it to restore the selected element.
-                    if (metadataKeyboardHandoff)
+                    if (visualKeyboardHandoff)
                         await mounted.InvokeVoidAsync("metadataSpace", 0, focus.Line, metadataToken, false);
                     await visualFrame.FocusAsync(preventScroll: true);
                     await mounted.InvokeVoidAsync("focusListItem", focus, redo, beforeFrame);
                 }
                 if(pendingMetadataScroll is int scroll){pendingMetadataScroll=null;await mounted.InvokeVoidAsync("metadataScroll",scroll);}
-                if (metadataMountPending)
+                if (visualRemountPending)
                 {
-                    metadataMountPending = metadataKeyboardHandoff = false;
-                    if (metadataSavePending && metadataEdit is null)
+                    EndVisualRemount();
+                    if (visualSavePending && metadataEdit is null)
                     {
-                        await CompleteMetadataSaveAsync();
+                        await CompleteVisualSaveAsync();
                         StateHasChanged();
                     }
                 }
@@ -324,7 +329,8 @@ public partial class FilePreview : IAsyncDisposable
     {
         if (!preserveListHistory)
         {
-            metadataMountPending = metadataSavePending = metadataKeyboardHandoff = false;
+            EndVisualRemount();
+            visualSavePending = false;
             listUndo.Clear();
             listRedo.Clear();
             pendingListFocus = null;

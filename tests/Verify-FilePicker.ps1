@@ -1806,9 +1806,17 @@ try {
         $txt=Get-PreviewText -Observe @('Local heading')
         $txt.Contains('Local heading') -and !$txt.Contains('Local heading［参照先の読み込みは後続対応］')
     }
-    Send-OwnedMenuKey '^y'
-    Open-MenuCommand 'ファイル' '文書を保存'
-    Assert-GridBytes ($source.Replace("[discrete]`r`n",''))
+    Send-OwnedMenuKey '^y^s^s'
+    try {
+        Assert-GridBytes ($source.Replace("[discrete]`r`n",''))
+    } finally {
+        if ($ExportEvidencePath) {
+            $dir=[IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($ExportEvidencePath))
+            Copy-Item -LiteralPath $gridPath -Destination (Join-Path $dir 'metadata-redo-key-result.adoc')
+            try {(Capture-GridPreview (Find-VisibleName '文書のプレビュー').Current.BoundingRectangle 'metadata-redo-key-result').Dispose()}
+            catch {Write-Warning "Could not capture the owned metadata history fixture: $_"}
+        }
+    }
     Use-FilePicker $gridPath
     $null=Wait-Until -Description 'Reopened heading in TOC' -Condition {
         $txt=Get-PreviewText -Observe @('Local heading')

@@ -53,24 +53,39 @@ public partial class FilePreview
     private MetadataEdit? metadataEdit;
     private int metadataToken;
     private int? pendingMetadataScroll;
-    private ElementReference metadataKeyboardTarget;
-    private bool metadataMountPending, metadataSavePending, metadataKeyboardHandoff;
+    private ElementReference visualKeyboardTarget;
+    private bool visualRemountPending, visualSavePending, visualKeyboardHandoff;
+    private int? visualRemountFromSession;
 
-    private async Task MetadataKeyAsync(KeyboardEventArgs key)
+    private async Task BeginVisualRemountAsync(bool keyboardHandoff)
+    {
+        visualRemountPending = true;
+        visualRemountFromSession = visualSession;
+        visualKeyboardHandoff = keyboardHandoff;
+        if (keyboardHandoff) await visualKeyboardTarget.FocusAsync(preventScroll: true);
+    }
+
+    private void EndVisualRemount()
+    {
+        visualRemountPending = visualKeyboardHandoff = false;
+        visualRemountFromSession = null;
+    }
+
+    private async Task VisualKeyAsync(KeyboardEventArgs key)
     {
         if (!(key.CtrlKey || key.MetaKey) || !key.Key.Equals("s", StringComparison.OrdinalIgnoreCase)) return;
         if (metadataEdit is { } active)
         {
-            metadataSavePending = true;
+            visualSavePending = true;
             if (!busy) await CommitMetadataAsync(active, ElementMetadataEditor.Exit.Save);
         }
-        else if (metadataMountPending) metadataSavePending = true;
+        else if (visualRemountPending) visualSavePending = true;
     }
 
-    private async Task CompleteMetadataSaveAsync()
+    private async Task CompleteVisualSaveAsync()
     {
-        if (!metadataSavePending) return;
-        metadataSavePending = false;
+        if (!visualSavePending) return;
+        visualSavePending = false;
         await SaveDocumentAsync();
     }
 
@@ -190,10 +205,8 @@ public partial class FilePreview
             var back = new ListFocus(active.Range.Body, null, DisplayOnly: true);
             if (changed)
             {
-                metadataMountPending = true;
                 // Keep keyboard input in the Razor component while the old frame is replaced.
-                metadataKeyboardHandoff = exit is ElementMetadataEditor.Exit.Escape or ElementMetadataEditor.Exit.Save or ElementMetadataEditor.Exit.Scroll;
-                if (metadataKeyboardHandoff) await metadataKeyboardTarget.FocusAsync(preventScroll: true);
+                await BeginVisualRemountAsync(exit is ElementMetadataEditor.Exit.Escape or ElementMetadataEditor.Exit.Save or ElementMetadataEditor.Exit.Scroll);
                 var after = new ListFocus(active.Range.Start, null, DisplayOnly: true);
                 pendingMetadataScroll = scroll;
                 await RemountListAsync(next, after);
@@ -232,10 +245,11 @@ public partial class FilePreview
         }
         catch (Exception)
         {
-            metadataMountPending = metadataSavePending = metadataKeyboardHandoff = false;
+            EndVisualRemount();
+            visualSavePending = false;
             notice = "この要素を再表示できませんでした。編集内容を確認してください。";
         }
         finally { busy = false; }
-        if (!metadataMountPending && metadataEdit is null) await CompleteMetadataSaveAsync();
+        if (!visualRemountPending && metadataEdit is null) await CompleteVisualSaveAsync();
     }
 }
