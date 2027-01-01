@@ -4,7 +4,17 @@ namespace AsciiBlazor.Preview;
 internal static class ElementMetadata
 {
     internal sealed record Node(int Line, string Context, int? Marker, int Lines = 0);
-    internal sealed record Range(int Start, int Body, int End, string Context);
+    internal sealed record Range(int Start, int Body, int End, string Context)
+    {
+        // The same HTML cell can mean either a table value or an admonition label.
+        // Preserve child controls only for the parsed block that owns them.
+        public string? ChildControls => Context switch
+        {
+            "table" => "td,th",
+            "ulist" or "olist" or "dlist" => "li [data-live-id],dt [data-live-id],dd [data-live-id]",
+            _ => null
+        };
+    }
     internal sealed record Probe(string Source, string Key, int[] Map, int[] Starts);
 
     internal static Probe Prepare(string source)

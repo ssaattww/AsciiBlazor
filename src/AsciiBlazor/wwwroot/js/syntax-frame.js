@@ -528,6 +528,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
         if(at===0&&g.originalNode?.dataset?.blockOrigin){
             el.dataset.blockOrigin=g.originalNode.dataset.blockOrigin;
             if(g.originalNode.dataset.metadataLine)el.dataset.metadataLine=g.originalNode.dataset.metadataLine;
+            if(g.originalNode.dataset.metadataChildren)el.dataset.metadataChildren=g.originalNode.dataset.metadataChildren;
         }
         g.blocks.splice(at,0,b);refreshSourceOwners(g);paint(b);
         el.addEventListener('click',event=>{
@@ -1262,9 +1263,10 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
         }
     },true);
     document.addEventListener('click',event=>{
-        if(event.button || event.detail>1 || getSelection()?.toString() || event.target.closest('textarea,input,button,summary,details,td,th,.table-cell-menu'))return;
+        if(event.button || event.detail>1 || getSelection()?.toString() || event.target.closest('textarea,input,button,summary,details[data-source-drawer],.table-cell-menu'))return;
         const block=event.target.closest('[data-block-origin]');
         const line=block?.dataset.metadataLine;if(line==null)return;
+        if(block.dataset.metadataChildren && event.target.closest(block.dataset.metadataChildren))return;
         event.stopPropagation();
         const rect=block.getBoundingClientRect();
         port?.postMessage({type:'edit-element-metadata',line:Number(line),x:rect.x,y:rect.y,width:rect.width});

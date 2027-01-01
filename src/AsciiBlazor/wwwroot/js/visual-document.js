@@ -404,7 +404,11 @@ export function visualMapping(source, live = false, quoteLine = ()=>undefined, u
             for(const [node,mark] of editableAnchors) {
                 // A nearer parsed child is a boundary even when it has no attributes.
                 node.dataset.blockOrigin=String(mark.line);
-                if(ownerAt.get(mark.line)?.context===mark.context)node.dataset.metadataLine=String(mark.line);
+                const owner=ownerAt.get(mark.line);
+                if(owner?.context===mark.context){
+                    node.dataset.metadataLine=String(mark.line);
+                    if(owner.childControls)node.dataset.metadataChildren=owner.childControls;
+                }
             }
             for(const [node,slot] of editableNodes)if(slot.kind==='heading'){
                 node.dataset.blockOrigin=String(slot.line);
