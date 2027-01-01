@@ -1,7 +1,6 @@
 using System.Text.Json;
 using AsciiBlazor.Preview;
 using Microsoft.UI.Xaml.Controls;
-using AutomationProperties = Microsoft.UI.Xaml.Automation.AutomationProperties;
 using Microsoft.Web.WebView2.Core;
 
 namespace AsciiBlazor;
@@ -10,7 +9,7 @@ namespace AsciiBlazor;
 internal sealed class DiagramSurface : ILocalDiagramSurface
 {
     private const string BridgeUrl = DiagramAssets.BridgeUrl;
-    private static string? lastDataFolder;
+    private static string? lastProfileName;
     private static uint? lastBrowser;
 
     public Task<string?> OpenAsync(string bridgeDirectory, string editorDirectory, string model) =>
@@ -29,41 +28,40 @@ internal sealed class DiagramSurface : ILocalDiagramSurface
         Exception? failure = null;
         bool closed = false, coreReady = false, filterRegistered = false, editorReady = false, policyServed = false, editorResourceObserved = false;
         var navigation = "未完了";
-        var sameProfile = "初回";
-        var sameBrowser = "初回";
+        var profileName = "AsciiBlazorDrawio-" + Guid.NewGuid().ToString("N");
+        CoreWebView2Profile? ownedProfile = null;
+        var sameProfile = "未確認";
+        var sameBrowser = "未確認";
         var frameNavigation = "未完了";
         var frameDom = false;
         var scriptState = "未取得";
         int successful = 0, blocked = 0, missing = 0, others = 0;
         var scripts = new int[5];
         CoreWebView2Frame? editorFrame = null;
-        AutomationProperties.SetAutomationId(dialog, "DrawioStartupDiagnostics");
-        void PublishDiagnostic()
-        {
-            if (closed) return;
-            try
-            {
-                AutomationProperties.SetHelpText(dialog, $"profile={sameProfile}; browser={sameBrowser}; top={navigation}; iframe={frameNavigation}; dom={frameDom}; " +
-                    $"200={successful}; 403={blocked}; 404={missing}; other={others}; boot/pre/app/main/post={string.Join("/", scripts)}; " +
-                    $"CSP={policyServed}; assets={editorResourceObserved}; init={editorReady}; script={scriptState}");
-            }
-            catch (Exception ex) when (ex is not (OutOfMemoryException or AccessViolationException))
-            { System.Diagnostics.Debug.WriteLine("Draw.io UIA diagnostic unavailable: " + ex.GetType().Name); }
-        }
-        PublishDiagnostic();
+        string DiagnosticText() => $"profile={sameProfile}; browser={sameBrowser}; top={navigation}; iframe={frameNavigation}; dom={frameDom}; " +
+            $"200={successful}; 403={blocked}; 404={missing}; other={others}; boot/pre/app/main/post={string.Join("/", scripts)}; " +
+            $"CSP={policyServed}; assets={editorResourceObserved}; init={editorReady}; script={scriptState}";
         dialog.Opened += async (_, _) =>
         {
             try
             {
-                await view.EnsureCoreWebView2Async();
+                var environment = await CoreWebView2Environment.CreateAsync();
+                if (closed) return;
+                var options = environment.CreateCoreWebView2ControllerOptions();
+                options.ProfileName = profileName;
+                options.IsInPrivateModeEnabled = true;
+                await view.EnsureCoreWebView2Async(environment, options);
                 if (closed) return;
                 var core = view.CoreWebView2;
                 coreReady = true;
-                sameProfile = lastDataFolder is null ? "初回" : lastDataFolder == core.Environment.UserDataFolder ? "同一" : "別";
+                var profile = core.Profile;
+                if (!profile.IsInPrivateModeEnabled || !string.Equals(profile.ProfileName, profileName, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException("作図専用の一時プロファイルを確認できません。");
+                ownedProfile = profile;
+                sameProfile = lastProfileName is null ? "初回" : lastProfileName == profile.ProfileName ? "同一" : "別";
                 sameBrowser = lastBrowser is null ? "初回" : lastBrowser == core.BrowserProcessId ? "同一" : "別";
-                lastDataFolder = core.Environment.UserDataFolder;
+                lastProfileName = profile.ProfileName;
                 lastBrowser = core.BrowserProcessId;
-                PublishDiagnostic();
                 core.Settings.AreDevToolsEnabled = false;
                 core.Settings.AreDefaultContextMenusEnabled = false;
                 core.Settings.AreHostObjectsAllowed = false;
@@ -76,7 +74,6 @@ internal sealed class DiagramSurface : ILocalDiagramSurface
                 core.NavigationCompleted += (_, e) =>
                 {
                     navigation = e.IsSuccess ? "成功" : e.WebErrorStatus.ToString();
-                    PublishDiagnostic();
                 };
                 core.FrameCreated += (_, e) =>
                 {
@@ -89,14 +86,13 @@ internal sealed class DiagramSurface : ILocalDiagramSurface
                     };
                     frame.DOMContentLoaded += (_, _) =>
                     {
-                        if (ReferenceEquals(editorFrame, frame)) { frameDom = true; PublishDiagnostic(); }
+                        if (ReferenceEquals(editorFrame, frame)) { frameDom = true; }
                     };
                     frame.NavigationCompleted += (_, nav) =>
                     {
                         if (ReferenceEquals(editorFrame, frame))
                         {
                             frameNavigation = nav.IsSuccess ? "成功" : nav.WebErrorStatus.ToString();
-                            PublishDiagnostic();
                         }
                     };
                 };
@@ -129,7 +125,6 @@ internal sealed class DiagramSurface : ILocalDiagramSurface
                                 if (script >= 0) scripts[script]++;
                             }
                         }
-                        PublishDiagnostic();
                     }
                     catch (Exception ex) when (ex is not (OutOfMemoryException or AccessViolationException))
                     {
@@ -160,7 +155,6 @@ internal sealed class DiagramSurface : ILocalDiagramSurface
                         {
                             case "ready":
                                 editorReady = true;
-                                PublishDiagnostic();
                                 // Verify the separate-origin iframe is actually covered before sending document data.
                                 if (!policyServed || !editorResourceObserved)
                                     throw new InvalidDataException("ローカルエディターの通信制限を確認できません。");
@@ -174,41 +168,59 @@ internal sealed class DiagramSurface : ILocalDiagramSurface
                     { failure = ex; dialog.Hide(); }
                 };
                 core.Navigate(BridgeUrl);
-                // Observe only the fixed upstream startup globals before the model is sent.
-                // This diagnostic neither retries the navigation nor changes the editor.
+                // Before model delivery, report only fixed upstream startup flags.
+                // This does not retry navigation, change the model, or expose its contents.
                 while (!closed && !editorReady)
                 {
                     await Task.Delay(500);
                     if (closed || editorReady) break;
-                    if (editorFrame is not { } frame) continue;
-                    try
+                    if (editorFrame is { } frame)
                     {
-                        if (frame.IsDestroyed() != 0) continue;
-                        var snapshot = await frame.ExecuteScriptAsync("""
-                            ({state:document.readyState, bootstrap:typeof urlParams!=="undefined",
-                            scripts:window.mxScriptsLoaded===true, loaded:window.mxWinLoaded===true,
-                            app:typeof App!=="undefined", error:!!document.getElementById("geStatus")?.textContent})
-                            """);
-                        if (closed || editorReady) break;
-                        using var state = JsonDocument.Parse(snapshot);
-                        var value = state.RootElement;
-                        if (value.ValueKind == JsonValueKind.Object)
+                        try
                         {
-                            var readyState = value.GetProperty("state").GetString() switch
-                            { "loading" => "loading", "interactive" => "interactive", "complete" => "complete", _ => "unknown" };
-                            string Flag(string name) => value.GetProperty(name).ValueKind == JsonValueKind.True ? "1" : "0";
-                            scriptState = $"{readyState}:bootstrap={Flag("bootstrap")},scripts={Flag("scripts")},load={Flag("loaded")},app={Flag("app")},error={Flag("error")}";
+                            if (frame.IsDestroyed() == 0)
+                            {
+                                var snapshot = await frame.ExecuteScriptAsync("""
+                                    ({state:document.readyState, bootstrap:typeof urlParams!=="undefined",
+                                    scripts:window.mxScriptsLoaded===true, loaded:window.mxWinLoaded===true,
+                                    app:typeof App!=="undefined", error:!!document.getElementById("geStatus")?.textContent})
+                                    """);
+                                if (closed || editorReady) break;
+                                using var state = JsonDocument.Parse(snapshot);
+                                var value = state.RootElement;
+                                if (value.ValueKind == JsonValueKind.Object)
+                                {
+                                    var readyState = value.GetProperty("state").GetString() switch
+                                    { "loading" => "loading", "interactive" => "interactive", "complete" => "complete", _ => "unknown" };
+                                    string Flag(string name) => value.GetProperty(name).ValueKind == JsonValueKind.True ? "1" : "0";
+                                    scriptState = $"{readyState}:bootstrap={Flag("bootstrap")},scripts={Flag("scripts")},load={Flag("loaded")},app={Flag("app")},error={Flag("error")}";
+                                }
+                            }
                         }
+                        catch (Exception ex) when (ex is not (OutOfMemoryException or AccessViolationException))
+                        { scriptState = ex.GetType().Name; }
                     }
-                    catch (Exception ex) when (ex is not (OutOfMemoryException or AccessViolationException))
-                    { scriptState = ex.GetType().Name; }
-                    PublishDiagnostic();
+                    if (!closed && !editorReady)
+                    {
+                        try { core.PostWebMessageAsJson(JsonSerializer.Serialize(new { @event = "diagnostic", text = DiagnosticText() })); }
+                        catch (Exception ex) when (ex is not (OutOfMemoryException or AccessViolationException))
+                        { System.Diagnostics.Debug.WriteLine("Draw.io bridge diagnostic: " + ex.GetType().Name); }
+                    }
                 }
             }
             catch (Exception ex) { if (!closed) { failure = ex; dialog.Hide(); } }
         };
         try { await dialog.ShowAsync(); }
-        finally { closed = true; view.Close(); }
+        finally
+        {
+            closed = true;
+            // Delete only the new, verified profile owned by this modal. The
+            // default profile of the main application is never read or cleared.
+            try { ownedProfile?.Delete(); }
+            catch (Exception ex) when (ex is not (OutOfMemoryException or AccessViolationException))
+            { System.Diagnostics.Debug.WriteLine("Draw.io profile cleanup: " + ex.GetType().Name); }
+            finally { view.Close(); }
+        }
         if (failure is not null)
         {
             static string State(bool value) => value ? "確認済み" : "未確認";

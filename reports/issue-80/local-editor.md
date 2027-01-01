@@ -44,3 +44,7 @@ Windows CI [53130324654](https://github.com/ssaattww/AsciiBlazor/actions/runs/53
 [Microsoft の公式文書](https://learn.microsoft.com/en-us/microsoft-edge/webview2/how-to/webresourcerequested)で、仮想ホスト名の URL に対する WebResourceRequested がサポート対象外と説明されている。そこで[公式の WebResourceRequested によるローカル応答方式](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/working-with-local-content#loading-local-content-by-handling-the-webresourcerequested-event)に変更し、別々の HTTPS オリジンを維持した。許可したファイルを C# から正しい形式・CSP・キャッシュ無効の応答で渡す。外部・非許可の要求にはエラー応答を返す。CSP と公式 iframe のローカル資源捕捉を確認してからモデルを渡す。
 
 Cloud で実公式エディターの編集、保存、再開、取消を操作して得た 14 種類の公開資源 URL に対し、新しい C# 資源解決で取得した 23,503,929 バイトが固定版の元ファイルと一致した。通信外部要求 0 件。相対・絶対・リンクの境界、外部オリジン、MIME、容量とヘッダー注入拒否の実ファイル試験も合格した。ネイティブ Windows の同じ操作は新しい候補の CI で確認する。
+
+明示応答後の Windows 実操作では最初のモデル表示・ラベル編集・保存が成功し、同じアプリから二度目の編集画面を開くと初期化画面で停止した。保存済みの図は別プロセス・新しい WebView プロファイルで再び開いて編集後のラベルを確認できた（[比較 CI](https://github.com/ssaattww/AsciiBlazor/actions/runs/53133239830)）。この比較は同一プロセスでの失敗を合格に置き換えない。
+
+次の候補は[WinUI 3 の公式カスタムコントローラー設定](https://learn.microsoft.com/en-us/microsoft-edge/webview2/platforms/winui3-windows-app-sdk#winappsdk-supports-custom-webview2-environments)を使い、作図画面ごとに固有の InPrivate プロファイルを作成する。名前と InPrivate を確認してから初期化し、画面終了時に確認済みの専用プロファイルだけを削除対象にする。既定のプロファイルや本体の認証情報には触れない。通信制限を変更せず、同一アプリで連続して開く検証を続ける。

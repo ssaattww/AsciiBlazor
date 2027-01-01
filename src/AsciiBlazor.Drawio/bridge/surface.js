@@ -15,6 +15,7 @@
     save.onclick = () => exportSvg();
     native.addEventListener('message', event => {
         if (event.data?.event === 'open' && typeof event.data.model === 'string') { model = event.data.model; load(); }
+        else if (!ready && event.data?.event === 'diagnostic' && typeof event.data.text === 'string') status.textContent = '図を開いています… '+event.data.text;
     });
     window.addEventListener('message', event => {
         if (event.origin !== origin || event.source !== frame.contentWindow || typeof event.data !== 'string') return;

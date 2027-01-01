@@ -40,6 +40,7 @@ try {
         await page.addInitScript(source=>{
             if(window!==window.top)return;
             const callbacks=[];window.readyMessages=0;
+            window.testDiagnostic=text=>callbacks.forEach(cb=>cb({data:{event:"diagnostic",text}}));
             window.chrome??={};
             window.chrome.webview={
                 addEventListener:(name,callback)=>callbacks.push(callback),
@@ -67,6 +68,9 @@ try {
                     window.dispatchEvent(new MessageEvent('message',{origin,source,data:'{"event":"init"}'}));
             });
             assert.equal(await page.evaluate(()=>window.readyMessages),0,'Native ready was emitted before the official iframe initialized.');
+            await page.evaluate(()=>window.testDiagnostic('profile=別; script=未取得 <b>plain</b>'));
+            assert.equal(await page.locator('#status').textContent(),'図を開いています… profile=別; script=未取得 <b>plain</b>');
+            assert.equal(await page.locator('#status b').count(),0,'Diagnostic is plain text.');
         }finally{release();}
         await page.waitForFunction(()=>!document.getElementById('save').disabled);
         await page.evaluate(()=>{
@@ -75,6 +79,8 @@ try {
         });
         assert.equal(await page.evaluate(()=>window.readyMessages),1,'Duplicate init emitted another ready.');
         assert.equal(await page.evaluate(()=>!!window.guardRefused),false,'Native guard refused normal editor startup.');
+        await page.evaluate(()=>window.testDiagnostic('late'));
+        assert.equal(await page.locator('#status').textContent(),'','Late diagnostic must not change loaded editor status.');
         return page;
     }
     async function save(page){

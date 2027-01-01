@@ -15,22 +15,10 @@ function Open-ExistingFigure {
     $image=Wait-Until -Description 'Draw.io image in document' -Condition { Find-VisibleName '温度の作図例' }
     Click-VisibleButton $image -Pointer
 }
-function Write-DrawioDiagnostic {
-    $condition=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::AutomationIdProperty,'DrawioStartupDiagnostics')
-    try {
-        foreach ($root in @(Get-AppRoots)) {
-            $element=$root.FindFirst([System.Windows.Automation.TreeScope]::Subtree,$condition)
-            if ($element -and $element.Current.HelpText) { Write-Host ("Draw.io initialization: "+$element.Current.HelpText); return }
-        }
-        Write-Host 'Draw.io initialization diagnostic not available in UIA.'
-    } catch { Write-Host ("Draw.io diagnostic read failed: "+$_.Exception.GetType().Name) }
-}
 function Wait-DiagramReady {
-    try {
-        $button=Wait-Until -Description 'Official editor loaded its model' -Condition { $b=Find-VisibleName '図を保存';if ($b -and $b.Current.IsEnabled) { $b } }
-        Write-Host 'PASS: official canvas ready and model loaded.'
-        $button
-    } finally { Write-DrawioDiagnostic }
+    $button=Wait-Until -Description 'Official editor loaded its model' -Condition { $b=Find-VisibleName '図を保存';if ($b -and $b.Current.IsEnabled) { $b } }
+    Write-Host 'PASS: official canvas ready and model loaded after dedicated InPrivate profile validation.'
+    $button
 }
 try {
     switch ($DrawioMode) {
