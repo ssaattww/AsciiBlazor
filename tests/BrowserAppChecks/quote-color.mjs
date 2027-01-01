@@ -123,3 +123,65 @@ export async function verifyQuoteColor({page,frame,action,pick,evidence,temp,mea
     await action("ファイル","文書を閉じる");
     console.log("PASS: actual color markers on direct and quoted code, delayed connect, failure, Undo/Redo, BOM/CRLF exact and offline HTML.");
 }
+
+// Exercise live editing at the maximum number of acquired quotes. This is
+// separate from the overflow display: only the 64 acquired entries are live.
+export async function verifyQuoteLimit({page,frame,action,pick,evidence,temp,observeOverflow=false}){
+    const dir=join(temp,"quote-limit"), file=join(dir,"limit.adoc"), asset=join(dir,"Reading.cs");
+    await mkdir(dir,{recursive:true});
+    const code="// tag::first[]\nreturn 12;\n// end::first[]\n// tag::second[]\nreturn 42;\n// end::second[]\n";
+    const first="include::Reading.cs[tag=first]",second="include::Reading.cs[tag=second]";
+    const block="[source,csharp,highlight=1]\n----\n"+first+"\n----";
+    const count=observeOverflow?65:64;
+    // Put the first 63 requests into one block so the test isolates the
+    // acquisition limit from the cost of mounting dozens of unrelated editors.
+    const prefix="[source,csharp,highlight=1]\n----\n"+Array(63).fill(first).join("\n")+"\n----";
+    const original="= 引用上限\n\n"+[prefix,block,...(observeOverflow?[block]:[])].join("\n\n")+"\n";
+    await writeFile(file,original);await writeFile(asset,code);
+    await pick("フォルダを開く",dir);
+    await page.getByRole("button",{name:"limit.adoc",exact:true}).click();
+    const cells=frame().locator("pre code"), last=()=>cells.nth(1), before=()=>cells.nth(0);
+    const textbox=frame().getByRole("textbox",{name:"要素の AsciiDoc 構文"});
+    try{await last().locator(".code-mark").filter({hasText:"return 12;"}).waitFor();}
+    catch(e){
+        await page.screenshot({path:join(evidence,"color-limit-status.png")});
+        throw Error(e.message+" codes="+await cells.count()+" tail="+JSON.stringify((await cells.allTextContents()).slice(-4))+
+          " body="+(await page.locator("body").innerText()).slice(-600));
+    }
+    assert.equal(await cells.count(),count-62);
+    assert.equal((await before().textContent()).split("\n").filter(x=>x==="return 12;").length,63);
+    if(observeOverflow){
+        await cells.nth(2).locator(".code-mark").filter({hasText:"引用数は1文書64件までです。"}).waitFor();
+        await cells.nth(2).scrollIntoViewIfNeeded();
+    }
+    const select=async text=>{
+        await last().locator("xpath=ancestor::*[contains(concat(' ',normalize-space(@class),' '),' live-block ')][1]").focus();
+        await page.keyboard.press("Enter");await textbox.waitFor();
+        assert.equal(await textbox.inputValue(),text);
+    };
+    await select(first);await textbox.fill(second);await textbox.press("Escape");
+    if(observeOverflow){
+        // Compare existing cap-exceeded refresh behavior without changing it.
+        await page.waitForFunction(()=>globalThis.quoteProbe?.some(x=>x[0]==="quote-read"));
+        const status=await frame().locator('[role="status"]').allTextContents();
+        console.log("OVERFLOW_LIVE "+JSON.stringify({visibleCodes:await cells.count(),statuses:status.filter(x=>x.includes("引用")),refreshApplied:(await cells.allTextContents()).includes("return 42;")}));
+        return;
+    }
+    await last().locator(".code-mark").filter({hasText:"return 42;"}).waitFor();
+    assert.equal((await before().textContent()).split("\n").filter(x=>x==="return 12;").length,63);
+    assert.equal(await last().locator('[class^="tok-"]').count(),0);
+    await select(second);await textbox.press("Control+z");await textbox.press("Escape");
+    await last().locator(".code-mark").filter({hasText:"return 12;"}).waitFor();
+    await select(first);await textbox.press("Control+y");await textbox.press("Escape");
+    await last().locator(".code-mark").filter({hasText:"return 42;"}).waitFor();
+    await select(second);await textbox.fill(first);await textbox.press("Escape");
+    await last().locator(".code-mark").filter({hasText:"return 12;"}).waitFor();
+    assert.equal(await cells.count(),2);
+    assert.equal((await before().textContent()).split("\n").filter(x=>x==="return 12;").length,63);
+    assert.equal(await readFile(file,"utf8"),original);
+    assert.equal(await readFile(asset,"utf8"),code);
+    await page.screenshot({path:join(evidence,"color-slot64-restored.png")});
+    // The restored source equals the original; no copy or dirty state is left.
+    assert(!(await page.locator(".document-name").innerText()).endsWith("*"));
+    console.log("PASS: 64 acquired quotes, final quote live edit, Undo/Redo, restore, unchanged source.");
+}

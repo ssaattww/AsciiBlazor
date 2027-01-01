@@ -58,6 +58,24 @@ try{
     const mixedCode=new DOMParser().parseFromString(await failedMixed.render([],['return 42;','［取得失敗］'],false,[values.mixedDiagnostic]),'text/html').querySelector('pre code');
     if(deniedCode.textContent!==failed.text||deniedCode.querySelector('[class^="tok-"]')||!deniedCode.querySelector('.code-mark')||
        mixedCode.textContent!==mixedInput.text||mixedCode.querySelector('[class^="tok-"]'))throw Error('failed quote rendered lexical colors or lost line markers');
+    // Match the actual managed fixture against DOM placements (not diagnostic text matching).
+    const limitPrefix=Array.from({length:63},()=> 'include::local.cs[lines=1]').join('\n\n');
+    const limitQuote='include::local.cs[lines=1]';
+    const limitBase=limitPrefix+'\n\n';
+    const limitResults=Array(64).fill('return 42;');
+    const limitSole=await prepareDocument(limitBase+listing('source,csharp,highlight=1',limitQuote)+'\n\n'+listing('source,csharp,highlight=1',limitQuote));
+    const limitMixed=await prepareDocument(limitBase+listing('source,csharp,highlight="1,2"',limitQuote+'\n'+limitQuote));
+    const limitLiteral=await prepareDocument(listing('source,csharp,highlight="1,2"','return 42;\n'+values.limitText));
+    const limitInputs=[...limitSole.codeListings(limitResults),...limitMixed.codeListings(limitResults),...limitLiteral.codeListings([])];
+    if(limitSole.quoteTargets().length!==64||limitMixed.quoteTargets().length!==64||
+       JSON.stringify(limitInputs.map(a=>[a.quoteIndices,a.soleQuoteIndex]))!==JSON.stringify([[[63],63],[[64],64],[[63,64],null],[[],null]]))
+        throw Error('excess quotation DOM placement: '+JSON.stringify(limitInputs));
+    const limitRendered=[await limitSole.render([],limitResults,false,values.limitColors.slice(0,2)),
+      await limitMixed.render([],limitResults,false,[values.limitColors[2]]),await limitLiteral.render([],[],false,[values.limitColors[3]])];
+    const limitCodes=limitRendered.flatMap(html=>[...new DOMParser().parseFromString(html,'text/html').querySelectorAll('pre code')]);
+    if(limitCodes.length!==4||limitCodes.some((c,i)=>c.textContent!==limitInputs[i].text||
+        !!c.querySelector('.tok-keyword')!==(i===0||i===3)||c.querySelectorAll('.code-mark').length!==(i<2?1:2)))
+        throw Error('actual DLL overflow/ordinary diagnostic was colored incorrectly');
     const view=prepared.editable(true), frame=document.createElement('iframe');
     frame.width='810';frame.height='420';frame.sandbox.add('allow-scripts','allow-same-origin');
     frame.allow='focus-without-user-activation *';document.body.append(frame);

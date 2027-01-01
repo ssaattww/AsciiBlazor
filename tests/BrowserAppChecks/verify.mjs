@@ -1,4 +1,4 @@
-import { verifyQuoteColor } from "./quote-color.mjs";
+import { verifyQuoteColor, verifyQuoteLimit } from "./quote-color.mjs";
 import { verifyInsertions, verifyDelayedInsertions } from "./insertions.mjs";
 import { verifyQuoteRanges } from "./quote-ranges.mjs";
 import { verifyDrawioShare } from "./drawio-share.mjs";
@@ -295,6 +295,7 @@ try {
     await reloadWithoutPrompt();
     assert.deepEqual(await readFile(source),original);
     console.log("PASS: rejected downloads remain retryable, changed content invalidates old receipt, close/reload cancellation retains edits and original");
+    await verifyQuoteLimit({page,frame,action,pick,evidence,temp});
     assert.deepEqual(errors,[]);
     assert.deepEqual(external,[]);
     console.log("PASS: direct edit, Undo/Redo, byte-exact copy with BOM/CRLF, unchanged original, reopen and independent HTML download");

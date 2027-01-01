@@ -25,13 +25,16 @@ export function createQuoteSlots() {
             const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
             const nodes = [];
             while (walker.nextNode()) if (walker.currentNode.data.includes(prefix)) nodes.push(walker.currentNode);
-            const slots = [];
+            const slots = [], overflow = [];
             for (const node of nodes) {
                 const fragment = document.createDocumentFragment();
                 let end = 0;
                 for (const match of node.data.matchAll(tokens)) {
                     fragment.append(node.data.slice(end, match.index));
-                    if(slots.length>=64)fragment.append('［引用数は1文書64件までです。］');
+                    if(slots.length>=64){
+                        const text=document.createTextNode('［引用数は1文書64件までです。］');
+                        fragment.append(text);overflow.push(text);
+                    }
                     else{
                         const text = document.createTextNode('');
                         fragment.append(text);
@@ -45,7 +48,10 @@ export function createQuoteSlots() {
             return {
                 codePlacement(node) {
                     const quoteIndices=slots.flatMap(([text],i)=>node.contains(text)?[i]:[]);
-                    const text=quoteIndices.length===1?slots[quoteIndices[0]][0]:null;
+                    // Overflow is a real quote location without an acquired result.
+                    const excess=overflow.find(text=>node.contains(text));
+                    if(excess)quoteIndices.push(64);
+                    const text=quoteIndices.length===1?(excess??slots[quoteIndices[0]][0]):null;
                     const sole=text&&[...node.childNodes].every(n=>n===text||(n.nodeType===Node.TEXT_NODE&&!n.data));
                     return {quoteIndices,soleQuoteIndex:sole?quoteIndices[0]:null};
                 },

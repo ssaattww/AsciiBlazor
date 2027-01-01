@@ -35,6 +35,27 @@ internal static class CodeColorChecks
         if (rejected.Paint([mustNotRun], [new(false, null)]) is not { } diagnostic || mustNotRun.Calls!=0 || diagnostic.Contains("tok-") ||
             !diagnostic.Contains("code-mark")) throw new Exception("Failed quote reached lexical plugin.");
         CheckQuotePlacement();
+        // The real DOM fixture supplies the unresolved (64) position for any excess quotation.
+        // Use the installed module behind a counting wrapper, not a fake grammar.
+        var limitText = "［引用数は1文書64件までです。］";
+        var limitHints = Enumerable.Repeat<QuoteColorHint?>(new(true, ".cs"), 64).ToArray();
+        var limitCases = new[] {
+            new CodeRenderInput("return 42;", "csharp", "1", null, [63], 63),
+            new CodeRenderInput(limitText, "csharp", "1", null, [64], 64),
+            new CodeRenderInput("return 42;\n"+limitText, "csharp", "1,2", null, [63,64]),
+            new CodeRenderInput("return 42;\n"+limitText, "csharp", "1,2", null, [], null)
+        };
+        var limitColors = new string?[limitCases.Length];
+        for(var i=0;i<limitCases.Length;i++)
+        {
+            var counter = new CountingHighlighter(loaded[0]);
+            var html = limitCases[i].Paint([counter], limitHints) ?? throw new Exception("Lost quote limit marker.");
+            if(counter.Calls!=(i is 0 or 3 ? 1 : 0) || html.Contains("tok-keyword")!=(i is 0 or 3) ||
+                !html.Contains("code-mark") || WebUtility.HtmlDecode(Regex.Replace(html,"<[^>]+>",""))!=limitCases[i].Text)
+                throw new Exception("Quote limit color case "+i);
+            limitColors[i]=html;
+        }
+        Console.WriteLine("PASS: actual lexical DLL calls at slot 64, rejected slot 65, mixed overflow and authored diagnostic: 1,0,0,1.");
         var failedMixed = new CodeRenderInput("return 42;\n［取得失敗］", "csharp", null, null, [0, 1]);
         var mixedDiagnostic = failedMixed.Paint(loaded, [new(true, ".cs"), new(false, null)]);
         if (mixedDiagnostic is not null) throw new Exception("A mixed failed quote reached the actual lexical module.");
@@ -109,7 +130,7 @@ internal static class CodeColorChecks
                 git = new CodeRenderInput("return 42;", null, null, null, [0], 0).Paint(loaded, [new(true,targets[1])]), plainMark,
                 calloutText="return 12;\nreturn 42; // (1)",
                 callout=Show(new("return 12;\nreturn 42; // (1)","csharp",null,"1")),
-                diagnostic, mixedDiagnostic }));
+                diagnostic, mixedDiagnostic, limitText, limitColors }));
         }
         File.WriteAllText(manifest, "");
         Console.WriteLine("PASS: enabled/disabled DLL, explicit language and extension fallback, literal HTML, UTF-16, empty line, start/invalid/large ranges and multiline token boundaries.");
@@ -179,11 +200,11 @@ internal static class CodeColorChecks
         public Task<byte[]> ReadPinnedAsync(string target,int limit) => Task.FromResult(System.Text.Encoding.UTF8.GetBytes("return 42;"));
     }
 
-    private sealed class CountingHighlighter : ICodeHighlighter
+    private sealed class CountingHighlighter(ICodeHighlighter? actual = null) : ICodeHighlighter
     {
         internal int Calls;
         internal CodeListing? Last;
-        public IReadOnlyList<CodeToken>? Highlight(CodeListing listing) { Calls++; Last=listing; return []; }
+        public IReadOnlyList<CodeToken>? Highlight(CodeListing listing) { Calls++; Last=listing; return actual is null ? [] : actual.Highlight(listing); }
     }
 
     private sealed class BadRanges : ICodeHighlighter

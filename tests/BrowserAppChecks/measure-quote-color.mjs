@@ -3,7 +3,7 @@ import { mkdtemp, mkdir, readFile, rm } from "node:fs/promises";
 import { extname, join, resolve, sep } from "node:path";
 import { tmpdir } from "node:os";
 import { chromium } from "playwright-core";
-import { verifyQuoteColor } from "./quote-color.mjs";
+import { verifyQuoteColor, verifyQuoteLimit } from "./quote-color.mjs";
 
 const root=resolve(process.argv[2]), evidence=resolve(process.argv[3]);
 const temp=await mkdtemp(join(tmpdir(),"ascii-quote-color-"));
@@ -26,7 +26,8 @@ const probe=(file,bytes)=>{
         const src=bytes.toString("utf8"), entry="    const existing = mounts.get(frame);", call="dotnet.invokeMethodAsync('ColorLiveCode',";
         if(!src.includes(entry)||!src.includes(call))throw Error("ColorLiveCode probe anchor");
         const wrapper="    const observeColor=(...args)=>{const before=("+size+")(args.slice(1));return dotnet.invokeMethodAsync(...args).then(result=>{globalThis.quoteProbe.push(['color',before,("+size+")(result)]);return result;});};\n";
-        return src.replaceAll(call,"observeColor('ColorLiveCode',").replace(entry,wrapper+entry);
+        const readProbe="    const observeRead=(...args)=>dotnet.invokeMethodAsync(...args).then(result=>{globalThis.quoteProbe.push(['quote-read',args[3].length,result===null?null:result.length]);return result;});\n";
+        return src.replaceAll(call,"observeColor('ColorLiveCode',").replace("dotnet.invokeMethodAsync('ReadLiveQuotes',","observeRead('ReadLiveQuotes',").replace(entry,wrapper+readProbe+entry);
     }
     return bytes;
 };
@@ -50,6 +51,7 @@ try {
     const action=async(group,text)=>{await page.getByRole("button",{name:group,exact:true}).click();await page.getByRole("button",{name:text,exact:true}).click();};
     const pick=async(name,file)=>{const [chooser]=await Promise.all([page.waitForEvent("filechooser"),action("ファイル",name)]);await chooser.setFiles(file);};
     const frame=()=>page.frameLocator("iframe");
-    await verifyQuoteColor({page,frame,action,pick,evidence,temp,measure:process.argv[4]!=="quick"});
+    if(["limit","overflow"].includes(process.argv[4]))await verifyQuoteLimit({page,frame,action,pick,evidence,temp,observeOverflow:process.argv[4]==="overflow"});
+    else await verifyQuoteColor({page,frame,action,pick,evidence,temp,measure:process.argv[4]!=="quick"});
     console.log("QUOTE_COLOR_PROBE "+JSON.stringify(await page.evaluate(()=>globalThis.quoteProbe)));
 }finally{await browser?.close();server.close();await rm(temp,{force:true,recursive:true});}
