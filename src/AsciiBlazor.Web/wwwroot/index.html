@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <title>AsciiBlazor</title>
+    <base href="./" />
+    <link rel="stylesheet" href="app.css" />
+
+    <link rel="icon" href="data:,">
+</head>
+
+<body>
+
+    <div class="status-bar-safe-area"></div>
+
+    <main id="app" class="workspace">読み込み中…</main>
+
+    <div id="blazor-error-ui" data-nosnippet>
+        アプリケーションで問題が発生しました。
+        <a href="." class="reload">再読込</a>
+        <span class="dismiss">🗙</span>
+    </div>
+
+    <script type="module" src="js/menu-bar.js"></script>
+    <script src="departure.js"></script>
+    <script src="_framework/blazor.webassembly.js"></script>
+
+</body>
+
+</html>

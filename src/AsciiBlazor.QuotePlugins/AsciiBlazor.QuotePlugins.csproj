@@ -7,6 +7,7 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="10.0.16" />
     <InternalsVisibleTo Include="AsciiBlazor" />
+    <InternalsVisibleTo Include="AsciiBlazor.Web" />
     <InternalsVisibleTo Include="AsciiBlazor.GitHub" />
     <InternalsVisibleTo Include="DocumentQuoteChecks" />
     <InternalsVisibleTo Include="QuoteHostChecks" />

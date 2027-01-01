@@ -1,0 +1,46 @@
+name: WASM app
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.405'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Publish static browser application
+        run: |
+          dotnet restore src/AsciiBlazor.Web --locked-mode
+          dotnet publish src/AsciiBlazor.Web -c Release --no-restore -o artifacts/wasm
+      - name: Save deployable static files
+        uses: actions/upload-artifact@v4
+        with:
+          name: asciiblazor-web
+          path: artifacts/wasm/wwwroot/
+          retention-days: 7
+      - name: Check editor in Chromium
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y fonts-noto-cjk
+          fc-match -f '%{lang}' 'sans-serif:lang=ja' | grep -E '(^|[|])ja([|]|$)'
+          npm ci --prefix tests/BrowserAppChecks --ignore-scripts
+          CHROMIUM="$(command -v google-chrome)" node tests/BrowserAppChecks/verify.mjs artifacts/wasm/wwwroot artifacts/browser-evidence
+      - name: Save screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-editor-evidence
+          path: artifacts/browser-evidence
+          retention-days: 7

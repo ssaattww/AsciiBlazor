@@ -1,8 +1,17 @@
 namespace AsciiBlazor.Preview;
 
 /// <summary>ローカル文書の参照で、Windows の特殊名とリンクを確認します。</summary>
-internal static class LocalDocumentPath
+internal static partial class LocalDocumentPath
 {
+    // Native documents use the filesystem. The browser supplies only files explicitly selected by the user.
+    static partial void OpenSelected(string path, long limit, ref Task<Stream>? stream);
+    internal static Task<Stream> OpenReadAsync(string path, long limit)
+    {
+        Task<Stream>? selected = null;
+        OpenSelected(path, limit, ref selected);
+        return selected ?? Task.FromResult<Stream>(File.OpenRead(path));
+    }
+
     internal static bool HasLink(string fullPath)
     {
         var parts = new Stack<string>();

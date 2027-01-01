@@ -20,12 +20,13 @@ public partial class FilePreview
         busy = true;
         try
         {
-            var selected = await WorkspaceFolderPicker.PickAsync();
+            var selected = await PickDirectoryPathAsync();
             if (selected is null) { notice = "フォルダの選択を取り消しました。"; return; }
             await LoadDirectoryAsync(new FolderWorkspace(selected), "");
         }
+        catch (InvalidDataException ex) { notice = ex.Message; }
         catch (Exception) { notice = "フォルダを開けませんでした。場所と読み取り権限を確認してください。"; }
-        finally { busy = false; }
+        finally { await ReleaseUnusedSelectionsAsync(); busy = false; }
     }
 
     private async Task BrowseAsync(string relative)

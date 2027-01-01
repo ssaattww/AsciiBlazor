@@ -20,7 +20,7 @@ internal sealed class DocumentImages(string documentPath)
             var mime = MimeType(Path.GetExtension(path));
             if (mime is null) return "対応形式は SVG・PNG・JPEG です。";
             if (!Path.IsPathFullyQualified(documentPath) || documentPath.StartsWith(@"\\") ||
-                new DriveInfo(Path.GetPathRoot(documentPath)!).DriveType == DriveType.Network)
+                (!OperatingSystem.IsBrowser() && new DriveInfo(Path.GetPathRoot(documentPath)!).DriveType == DriveType.Network))
                 return "ローカルドライブ上の文書から画像を開いてください。";
 
             var directory = Path.GetDirectoryName(documentPath)!;
@@ -31,7 +31,7 @@ internal sealed class DocumentImages(string documentPath)
             if (LocalDocumentPath.HasLink(full))
                 return "リンクを経由しないローカルの画像を指定してください。";
 
-            await using var stream = File.OpenRead(full);
+            await using var stream = await LocalDocumentPath.OpenReadAsync(full, 8 * MiB);
             if (stream.Length > 8 * MiB) return "画像の上限（8 MiB）を超えています。";
             if (stream.Length > remaining) return "文書の画像合計が上限（24 MiB）を超えています。";
             var bytes = new byte[(int)stream.Length];
@@ -44,6 +44,7 @@ internal sealed class DocumentImages(string documentPath)
         {
             return "画像ファイルが見つかりません。";
         }
+        catch (InvalidDataException ex) { return ex.Message; }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or FormatException)
         {
             return "ファイルの場所と読み取り権限を確認してください。";

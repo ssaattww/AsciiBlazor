@@ -1,6 +1,4 @@
 @namespace AsciiBlazor.Components.Pages
-@using Microsoft.Maui.Devices
-@using Microsoft.Maui.Storage
 @using System.Text
 @using AsciiBlazor.Preview
 @inject IJSRuntime JS
@@ -16,8 +14,12 @@
         <div class="menu-dropdown">
             <button type="button" @onclick="OpenAsync" disabled="@busy">文書を開く</button>
             <button type="button" @onclick="ChooseFolderAsync" disabled="@busy">フォルダを開く</button>
-            <button type="button" @onclick="SaveFromMenuAsync" disabled="@(busy || !Dirty)">文書を保存</button>
-            <button type="button" @onclick="BeginExport" disabled="@(busy || preview is null || editing || visual is not null && !syntaxMode)">HTML として保存</button>
+            @if (OperatingSystem.IsBrowser() && buffer is not null)
+            {
+                <button type="button" @onclick="CloseBrowserDocumentAsync" disabled="@busy">文書を閉じる</button>
+            }
+            <button type="button" @onclick="SaveFromMenuAsync" disabled="@(busy || !Dirty)">@(OperatingSystem.IsBrowser() ? "編集した文書のコピーをダウンロード" : "文書を保存")</button>
+            <button type="button" @onclick="BeginExport" disabled="@(busy || preview is null || editing || visual is not null && !syntaxMode)">@(OperatingSystem.IsBrowser() ? "HTML をダウンロード" : "HTML として保存")</button>
         </div>
     </div>
     <div class="menu-group">
@@ -96,7 +98,7 @@
     {
         <section aria-label="アプリケーション情報">
             <h2>アプリケーション情報</h2>
-            <p>.NET MAUI / Blazor Hybrid</p>
+            <p>@(OperatingSystem.IsBrowser() ? ".NET / Blazor WebAssembly" : ".NET MAUI / Blazor Hybrid")</p>
             <p>「ファイル → 文書を開く」から AsciiDoc 文書を選択できます。</p>
         </section>
     }
@@ -110,11 +112,15 @@
         <pre aria-label="保存するコード">@draft.Excerpt</pre>
         <button type="button" @onclick="SaveQuoteAsync" disabled="@busy">文書末尾に引用を保存</button>
     }
+    @if (OperatingSystem.IsBrowser() && BrowserCopyReady)
+    {
+        <button type="button" disabled="@busy" @onclick="ConfirmBrowserCopyAsync">コピーを取得できたことを確認</button>
+    }
     @if (confirmOpen)
     {
         <section aria-label="未保存の変更">
             <p>未保存の変更があります。別の文書を開く前に選択してください。</p>
-            <button type="button" @onclick="() => OpenConfirmedAsync(true)" disabled="@busy">保存して開く</button>
+            <button type="button" @onclick="() => OpenConfirmedAsync(true)" disabled="@busy">@(OperatingSystem.IsBrowser() ? "コピーをダウンロードして開く" : "保存して開く")</button>
             <button type="button" @onclick="() => OpenConfirmedAsync(false)" disabled="@busy">変更を破棄して開く</button>
             <button type="button" @onclick="CancelOpenAsync" disabled="@busy">開くのを取り消す</button>
         </section>
@@ -243,7 +249,8 @@ else if (preview is not null)
                 (preview, requiresExportWarning) = (rendered.Html, rendered.RequiresWarning);
             }
             ResetPanel();
-            openExportAfterRender = true;
+            if (OperatingSystem.IsBrowser()) await DownloadHtmlAsync(path, preview!);
+            else openExportAfterRender = true;
         }
         catch (Exception) { notice = "HTML の保存用プレビューを準備できませんでした。"; }
         finally { await ResumeVisualAsync(); busy = false; }
@@ -281,18 +288,11 @@ else if (preview is not null)
             if (startupPath is not null) nextPath = startupPath;
             else if (target is null)
             {
-                var picked = await FilePicker.Default.PickAsync(new PickOptions
-                {
-                    PickerTitle = "AsciiDoc 文書を開く",
-                    FileTypes = new FilePickerFileType(new Dictionary<DevicePlatform, IEnumerable<string>>
-                    {
-                        [DevicePlatform.WinUI] = new[] { ".adoc" }
-                    })
-                });
+                var picked = await PickDocumentPathAsync();
                 if (picked is null) { notice = "文書の選択を取り消しました。"; return; }
-                if (!string.Equals(Path.GetExtension(picked.FileName), ".adoc", StringComparison.OrdinalIgnoreCase))
+                if (!string.Equals(Path.GetExtension(picked), ".adoc", StringComparison.OrdinalIgnoreCase))
                 { notice = "拡張子 .adoc の文書を選択してください。"; return; }
-                nextPath = picked.FullPath;
+                nextPath = picked;
             }
             else nextPath = target.Folder.Resolve(target.Entry.RelativePath);
 
@@ -308,7 +308,8 @@ else if (preview is not null)
             }
             else
             {
-                using var reader = new StreamReader(nextPath, new UTF8Encoding(false, true), detectEncodingFromByteOrderMarks: false);
+                await using var input = await LocalDocumentPath.OpenReadAsync(nextPath, 8 * 1024 * 1024);
+                using var reader = new StreamReader(input, new UTF8Encoding(false, true), detectEncodingFromByteOrderMarks: false);
                 var next = await reader.ReadToEndAsync();
                 var rendered = await RenderAsync(nextPath, next, visualEditing: true, syntax: true);
                 await LeaveVisualAsync();
@@ -322,11 +323,12 @@ else if (preview is not null)
             ResetPanel();
             documentGeneration++;
         }
+        catch (InvalidDataException ex) { notice = ex.Message; }
         catch (OperationCanceledException) { notice = "文書の選択を取り消しました。"; }
         catch (DecoderFallbackException) { notice = "文書を UTF-8 で読み取れませんでした。"; }
         catch (JSException) { notice = "AsciiDoc の変換に失敗しました。"; }
         catch (Exception) { notice = "文書を開けませんでした。ファイルの場所と読み取り権限を確認してください。"; }
-        finally { await ResumeVisualAsync(); busy = false; }
+        finally { await ReleaseUnusedSelectionsAsync(); await ResumeVisualAsync(); busy = false; }
     }
 
     private async Task EnterSource()
@@ -375,15 +377,15 @@ else if (preview is not null)
         {
             var live = syntaxMode && visual is not null;
             var rendered = await RenderAsync(path, buffer.Current, visualEditing: live, syntax: live);
-            await buffer.SaveAsync(path);
+            await PersistDocumentAsync(buffer, path);
             draft = null; // Previously rendered quotes belong to the source they previewed.
             await LeaveVisualAsync();
             (preview, quoteCount, requiresExportWarning) = (rendered.Html, rendered.Count, rendered.RequiresWarning);
             if (live) StartLive(rendered.Visual!, buffer.Current);
-            CloseGuard.IsDirty = false;
-            notice = "文書を保存しました。";
+            CloseGuard.IsDirty = buffer.IsDirty;
+            notice = OperatingSystem.IsBrowser() ? "コピーのダウンロードを開始しました。" : "文書を保存しました。";
             documentGeneration++;
-            return true;
+            return !buffer.IsDirty;
         }
         catch (InvalidDataException ex) { notice = ex.Message; }
         catch (Exception) { notice = "文書を保存できませんでした。編集内容を保持しています。"; }

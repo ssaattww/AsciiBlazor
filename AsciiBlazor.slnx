@@ -1,5 +1,6 @@
 <Solution>
   <Folder Name="/src/">
     <Project Path="src/AsciiBlazor/AsciiBlazor.csproj" />
+    <Project Path="src/AsciiBlazor.Web/AsciiBlazor.Web.csproj" />
   </Folder>
 </Solution>

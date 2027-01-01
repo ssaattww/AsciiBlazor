@@ -1,0 +1,254 @@
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { readFile, writeFile, mkdir, mkdtemp, cp, rm } from "node:fs/promises";
+import { extname, join, resolve, sep } from "node:path";
+import { tmpdir } from "node:os";
+import { fileURLToPath } from "node:url";
+import { chromium } from "playwright-core";
+
+const root = resolve(process.argv[2]), evidence = resolve(process.argv[3]);
+const temp = await mkdtemp(join(tmpdir(), "asciiblazor-web-"));
+await mkdir(evidence, { recursive: true });
+const mime = { ".js":"text/javascript", ".html":"text/html", ".wasm":"application/wasm", ".css":"text/css", ".json":"application/json" };
+const server = createServer(async (req, res) => {
+    try {
+        const url = new URL(req.url, "http://localhost");
+        if (!url.pathname.startsWith("/app/")) throw Error();
+        const file = resolve(root, url.pathname.slice(5) || "index.html");
+        if (!file.startsWith(root + sep)) throw Error();
+        const bytes=await readFile(file);
+        res.writeHead(200, { "Content-Type": mime[extname(file)] ?? "application/octet-stream" }).end(bytes);
+    } catch { if (!res.headersSent) res.writeHead(404); res.end(); }
+});
+await new Promise(r=>server.listen(0,"127.0.0.1",r));
+let browser, page;
+try {
+    const origin = "http://127.0.0.1:" + server.address().port;
+    browser = await chromium.launch({ executablePath: process.env.CHROMIUM, args:["--no-sandbox","--disable-dev-shm-usage"] });
+    page = await browser.newPage({ viewport: {width:1280,height:900} });
+    const errors=[], external=[];
+    page.on("pageerror", e=>errors.push(e.message));
+    page.on("console", msg=>{ if (msg.type()==="error") console.error(msg.text()); });
+    page.on("request", req=>{ if (/^https?:/.test(req.url()) && !req.url().startsWith(origin+"/")) external.push(req.url()); });
+    await page.goto(origin+"/app/");
+    const action = async (group, text) => {
+        await page.getByRole("button", {name:group, exact:true}).click();
+        await page.getByRole("button", {name:text, exact:true}).click();
+    };
+    const pick = async (name, file) => {
+        const [chooser] = await Promise.all([page.waitForEvent("filechooser"),action("ファイル",name)]);
+        await chooser.setFiles(file);
+    };
+    const frame = () => page.frameLocator("iframe");
+    const cancelDeparture=async(action)=>{
+        const waiting = page.waitForEvent("dialog",{timeout:10000});
+        const operation = action();
+        const dialog = await waiting;
+        assert.equal(dialog.type(),"beforeunload");
+        await dialog.dismiss();
+        await operation;
+        assert(!page.isClosed());
+    };
+    const cancelReload=()=>cancelDeparture(()=>page.reload({timeout:2000}).catch(()=>null));
+    const reloadWithoutPrompt=async()=>{
+        const dialogs=[];
+        const watch=d=>{dialogs.push(d.type());return d.accept();};
+        page.on("dialog",watch);
+        await page.reload();
+        await page.getByRole("button",{name:"ファイル",exact:true}).waitFor();
+        page.off("dialog",watch);
+        assert.deepEqual(dialogs,[]);
+    };
+    const catalog = fileURLToPath(new URL("../../samples/element-catalog/",import.meta.url));
+    const selected = join(temp,"catalog");
+    await cp(catalog,selected,{recursive:true});
+    await pick("フォルダを開く",selected);
+    await page.getByRole("button",{name:"element-catalog.adoc",exact:true}).click();
+    await frame().getByRole("heading",{name:/観測ノート/}).first().waitFor();
+    await frame().locator("img[alt='四角い観測窓']").first().waitFor();
+    assert(await frame().locator("img[alt='四角い観測窓']").first().evaluate(img=>img.complete && img.naturalWidth>0));
+    await frame().getByText(/public record Reading/).first().waitFor();
+    const visibleSize = await page.locator("iframe").boundingBox();
+    assert(visibleSize.width > 850 && visibleSize.height > 750, "document should fill available viewport");
+    await page.screenshot({path:join(evidence,"catalog.png")});
+    const embedded = frame().locator("img[alt='四角い観測窓']").first();
+    await embedded.scrollIntoViewIfNeeded();
+    await page.screenshot({path:join(evidence,"catalog-image.png")});
+    await frame().getByText(/public record Reading/).first().scrollIntoViewIfNeeded();
+    await page.screenshot({path:join(evidence,"catalog-quote.png")});
+    console.log("PASS: published app under /app/, actual catalog with decoded image and tagged local quote");
+
+    const source = join(temp,"entry.adoc");
+    const original = Buffer.from("\ufeff= 動作確認\r\n\r\n最初の本文\r\n");
+    await writeFile(source,original);
+    await pick("文書を開く",source);
+    const para=frame().getByText("最初の本文",{exact:true}).last();
+    await para.click();
+    const editor=frame().locator("[contenteditable=true]:focus, textarea:focus, input:focus").first();
+    await editor.waitFor();
+    await page.keyboard.press("End");
+    await page.keyboard.insertText("追記");
+    await page.keyboard.press("Control+z");
+    assert.equal(await editor.inputValue(),"最初の本文");
+    await page.keyboard.press("Control+y");
+    assert.equal(await editor.inputValue(),"最初の本文追記");
+    await page.locator(".document-name").filter({hasText:"*"}).waitFor();
+    await cancelReload();
+    // Browser confirmation can take focus out of the frame. Exercise that ordinary blur path
+    // in both Chrome variants, then reselect the same preserved paragraph for editing.
+    const dirtyEntry=page.locator(".document-name").filter({hasText:"entry.adoc *"});
+    await dirtyEntry.click();
+    const retainedParagraph=frame().getByText("最初の本文追記",{exact:true}).first();
+    await retainedParagraph.waitFor();
+    await dirtyEntry.waitFor();
+    await retainedParagraph.click();
+    assert.equal(await editor.inputValue(),"最初の本文追記");
+    await page.keyboard.press("Escape");
+    await frame().getByText("最初の本文追記",{exact:true}).first().waitFor();
+    const dl=async(label,file)=>{
+        const [download]=await Promise.all([page.waitForEvent("download"),action("ファイル",label)]);
+        await download.saveAs(file);
+        assert.equal(await download.failure(),null);
+    };
+    const copy=join(temp,"copy.adoc");
+    await dl("編集した文書のコピーをダウンロード",copy);
+    const confirmCopy=()=>page.getByRole("button",{name:"コピーを取得できたことを確認",exact:true});
+    await confirmCopy().waitFor();
+    await cancelReload();
+    await frame().getByText("最初の本文追記",{exact:true}).first().waitFor();
+    const retry=join(temp,"retry.adoc");
+    await dl("編集した文書のコピーをダウンロード",retry);
+    assert.deepEqual(await readFile(copy),await readFile(retry));
+    await confirmCopy().click();
+    await confirmCopy().waitFor({state:"hidden"});
+    assert(!(await page.locator(".document-name").innerText()).endsWith("*"));
+    await reloadWithoutPrompt();
+    assert.deepEqual(await readFile(source),original);
+    assert.deepEqual(await readFile(copy),Buffer.from(original.toString("utf8").replace("最初の本文","最初の本文追記")));
+    await pick("文書を開く",copy);
+    await frame().getByText("最初の本文追記",{exact:true}).first().waitFor();
+    const exported=join(temp,"export.html");
+    await dl("HTML をダウンロード",exported);
+    assert.match(await readFile(exported,"utf8"),/最初の本文追記/);
+    await page.screenshot({path:join(evidence,"reopened.png")});
+    const metadata = join(temp,"metadata.adoc");
+    await writeFile(metadata,"= 属性の確認\n\n[discrete]\n== 対象の見出し\n");
+    await pick("文書を開く",metadata);
+    await frame().getByRole("heading",{name:"対象の見出し"}).click();
+    const meta=page.getByRole("textbox",{name:"属性を含む要素の AsciiDoc 構文"});
+    await meta.waitFor();
+    const metaChanged=(await meta.inputValue()).replace("対象の見出し","変更中の見出し");
+    await meta.fill(metaChanged);
+    await page.locator(".document-name").filter({hasText:"*"}).waitFor();
+    await cancelReload();
+    const dirtyMetadata=page.locator(".document-name").filter({hasText:"metadata.adoc *"});
+    await dirtyMetadata.click();
+    const retainedHeading=frame().getByRole("heading",{name:"変更中の見出し"});
+    await retainedHeading.waitFor();
+    await dirtyMetadata.waitFor();
+    await retainedHeading.click();
+    assert.equal(await meta.inputValue(),metaChanged);
+    await meta.press("Escape");
+    await frame().getByRole("heading",{name:"変更中の見出し"}).waitFor();
+    page.once("dialog",d=>d.accept());
+    await action("ファイル","文書を閉じる");
+    await page.getByRole("status").filter({hasText:"文書を閉じました"}).waitFor();
+    const fixtures = join(temp,"同名の資料");
+    for (const [sub, value] of [["東","EAST-ONLY"],["西","WEST-ONLY"]]) {
+        const location = join(fixtures,sub);
+        await mkdir(location,{recursive:true});
+        await writeFile(join(location,"同名.adoc"),"= "+sub+"の資料\n\n[source]\n----\ninclude::part.txt[lines=2..2]\n----\n\n[source]\n----\ninclude::missing.txt[lines=1..1]\n----\n\nimage::absent.png[欠損]\n");
+        await writeFile(join(location,"part.txt"),"excluded\n"+value+"\nexcluded\n");
+    }
+    await pick("フォルダを開く",fixtures);
+    for (const [sub, value, other] of [["東","EAST-ONLY","WEST-ONLY"],["西","WEST-ONLY","EAST-ONLY"]]) {
+        await page.getByRole("button",{name:sub,exact:true}).click();
+        await page.getByRole("button",{name:sub+"/同名.adoc",exact:true}).click();
+        await frame().getByText(value,{exact:true}).first().waitFor();
+        const shown = await frame().locator("body").innerText();
+        assert(!shown.includes(other) && !shown.includes("excluded"));
+        assert(shown.includes("引用元が見つかりません") && shown.includes("画像ファイルが見つかりません"));
+        await page.getByRole("button",{name:"上の階層へ",exact:true}).click();
+    }
+    console.log("PASS: same-named documents and quoted files stay in their selected directory; missing assets have local diagnostics");
+    const cancelChoice=async(label)=>{
+        await Promise.all([page.waitForEvent("filechooser"),action("ファイル",label)]);
+        // Headless Chromium intercepts the native picker. Deliver the browser's standard cancel event.
+        await page.locator('input[type=file]').last().dispatchEvent("cancel");
+        await page.getByRole("status").filter({hasText:label.startsWith("文書") ? "文書の選択を取り消しました" : "フォルダの選択を取り消しました"}).waitFor();
+        await frame().getByText("WEST-ONLY",{exact:true}).first().waitFor();
+    };
+    await cancelChoice("文書を開く");
+    await cancelChoice("フォルダを開く");
+    await action("表示","ソース表示");
+    let raw = page.getByRole("textbox",{name:"AsciiDoc ソース"});
+    await raw.fill((await raw.inputValue())+"\n閉じる前の変更");
+    await cancelReload();
+    assert((await raw.inputValue()).endsWith("閉じる前の変更"));
+    // Playwright page.close can destroy its context directly. Request a browser tab close instead.
+    const cdp=await page.context().newCDPSession(page);
+    await cancelDeparture(()=>cdp.send("Page.close"));
+    await cdp.detach();
+    assert((await raw.inputValue()).endsWith("閉じる前の変更"));
+    const closeDirty=async(accept)=>{
+        page.once("dialog", dialog=>accept?dialog.accept():dialog.dismiss());
+        await action("ファイル","文書を閉じる");
+    };
+    await closeDirty(false);
+    assert((await raw.inputValue()).endsWith("閉じる前の変更"));
+    await closeDirty(true);
+    await page.getByRole("status").filter({hasText:"文書を閉じました"}).waitFor();
+    assert.equal(await page.locator("iframe,textarea").count(),0);
+    await reloadWithoutPrompt();
+    console.log("PASS: standard beforeunload guards unsaved direct/metadata/source edits and unconfirmed copies; confirmed copy/discard bypass it");
+    console.log("PASS: cancel file/folder selection preserves the document, rejecting close preserves unsaved source, accepting closes it");
+    await action("設定","引用元の設定");
+    await page.getByRole("status").filter({hasText:"設定を提供する引用プラグインがありません"}).waitFor();
+    assert.equal(await page.locator('input[type=password]').count(),0);
+    assert.equal(await page.evaluate(()=>localStorage.length + sessionStorage.length),0);
+    console.log("PASS: browser host exposes no credential field or persisted browser secrets");
+    const blocked=await browser.newContext({acceptDownloads:false});
+    page=await blocked.newPage();
+    page.on("pageerror",e=>errors.push(e.message));
+    page.on("request",req=>{if (/^https?:/.test(req.url())&&!req.url().startsWith(origin+"/"))external.push(req.url());});
+    await page.goto(origin+"/app/");
+    await pick("文書を開く",source);
+    await frame().getByText("最初の本文",{exact:true}).waitFor();
+    await action("表示","ソース表示");
+    raw = page.getByRole("textbox",{name:"AsciiDoc ソース"});
+    await raw.fill((await raw.inputValue())+"\nダウンロード失敗時の変更");
+    for(let i=0;i<2;i++){
+        const [download]=await Promise.all([page.waitForEvent("download"),action("ファイル","編集した文書のコピーをダウンロード")]);
+        assert(await download.failure(),"download should be rejected by this browser context");
+        await confirmCopy().waitFor();
+        assert((await raw.inputValue()).endsWith("ダウンロード失敗時の変更"));
+        assert((await page.locator(".document-name").innerText()).endsWith("*"));
+    }
+    await page.screenshot({path:join(evidence,"download-retry.png")});
+    await action("ファイル","文書を開く");
+    const openWarning=page.getByRole("region",{name:"未保存の変更"});
+    await openWarning.waitFor();
+    const [blockedOpen]=await Promise.all([page.waitForEvent("download"),page.getByRole("button",{name:"コピーをダウンロードして開く",exact:true}).click()]);
+    assert(await blockedOpen.failure());
+    await openWarning.waitFor();
+    assert((await raw.inputValue()).endsWith("ダウンロード失敗時の変更"));
+    await page.getByRole("button",{name:"開くのを取り消す",exact:true}).click();
+    await raw.fill((await raw.inputValue())+"、追加修正");
+    await confirmCopy().waitFor({state:"hidden"});
+    await closeDirty(false);
+    assert((await raw.inputValue()).endsWith("ダウンロード失敗時の変更、追加修正"));
+    await cancelReload();
+    assert((await raw.inputValue()).endsWith("ダウンロード失敗時の変更、追加修正"));
+    await page.screenshot({path:join(evidence,"download-blocked.png")});
+    await closeDirty(true);
+    await page.getByRole("status").filter({hasText:"文書を閉じました"}).waitFor();
+    await reloadWithoutPrompt();
+    assert.deepEqual(await readFile(source),original);
+    console.log("PASS: rejected downloads remain retryable, changed content invalidates old receipt, close/reload cancellation retains edits and original");
+    assert.deepEqual(errors,[]);
+    assert.deepEqual(external,[]);
+    console.log("PASS: direct edit, Undo/Redo, byte-exact copy with BOM/CRLF, unchanged original, reopen and independent HTML download");
+} catch (err) {
+    if (page && !page.isClosed()) { console.error((await page.locator("body").innerText()).slice(-1200)); await page.screenshot({path:join(evidence,"failure.png")}); }
+    throw err;
+} finally { await browser?.close(); server.close(); await rm(temp,{recursive:true,force:true}); }

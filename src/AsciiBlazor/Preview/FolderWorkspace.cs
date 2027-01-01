@@ -11,7 +11,7 @@ internal sealed class FolderWorkspace
     internal FolderWorkspace(string root)
     {
         if (!Path.IsPathFullyQualified(root) || root.StartsWith(@"\\") ||
-            new DriveInfo(Path.GetPathRoot(root)!).DriveType == DriveType.Network)
+            (!OperatingSystem.IsBrowser() && new DriveInfo(Path.GetPathRoot(root)!).DriveType == DriveType.Network))
             throw new InvalidDataException("ローカルドライブ上のフォルダを選択してください。");
         Root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
     }
