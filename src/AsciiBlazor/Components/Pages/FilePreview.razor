@@ -43,7 +43,8 @@
     </div>
     <div class="menu-group">
         <button class="menu-title" type="button" disabled="@(busy || confirmOpen)" aria-expanded="false">設定</button>
-        <div class="menu-dropdown"><button type="button" disabled="@busy" @onclick="OpenQuoteSettingsAsync">引用元の設定</button></div>
+        <div class="menu-dropdown"><button type="button" disabled="@busy" @onclick="OpenQuoteSettingsAsync">引用元の設定</button>
+            <button type="button" disabled="@busy" @onclick="() => ShowPanel(Panel.Appearance)">文書の表示設定</button></div>
     </div>
     <div class="menu-group">
         <button class="menu-title" type="button" disabled="@(busy || confirmOpen)" aria-expanded="false">ヘルプ</button>
@@ -93,6 +94,10 @@
         <CascadingValue Name="ApplyQuoteSettings" Value="@(new Func<Func<Task>, Task>(ApplyQuoteSettingsAsync))">
             <QuotePluginOutlet />
         </CascadingValue>
+    }
+    @if (panel == Panel.Appearance)
+    {
+        <AppearanceSettings InitialCss="@appearance.Css" InitialHead="@appearance.Head" InitialHeader="@appearance.Header" InitialFooter="@appearance.Footer" OnSave="SaveAppearanceAsync" />
     }
     @if (panel == Panel.About)
     {
@@ -169,7 +174,7 @@ else if (preview is not null)
 </div>
 
 @code {
-    private enum Panel { None, Quote, Settings, About }
+    private enum Panel { None, Quote, Settings, Appearance, About }
     private Panel panel;
     private HtmlExport? export;
     private bool openExportAfterRender;
@@ -311,11 +316,12 @@ else if (preview is not null)
                 await using var input = await LocalDocumentPath.OpenReadAsync(nextPath, 8 * 1024 * 1024);
                 using var reader = new StreamReader(input, new UTF8Encoding(false, true), detectEncodingFromByteOrderMarks: false);
                 var next = await reader.ReadToEndAsync();
-                var rendered = await RenderAsync(nextPath, next, visualEditing: true, syntax: true);
+                var rendered = await RenderAsync(nextPath, next, visualEditing: true, syntax: true, opening: true, grant: target?.Folder);
                 await LeaveVisualAsync();
                 (buffer, preview, quoteCount, requiresExportWarning, standaloneImage) = (new(next), rendered.Html, rendered.Count, rendered.RequiresWarning, null);
                 StartLive(rendered.Visual!, next);
             }
+            appearanceFolder = target?.Folder;
             (path, openedEntry) = (nextPath, target?.Entry.RelativePath);
             if (target is null) folder = null;
             editing = false;
@@ -446,7 +452,7 @@ else if (preview is not null)
         finally { await ResumeVisualAsync(); busy = false; }
     }
 
-    private async Task<(string Html, string? Excerpt, int Count, bool RequiresWarning, VisualDocument? Visual)> RenderAsync(string filePath, string text, QuoteRequest? addition = null, bool visualEditing = false, bool syntax = false)
+    private async Task<(string Html, string? Excerpt, int Count, bool RequiresWarning, VisualDocument? Visual)> RenderAsync(string filePath, string text, QuoteRequest? addition = null, bool visualEditing = false, bool syntax = false, bool opening = false, FolderWorkspace? grant = null)
     {
         await using var module = await JS.InvokeAsync<IJSObjectReference>("import", "./js/file-preview.js");
         var source = text.TrimStart('\uFEFF');
@@ -490,8 +496,11 @@ else if (preview is not null)
             }
             view.Metadata = owners;
         }
-        html = AdmonitionPresentation.Style(html);
-        if (view is not null) view = view with { Html = AdmonitionPresentation.Style(view.Html) };
+        var scope = opening ? grant : appearanceFolder;
+        var docinfo = scope is null ? null : await document.InvokeAsync<DocinfoOptions?>("docinfoOptions");
+        var layout = await DocumentAppearance.CreateAsync(appearance,scope,filePath,docinfo);
+        html = layout.Apply(AdmonitionPresentation.Style(html));
+        if (view is not null) view = view with { Html = layout.Apply(AdmonitionPresentation.Style(view.Html)) };
         if (syntax && view is not null) view.QuoteReads = new(filePath, providers, [.. entries]);
         return (html, addition is null ? null : quoteResults[^1], requests.Length, quotes.RequiresExportWarning, view);
     }

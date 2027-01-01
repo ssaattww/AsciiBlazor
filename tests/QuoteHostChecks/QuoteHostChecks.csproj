@@ -6,8 +6,12 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="AngleSharp" Version="1.4.0" />
+    <PackageReference Include="ExCSS" Version="4.3.1" />
     <EmbeddedResource Include="../../src/AsciiBlazor/Resources/Admonitions/*.svg" LogicalName="Admonitions.%(Filename)%(Extension)" />
     <Compile Include="../../src/AsciiBlazor/Preview/AdmonitionPresentation.cs" />
+    <Compile Include="../../src/AsciiBlazor/Preview/DocumentAppearance.cs" />
+    <RazorComponent Include="../../src/AsciiBlazor/Components/Pages/AppearanceSettings.razor" Link="AppearanceSettings.razor" />
     <EmbeddedResource Include="../../src/AsciiBlazor/Resources/Admonitions/LICENSE.txt" LogicalName="Admonitions.LICENSE.txt" />
   </ItemGroup>
   <ItemGroup>

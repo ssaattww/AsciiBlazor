@@ -1,4 +1,4 @@
-import { verifyAdmonitions } from "./appearance.mjs";
+import { verifyAdmonitions, verifyDocinfo } from "./appearance.mjs";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { readFile, writeFile, mkdir, mkdtemp, cp, rm } from "node:fs/promises";
@@ -210,6 +210,8 @@ try {
     assert.equal(await page.locator('input[type=password]').count(),0);
     assert.equal(await page.evaluate(()=>localStorage.length + sessionStorage.length),0);
     console.log("PASS: browser host exposes no credential field or persisted browser secrets");
+    await page.getByRole("button",{name:"パネルを閉じる",exact:true}).click();
+    await verifyDocinfo({page,frame,action,pick,evidence,temp,browser});
     const blocked=await browser.newContext({acceptDownloads:false});
     page=await blocked.newPage();
     page.on("pageerror",e=>errors.push(e.message));

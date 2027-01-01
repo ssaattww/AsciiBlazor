@@ -143,7 +143,12 @@ export async function prepareDocument(source, visual = false, live = false, imag
     // Keep parser metadata separate from document markup. Only the active converter can issue a key.
     const key='data-src-'+crypto.randomUUID(), formats=[], diagramKey=key+'-diagram', inputs=[];
     const lines=source.replaceAll('\r\n','\n').replaceAll('\r','\n').split('\n');
+    let docinfo = null;
     class ListingMetadata extends (mapping?.converter ?? Html5Converter) {
+        async convert_embedded(node) {
+            docinfo = { scope:node.getAttribute("docinfo"), directory:node.getAttribute("docinfodir") };
+            return super.convert_embedded(node);
+        }
         async convert_admonition(node) {
             const html = await super.convert_admonition(node);
             const kind = node.getAttribute('name');
@@ -205,6 +210,7 @@ export async function prepareDocument(source, visual = false, live = false, imag
     const quotes = quoteSlots.bind(clean);
     return {
         editable: (syntax = false, owners = []) => ({ ...editableDocument(clean, css, policy, mapping, syntax, owners), quoteLines:quotes.lines }),
+        docinfoOptions: () => docinfo,
         listItems: () => mapping.listItems(),
         listTagSites: changed => mapping.listTagSites(changed),
         imageTargets: () => images.map(image => image.target),

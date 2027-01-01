@@ -9,6 +9,8 @@
     <Editor>../AsciiBlazor</Editor>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="AngleSharp" Version="1.4.0" />
+    <PackageReference Include="ExCSS" Version="4.3.1" />
     <EmbeddedResource Include="../AsciiBlazor/Resources/Admonitions/*.svg" LogicalName="Admonitions.%(Filename)%(Extension)" />
     <EmbeddedResource Include="../AsciiBlazor/Resources/Admonitions/LICENSE.txt" LogicalName="Admonitions.LICENSE.txt" />
   </ItemGroup>
