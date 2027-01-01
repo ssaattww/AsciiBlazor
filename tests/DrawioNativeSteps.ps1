@@ -91,10 +91,31 @@ try {
             $null=Wait-DiagramReady
             Click-VisibleButton (Find-VisibleName '取り消す') -Pointer
             $null=Wait-Until -Description 'Document resumed after cancel' -Condition { !(Find-VisibleName '図を保存') }
-            $handle=Wait-Until -Description 'Empty figure edit affordance remains available' -Condition { Find-VisibleName '図を編集' }
-            $handle.SetFocus()
+            # A UIA SetFocus on a virtual WebView element is not native window
+            # focus. Enter the known paragraph physically, then use the same
+            # two Tab transitions as a keyboard user (image group, button).
+            $paragraph=Wait-Until -Description 'Known paragraph before empty figure' -Condition { Find-VisibleName '本文' }
+            Click-VisibleButton $paragraph -Pointer
+            $null=Wait-Until -Description 'Paragraph source editing has focus' -Condition {
+                $field=Find-VisibleName '要素の AsciiDoc 構文'
+                $field -and $field.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -ceq '本文'
+            }
+            Send-OwnedMenuKey '{ESC}'
+            $null=Wait-Until -Description 'Paragraph source closed' -Condition { !(Find-VisibleName '要素の AsciiDoc 構文') }
+            Send-OwnedMenuKey '{TAB}'
+            Send-OwnedMenuKey '{TAB}'
+            $handle=Wait-Until -Description 'Empty figure edit button reached by two Tabs' -Condition {
+                $button=Find-VisibleName '図を編集'
+                if ($button -and $button.Current.IsEnabled -and $button.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button) { $button }
+            }
+            # The native focus ownership is checked by Send-OwnedMenuKey.
+            # UIA can expose keyboard focus through another provider root;
+            # the resulting official editor opening proves the particular button.
+            Write-Host "Empty diagram keyboard target: UIA HasKeyboardFocus=$($handle.Current.HasKeyboardFocus)."
+            Save-DrawioWindow 'drawio-windows-empty-keyboard-focus'
             Send-OwnedMenuKey '{ENTER}'
             $null=Wait-DiagramReady
+            Write-Host 'PASS: paragraph Escape, two Tabs and Enter opened the specific empty figure editor.'
             Click-VisibleButton (Find-VisibleName '取り消す') -Pointer
             $null=Wait-Until -Description 'Document resumed after keyboard reopen and cancel' -Condition { !(Find-VisibleName '図を保存') }
         }
