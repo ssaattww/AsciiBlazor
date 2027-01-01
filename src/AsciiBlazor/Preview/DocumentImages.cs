@@ -44,6 +44,7 @@ internal sealed class DocumentImages(string documentPath)
         {
             return "画像ファイルが見つかりません。";
         }
+        catch (InvalidDataException ex) { return ex.Message; }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or FormatException)
         {
             return "ファイルの場所と読み取り権限を確認してください。";

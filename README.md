@@ -8,6 +8,12 @@ AsciiDoc の編集・閲覧用デスクトップアプリケーションです�
 
 初版の対象は Windows です。文書の操作はタイトルバー直下の「ファイル／表示／挿入／設定／ヘルプ」にまとまっています。Tab で見出しへ移り、左右キーでメニュー、上下キーで項目を選び、Enter で実行できます。
 
+## ブラウザー版
+
+.NET 10 SDK で `dotnet publish src/AsciiBlazor.Web -c Release -o artifacts/wasm` を実行し、`artifacts/wasm/wwwroot` を静的 HTTP サーバーから開きます。CI の **asciiblazor-web** 成果物には同じ配信用ファイルが入ります。
+
+「ファイル → フォルダを開く」で [操作カタログ](samples/element-catalog) のフォルダを選び、左の一覧から `element-catalog.adoc` を開くと、画像やコード引用も一緒に表示されます。編集した文書はコピーをダウンロードして取得します。[Windows 版との違い](docs/specification.md#ブラウザーで文書を編集する)
+
 ## 開発版の実行（Windows）
 
 .NET 10 SDK と MAUI Windows ワークロードが必要です。

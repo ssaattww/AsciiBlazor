@@ -26,7 +26,7 @@ public partial class FilePreview
         }
         catch (InvalidDataException ex) { notice = ex.Message; }
         catch (Exception) { notice = "フォルダを開けませんでした。場所と読み取り権限を確認してください。"; }
-        finally { ReleaseUnusedSelections(); busy = false; }
+        finally { await ReleaseUnusedSelectionsAsync(); busy = false; }
     }
 
     private async Task BrowseAsync(string relative)

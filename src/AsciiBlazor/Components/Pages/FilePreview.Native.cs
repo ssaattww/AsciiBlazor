@@ -18,5 +18,5 @@ public partial class FilePreview
     private static Task PersistDocumentAsync(DocumentEditBuffer document, string documentPath) => document.SaveAsync(documentPath);
     private static Task DownloadHtmlAsync(string documentPath, string html) => throw new PlatformNotSupportedException();
     private static Task CloseBrowserDocumentAsync() => throw new PlatformNotSupportedException();
-    private static void ReleaseUnusedSelections() { }
+    private static Task ReleaseUnusedSelectionsAsync() => Task.CompletedTask;
 }

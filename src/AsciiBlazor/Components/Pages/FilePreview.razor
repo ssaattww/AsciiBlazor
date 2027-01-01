@@ -324,7 +324,7 @@ else if (preview is not null)
         catch (DecoderFallbackException) { notice = "文書を UTF-8 で読み取れませんでした。"; }
         catch (JSException) { notice = "AsciiDoc の変換に失敗しました。"; }
         catch (Exception) { notice = "文書を開けませんでした。ファイルの場所と読み取り権限を確認してください。"; }
-        finally { ReleaseUnusedSelections(); await ResumeVisualAsync(); busy = false; }
+        finally { await ReleaseUnusedSelectionsAsync(); await ResumeVisualAsync(); busy = false; }
     }
 
     private async Task EnterSource()
@@ -379,7 +379,7 @@ else if (preview is not null)
             (preview, quoteCount, requiresExportWarning) = (rendered.Html, rendered.Count, rendered.RequiresWarning);
             if (live) StartLive(rendered.Visual!, buffer.Current);
             CloseGuard.IsDirty = false;
-            notice = OperatingSystem.IsBrowser() ? "編集した文書のコピーをダウンロードしました。" : "文書を保存しました。";
+            notice = OperatingSystem.IsBrowser() ? "編集した文書のコピーのダウンロードを開始しました。" : "文書を保存しました。";
             documentGeneration++;
             return true;
         }

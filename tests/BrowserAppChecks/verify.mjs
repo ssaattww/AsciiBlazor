@@ -49,7 +49,14 @@ try {
     await frame().locator("img[alt='四角い観測窓']").first().waitFor();
     assert(await frame().locator("img[alt='四角い観測窓']").first().evaluate(img=>img.complete && img.naturalWidth>0));
     await frame().getByText(/public record Reading/).first().waitFor();
+    const visibleSize = await page.locator("iframe").boundingBox();
+    assert(visibleSize.width > 850 && visibleSize.height > 750, "document should fill available viewport");
     await page.screenshot({path:join(evidence,"catalog.png")});
+    const embedded = frame().locator("img[alt='四角い観測窓']").first();
+    await embedded.scrollIntoViewIfNeeded();
+    await page.screenshot({path:join(evidence,"catalog-image.png")});
+    await frame().getByText(/public record Reading/).first().scrollIntoViewIfNeeded();
+    await page.screenshot({path:join(evidence,"catalog-quote.png")});
     console.log("PASS: published app under /app/, actual catalog with decoded image and tagged local quote");
 
     const source = join(temp,"entry.adoc");
@@ -63,7 +70,9 @@ try {
     await page.keyboard.press("End");
     await page.keyboard.insertText("追記");
     await page.keyboard.press("Control+z");
+    assert.equal(await editor.inputValue(),"最初の本文");
     await page.keyboard.press("Control+y");
+    assert.equal(await editor.inputValue(),"最初の本文追記");
     await page.keyboard.press("Escape");
     await frame().getByText("最初の本文追記",{exact:true}).first().waitFor();
     const dl=async(label,file)=>{
@@ -80,9 +89,54 @@ try {
     const exported=join(temp,"export.html");
     await dl("HTML をダウンロード",exported);
     assert.match(await readFile(exported,"utf8"),/最初の本文追記/);
+    await page.screenshot({path:join(evidence,"reopened.png")});
+    const fixtures = join(temp,"同名の資料");
+    for (const [sub, value] of [["東","EAST-ONLY"],["西","WEST-ONLY"]]) {
+        const location = join(fixtures,sub);
+        await mkdir(location,{recursive:true});
+        await writeFile(join(location,"同名.adoc"),"= "+sub+"の資料\n\n[source]\n----\ninclude::part.txt[lines=2..2]\n----\n\n[source]\n----\ninclude::missing.txt[lines=1..1]\n----\n\nimage::absent.png[欠損]\n");
+        await writeFile(join(location,"part.txt"),"excluded\n"+value+"\nexcluded\n");
+    }
+    await pick("フォルダを開く",fixtures);
+    for (const [sub, value, other] of [["東","EAST-ONLY","WEST-ONLY"],["西","WEST-ONLY","EAST-ONLY"]]) {
+        await page.getByRole("button",{name:sub,exact:true}).click();
+        await page.getByRole("button",{name:sub+"/同名.adoc",exact:true}).click();
+        await frame().getByText(value,{exact:true}).first().waitFor();
+        const shown = await frame().locator("body").innerText();
+        assert(!shown.includes(other) && !shown.includes("excluded"));
+        assert(shown.includes("引用元が見つかりません") && shown.includes("画像ファイルが見つかりません"));
+        await page.getByRole("button",{name:"上の階層へ",exact:true}).click();
+    }
+    console.log("PASS: same-named documents and quoted files stay in their selected directory; missing assets have local diagnostics");
+    const cancelChoice=async(label)=>{
+        await Promise.all([page.waitForEvent("filechooser"),action("ファイル",label)]);
+        // Headless Chromium intercepts the native picker. Deliver the browser's standard cancel event.
+        await page.locator('input[type=file]').last().dispatchEvent("cancel");
+        await page.getByRole("status").filter({hasText:label.startsWith("文書") ? "文書の選択を取り消しました" : "フォルダの選択を取り消しました"}).waitFor();
+        await frame().getByText("WEST-ONLY",{exact:true}).first().waitFor();
+    };
+    await cancelChoice("文書を開く");
+    await cancelChoice("フォルダを開く");
+    await action("表示","ソース表示");
+    const raw = page.getByRole("textbox",{name:"AsciiDoc ソース"});
+    await raw.fill((await raw.inputValue())+"\n閉じる前の変更");
+    const closeDirty=async(accept)=>{
+        page.once("dialog", dialog=>accept?dialog.accept():dialog.dismiss());
+        await action("ファイル","文書を閉じる");
+    };
+    await closeDirty(false);
+    assert((await raw.inputValue()).endsWith("閉じる前の変更"));
+    await closeDirty(true);
+    await page.getByRole("status").filter({hasText:"文書を閉じました"}).waitFor();
+    assert.equal(await page.locator("iframe,textarea").count(),0);
+    console.log("PASS: cancel file/folder selection preserves the document, rejecting close preserves unsaved source, accepting closes it");
+    await action("設定","引用元の設定");
+    await page.getByRole("status").filter({hasText:"設定を提供する引用プラグインがありません"}).waitFor();
+    assert.equal(await page.locator('input[type=password]').count(),0);
+    assert.equal(await page.evaluate(()=>localStorage.length + sessionStorage.length),0);
+    console.log("PASS: browser host exposes no credential field or persisted browser secrets");
     assert.deepEqual(errors,[]);
     assert.deepEqual(external,[]);
-    await page.screenshot({path:join(evidence,"reopened.png")});
     console.log("PASS: direct edit, Undo/Redo, byte-exact copy with BOM/CRLF, unchanged original, reopen and independent HTML download");
 } catch (err) {
     if (page) { console.error((await page.locator("body").innerText()).slice(-1200)); await page.screenshot({path:join(evidence,"failure.png")}); }

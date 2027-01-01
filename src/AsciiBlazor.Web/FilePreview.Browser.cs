@@ -6,7 +6,7 @@ namespace AsciiBlazor.Components.Pages;
 
 public partial class FilePreview
 {
-    // These are private, ephemeral WASM filesystem copies, never handles to the original files.
+    // Only names are mirrored in the ephemeral filesystem. The selected files are read on demand.
     private readonly Dictionary<string, IJSObjectReference> selections = [];
     private sealed record SelectedFile(string Path, long Size);
     private Task<string?> PickDocumentPathAsync() => PickAsync(false);
@@ -67,17 +67,17 @@ public partial class FilePreview
         CloseGuard.IsDirty = editing = false;
         documentGeneration++;
         ResetPanel();
-        ReleaseUnusedSelections();
+        await ReleaseUnusedSelectionsAsync();
     }
 
-    private void ReleaseUnusedSelections()
+    private async Task ReleaseUnusedSelectionsAsync()
     {
         foreach (var (root, selected) in selections.ToArray())
         {
             if (path.StartsWith(root + "/", StringComparison.Ordinal) || folder?.Root.StartsWith(root + "/", StringComparison.Ordinal) == true) continue;
             LocalDocumentPath.ForgetSelected(root);
-            _ = selected.DisposeAsync();
-            Directory.Delete(root, true);
+            await selected.DisposeAsync();
+            if (Directory.Exists(root)) Directory.Delete(root, true);
             selections.Remove(root);
         }
     }
