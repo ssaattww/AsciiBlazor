@@ -44,12 +44,15 @@ export async function verifyAdmonitions({page,frame,action,evidence,browser}) {
 
 export async function verifyDocinfo({page,frame,action,pick,evidence,temp,browser}) {
     const {mkdir,writeFile,readFile}=await import("node:fs/promises");
-    const dir=join(temp,"docinfo-fixtures");await mkdir(dir);
+    const dir=join(temp,"docinfo-fixtures");await mkdir(join(dir,"details"),{recursive:true});
     const files={
         "A.adoc":"= 文書 A\n:docinfo: shared,private-footer\n\nA の本文\n",
         "B.adoc":"= 文書 B\n:docinfo:\n\nB の本文\n",
         "C.adoc":"= 文書 C\n\nC の本文\n",
         "D.adoc":"= 文書 D\n:docinfo: shared\n:docinfodir: ../outside\n\nD の本文\n",
+        "E.adoc":"= 文書 E\n:docinfo: shared-header\n:docinfodir: details\n\nE の本文\n",
+        "details/docinfo-header.html":"<header>SUBFOLDER-HEADER</header>",
+        "details/docinfo-footer.html":"<footer>UNSELECTED-SUBFOLDER-FOOTER</footer>",
         "docinfo.html":'<meta name="keywords" content="SHARED-HEAD"><style>h1{color:#112233} @import url(https://example.invalid/theme); p{background-image:url(https://example.invalid/pic)}</style><script type="application/json">"unused"</script>',
         "docinfo-header.html":'<header>SHARED-HEADER</header><iframe src="https://example.invalid/"></iframe>',
         "docinfo-footer.html":'<footer>SHARED-FOOTER</footer>',
@@ -74,6 +77,7 @@ export async function verifyDocinfo({page,frame,action,pick,evidence,temp,browse
     await page.getByRole("textbox",{name:"head の HTML"}).fill('<meta name="description" content="APP-HEAD">');
     await page.getByRole("textbox",{name:"本文の前の HTML"}).fill("<header>APP-HEADER</header>");
     await page.getByRole("textbox",{name:"本文の後の HTML"}).fill("<footer>APP-FOOTER</footer>");
+    await page.screenshot({path:join(evidence,"docinfo-settings.png")});
     await page.getByRole("button",{name:"表示設定を保存",exact:true}).click();
     await frame().getByText("APP-HEADER",{exact:true}).waitFor();
     assert.deepEqual(await frame().locator("header,footer").allTextContents(),["APP-HEADER","SHARED-HEADER","APP-FOOTER","SHARED-FOOTER","PRIVATE-A-FOOTER"]);
@@ -96,6 +100,9 @@ export async function verifyDocinfo({page,frame,action,pick,evidence,temp,browse
     assert.deepEqual(await frame().locator("header,footer").allTextContents(),["APP-HEADER","APP-FOOTER"]);
     assert.equal(await frame().locator("h1").evaluate(e=>getComputedStyle(e).color),"rgb(153, 51, 68)");
     for(const name of ["C","D"]){await show(name);assert.equal(await frame().locator('meta[name=keywords]').count(),0);}
+    await show("E");
+    assert.deepEqual(await frame().locator("header,footer").allTextContents(),["APP-HEADER","SUBFOLDER-HEADER","APP-FOOTER"]);
+    assert.equal(await frame().locator("meta[name=keywords]").count(),0);
     await pick("文書を開く",join(dir,"A.adoc"));
     await frame().getByRole("heading",{name:"文書 A",exact:true}).waitFor();
     assert.equal(await frame().locator('meta[name=keywords]').count(),0);
@@ -111,5 +118,27 @@ export async function verifyDocinfo({page,frame,action,pick,evidence,temp,browse
     assert.equal(await frame().locator("h1").evaluate(e=>getComputedStyle(e).color),"rgb(34, 136, 68)");
     assert.equal(await keywords(),"PRIVATE-B-HEAD");
     assert.equal(await readFile(join(dir,"A.adoc"),"utf8"),files["A.adoc"]);
+    // Use a separate on-disk profile: a page reload alone cannot prove persistence
+    // across shutdown of the browser process.
+    const {chromium}=await import("playwright-core");
+    const profile=join(temp,"appearance-profile");
+    for(const first of [true,false]) {
+        const context=await chromium.launchPersistentContext(profile,{executablePath:process.env.CHROMIUM,args:["--no-sandbox","--disable-dev-shm-usage"]});
+        try {
+            const tab=context.pages()[0]??await context.newPage();
+            await tab.goto(page.url());
+            await tab.getByRole("button",{name:"設定",exact:true}).click();
+            await tab.getByRole("button",{name:"文書の表示設定",exact:true}).click();
+            const field=tab.getByRole("textbox",{name:"本文の前の HTML"});
+            if(first) {
+                await field.fill("<header>PROFILE-HEADER</header>");
+                await tab.getByRole("button",{name:"表示設定を保存",exact:true}).click();
+                await tab.getByRole("status").filter({hasText:"文書の表示設定を保存"}).waitFor();
+            } else {
+                assert.equal(await field.inputValue(),"<header>PROFILE-HEADER</header>");
+                assert.equal(await tab.getByRole("textbox",{name:"既定の CSS"}).inputValue(),"");
+            }
+        }finally{ await context.close(); }
+    }
     console.log("PASS: scoped docinfo in three slots, private/shared priority, folder-only grants, safe offline HTML; explicit settings survive restart and re-edit");
 }

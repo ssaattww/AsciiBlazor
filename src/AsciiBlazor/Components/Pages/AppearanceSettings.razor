@@ -3,10 +3,12 @@
 <fieldset>
     <legend>文書の表示設定</legend>
     <p>既定の CSS と HTML を入力してください。フォルダ内の docinfo は文書の指定に合わせて後から適用します。</p>
-    <label>既定の CSS <textarea maxlength="32768" @bind="css"></textarea></label>
-    <label>head の HTML <textarea maxlength="32768" @bind="head"></textarea></label>
-    <label>本文の前の HTML <textarea maxlength="32768" @bind="header"></textarea></label>
-    <label>本文の後の HTML <textarea maxlength="32768" @bind="footer"></textarea></label>
+    <div class="appearance-fields">
+        <label>既定の CSS <textarea maxlength="32768" @bind="css"></textarea></label>
+        <label>head の HTML <textarea maxlength="32768" @bind="head"></textarea></label>
+        <label>本文の前の HTML <textarea maxlength="32768" @bind="header"></textarea></label>
+        <label>本文の後の HTML <textarea maxlength="32768" @bind="footer"></textarea></label>
+    </div>
     <button type="button" @onclick="() => OnSave.InvokeAsync(new AppearanceTemplate(css,head,header,footer))">表示設定を保存</button>
 </fieldset>
 @code {

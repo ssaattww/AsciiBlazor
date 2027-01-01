@@ -34,6 +34,9 @@ body { margin: 0; }
 .document-toolbar pre { overflow: auto; }
 .document-toolbar input { font: inherit; box-sizing: border-box; max-width: 100%; }
 .document-toolbar fieldset { min-inline-size: 0; margin: 0; }
+.appearance-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); gap: .5rem 1rem; margin-block: .5rem; }
+.appearance-fields label { display: grid; gap: .2rem; }
+.appearance-fields textarea { min-width: 0; min-height: 3.5em; resize: vertical; font-family: monospace; }
 .document-toolbar summary { cursor: pointer; padding: .25rem; }
 button {
     font: inherit;
