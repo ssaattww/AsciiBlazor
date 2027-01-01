@@ -9,6 +9,12 @@
     <Editor>../AsciiBlazor</Editor>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="AngleSharp" Version="1.4.0" />
+    <PackageReference Include="ExCSS" Version="4.3.1" />
+    <EmbeddedResource Include="../AsciiBlazor/Resources/Admonitions/*.svg" LogicalName="Admonitions.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../AsciiBlazor/Resources/Admonitions/LICENSE.txt" LogicalName="Admonitions.LICENSE.txt" />
+  </ItemGroup>
+  <ItemGroup>
     <PackageReference Include="Microsoft.AspNetCore.Components.WebAssembly" Version="10.0.16" />
     <ProjectReference Include="../AsciiBlazor.QuotePlugins/AsciiBlazor.QuotePlugins.csproj" />
     <RazorComponent Include="$(Editor)/Components/Pages/*.razor" Exclude="$(Editor)/Components/Pages/Home.razor;$(Editor)/Components/Pages/NotFound.razor" Link="Pages/%(Filename)%(Extension)" />

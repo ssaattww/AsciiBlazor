@@ -1,0 +1,173 @@
+import assert from "node:assert/strict";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+
+export async function verifyAdmonitions({page,frame,action,evidence,browser}) {
+    const kinds=["note","tip","important","warning","caution"];
+    const mask=async(label)=>label.evaluate(el=>getComputedStyle(el,"::before").maskImage);
+    const observed=new Set();
+    for(const kind of kinds) {
+        const label=frame().locator("td.admonition-"+kind).first();
+        assert.equal((await label.innerText()).trim().toLowerCase(),kind);
+        const image=await mask(label);
+        assert.match(image,/data:image\/svg\+xml;base64,/); observed.add(image);
+        const phrase=label.locator("xpath=following-sibling::td[1]");
+        const text=(await phrase.innerText()).trim();
+        await phrase.getByText(text,{exact:true}).first().click();
+        const editor=frame().locator("textarea:focus").first();
+        assert.equal(await editor.inputValue(),text);
+        await editor.press("End"); await editor.fill(text+"追記"); assert.equal(await editor.inputValue(),text+"追記"); await editor.press("Enter");
+        console.log("admonition edit",kind,await phrase.innerText());
+        await phrase.getByText(text+"追記",{exact:true}).first().waitFor();
+    }
+    assert.equal(observed.size,5);
+    await frame().locator("td.admonition-tip").first().scrollIntoViewIfNeeded();
+    await page.screenshot({path:join(evidence,"admonition-icons.png")});
+    const [download]=await Promise.all([page.waitForEvent("download"),action("ファイル","HTML をダウンロード")]);
+    const file=join(evidence,"catalog-appearance.html");
+    await download.saveAs(file);
+    const offline=await browser.newContext({offline:true});
+    try {
+        const tab=await offline.newPage();
+        await tab.goto(pathToFileURL(file).href);
+        for(const kind of kinds){
+            const label=tab.locator("td.admonition-"+kind).first();
+            assert(observed.has(await mask(label)));
+            assert((await label.locator("xpath=following-sibling::td[1]").innerText()).trim().endsWith("追記"));
+        }
+    } finally { await offline.close(); }
+    page.once("dialog",d=>d.accept());
+    await action("ファイル","文書を閉じる");
+    await page.getByRole("status").filter({hasText:"文書を閉じました"}).waitFor();
+    console.log("PASS: five catalog admonitions keep labels and direct edits; offline HTML uses five distinct embedded icons");
+}
+
+export async function verifyDocinfo({page,frame,action,pick,evidence,temp,browser}) {
+    const {mkdir,writeFile,readFile}=await import("node:fs/promises");
+    const dir=join(temp,"docinfo-fixtures");await mkdir(join(dir,"details"),{recursive:true});
+    const files={
+        "A.adoc":"= 文書 A\n:docinfo: shared,private-footer\n\nA の本文\n",
+        "B.adoc":"= 文書 B\n:docinfo:\n\nB の本文\n",
+        "C.adoc":"= 文書 C\n\nC の本文\n",
+        "D.adoc":"= 文書 D\n:docinfo: shared\n:docinfodir: ../outside\n\nD の本文\n",
+        "E.adoc":"= 文書 E\n:docinfo: shared-header\n:docinfodir: details\n\nE の本文\n",
+        ...Object.fromEntries([["F","."],["G","./details"],["H","details/"],["I","/details"],["J","details/../details"],["K","C:/details"],["L","\\details"]].map(([name,dir])=>[name+".adoc","= 文書 "+name+"\n:docinfo: shared-header\n:docinfodir: "+dir+"\n\n本文\n"])),
+        "details/docinfo-header.html":"<header>SUBFOLDER-HEADER</header>",
+        "details/docinfo-footer.html":"<footer>UNSELECTED-SUBFOLDER-FOOTER</footer>",
+        "docinfo.html":'<meta name="keywords" content="SHARED-HEAD"><style>h1{color:#112233} @import url(https://example.invalid/theme); p{background-image:url(https://example.invalid/pic)}</style><script type="application/json">"unused"</script>',
+        "docinfo-header.html":'<header>SHARED-HEADER</header><iframe src="https://example.invalid/"></iframe>',
+        "docinfo-footer.html":'<footer>SHARED-FOOTER</footer>',
+        "A-docinfo-footer.html":'<footer>PRIVATE-A-FOOTER</footer>',
+        "A-docinfo.html":'<meta name="keywords" content="UNSELECTED">',
+        "B-docinfo.html":'<meta name="keywords" content="PRIVATE-B-HEAD">',
+    };
+    for(const [file,text] of Object.entries(files)) await writeFile(join(dir,file),text);
+    const show=async name=>{await page.getByRole("button",{name:name+".adoc",exact:true}).click();await frame().getByRole("heading",{name:"文書 "+name,exact:true}).waitFor();};
+    const keywords=()=>frame().locator('head meta[name=keywords]').getAttribute("content");
+    const hostColor=()=>page.getByRole("button",{name:"設定",exact:true}).evaluate(e=>getComputedStyle(e).color);
+    const colorBefore=await hostColor();
+    await pick("フォルダを開く",dir);await show("A");
+    assert.equal(await keywords(),"SHARED-HEAD");
+    assert.deepEqual(await frame().locator("header,footer").allTextContents(),["SHARED-HEADER","SHARED-FOOTER","PRIVATE-A-FOOTER"]);
+    assert.equal(await frame().locator("h1").evaluate(e=>getComputedStyle(e).color),"rgb(17, 34, 51)");
+    assert.equal(await frame().locator('iframe,script[type="application/json"]').count(),0);
+    await page.screenshot({path:join(evidence,"docinfo-before.png")});
+    const paragraph=frame().getByText("A の本文",{exact:true}).first();
+    await paragraph.click();
+    const edit=frame().locator("textarea:focus").first();
+    await edit.press("End");await edit.press("X");await edit.press("Escape");
+    const changed=frame().getByText("A の本文X",{exact:true}).first();
+    await changed.waitFor();
+    await changed.click();await edit.press("Control+z");assert.equal(await edit.inputValue(),"A の本文");
+    await edit.press("Control+y");assert.equal(await edit.inputValue(),"A の本文X");await edit.press("Escape");
+    await changed.waitFor();
+    await action("設定","文書の表示設定");
+    const css="h1 {color: #993344} p{font-style:italic}";
+    await page.getByRole("textbox",{name:"既定の CSS"}).fill(css);
+    await page.getByRole("textbox",{name:"head の HTML"}).fill('<meta name="description" content="APP-HEAD">');
+    await page.getByRole("textbox",{name:"本文の前の HTML"}).fill("<header>APP-HEADER</header>");
+    await page.getByRole("textbox",{name:"本文の後の HTML"}).fill("<footer>APP-FOOTER</footer>");
+    await page.screenshot({path:join(evidence,"docinfo-settings.png")});
+    await page.getByRole("button",{name:"表示設定を保存",exact:true}).click();
+    await frame().getByText("APP-HEADER",{exact:true}).waitFor();
+    assert.deepEqual(await frame().locator("header,footer").allTextContents(),["APP-HEADER","SHARED-HEADER","APP-FOOTER","SHARED-FOOTER","PRIVATE-A-FOOTER"]);
+    assert.equal(await hostColor(),colorBefore);
+    assert.equal(await frame().locator("h1").evaluate(e=>getComputedStyle(e).color),"rgb(17, 34, 51)");
+    await changed.waitFor();
+    assert.equal(await changed.evaluate(e=>getComputedStyle(e).fontStyle),"italic");
+    await changed.click();await edit.press("Control+z");assert.equal(await edit.inputValue(),"A の本文");
+    await edit.press("Control+y");assert.equal(await edit.inputValue(),"A の本文X");await edit.press("Escape");
+    await changed.waitFor();
+    const [copy]=await Promise.all([page.waitForEvent("download"),action("ファイル","編集した文書のコピーをダウンロード")]);
+    const copyPath=join(temp,"appearance-copy.adoc");await copy.saveAs(copyPath);
+    assert.equal(await readFile(copyPath,"utf8"),files["A.adoc"].replace("A の本文","A の本文X"));
+    await page.getByRole("button",{name:"コピーを取得できたことを確認",exact:true}).click();
+    await page.getByRole("button",{name:"コピーを取得できたことを確認",exact:true}).waitFor({state:"hidden"});
+    await page.screenshot({path:join(evidence,"docinfo-after.png")});
+    await action("表示","文書のプレビュー");
+    await frame().getByText("PRIVATE-A-FOOTER",{exact:true}).waitFor();
+    const [dl]=await Promise.all([page.waitForEvent("download"),action("ファイル","HTML をダウンロード")]);
+    const html=join(evidence,"docinfo-export.html");await dl.saveAs(html);
+    const output=await readFile(html,"utf8");
+    assert(!/example\.invalid|UNSELECTED|<script\b/i.test(output));
+    const offline=await browser.newContext({offline:true});
+    try{
+        const tab=await offline.newPage();await tab.goto(pathToFileURL(html).href);
+        assert.deepEqual(await tab.locator("header,footer").allTextContents(),["APP-HEADER","SHARED-HEADER","APP-FOOTER","SHARED-FOOTER","PRIVATE-A-FOOTER"]);
+        assert.equal(await tab.locator("h1").evaluate(e=>getComputedStyle(e).color),"rgb(17, 34, 51)");
+    }finally{await offline.close();}
+    await show("B");assert.equal(await keywords(),"PRIVATE-B-HEAD");
+    const bodyB=frame().getByText("B の本文",{exact:true}).first();await bodyB.click();
+    await edit.press("End");await edit.press("Y");
+    await edit.press("Control+z");assert.equal(await edit.inputValue(),"B の本文");
+    await edit.press("Control+y");assert.equal(await edit.inputValue(),"B の本文Y");
+    await edit.press("Control+z");assert.equal(await edit.inputValue(),"B の本文");await edit.press("Escape");
+    await bodyB.waitFor();
+    assert.deepEqual(await frame().locator("header,footer").allTextContents(),["APP-HEADER","APP-FOOTER"]);
+    assert.equal(await frame().locator("h1").evaluate(e=>getComputedStyle(e).color),"rgb(153, 51, 68)");
+    for(const name of ["C","D"]){await show(name);assert.equal(await frame().locator('meta[name=keywords]').count(),0);}
+    for(const [name, header] of [["E","SUBFOLDER-HEADER"],["F","SHARED-HEADER"],["G","SUBFOLDER-HEADER"],["H","SUBFOLDER-HEADER"],["I",null],["J",null],["K",null],["L",null]]) {
+        await show(name);
+        assert.deepEqual(await frame().locator("header,footer").allTextContents(),["APP-HEADER",...header?[header]:[],"APP-FOOTER"],name);
+        assert.equal(await frame().locator("meta[name=keywords]").count(),0);
+    }
+    await pick("文書を開く",join(dir,"A.adoc"));
+    await frame().getByRole("heading",{name:"文書 A",exact:true}).waitFor();
+    assert.equal(await frame().locator('meta[name=keywords]').count(),0);
+    await pick("文書を開く",copyPath);await frame().getByText("A の本文X",{exact:true}).first().waitFor();
+    const stored=await page.evaluate(()=>Object.entries(localStorage));
+    assert.equal(stored.length,1);assert(!/PRIVATE-|SHARED-|文書 [AB]|A の本文/.test(stored[0][1]));
+    await page.reload();
+    await action("設定","文書の表示設定");
+    assert.equal(await page.getByRole("textbox",{name:"既定の CSS"}).inputValue(),css);
+    await page.getByRole("textbox",{name:"既定の CSS"}).fill("h1 {color: #228844}");
+    await page.getByRole("button",{name:"表示設定を保存",exact:true}).click();
+    await page.getByRole("status").filter({hasText:"文書の表示設定を保存"}).waitFor();
+    await pick("フォルダを開く",dir);await show("B");
+    assert.equal(await frame().locator("h1").evaluate(e=>getComputedStyle(e).color),"rgb(34, 136, 68)");
+    assert.equal(await keywords(),"PRIVATE-B-HEAD");
+    assert.equal(await readFile(join(dir,"A.adoc"),"utf8"),files["A.adoc"]);
+    // Use a separate on-disk profile: a page reload alone cannot prove persistence
+    // across shutdown of the browser process.
+    const {chromium}=await import("playwright-core");
+    const profile=join(temp,"appearance-profile");
+    for(const first of [true,false]) {
+        const context=await chromium.launchPersistentContext(profile,{executablePath:process.env.CHROMIUM,args:["--no-sandbox","--disable-dev-shm-usage"]});
+        try {
+            const tab=context.pages()[0]??await context.newPage();
+            await tab.goto(page.url());
+            await tab.getByRole("button",{name:"設定",exact:true}).click();
+            await tab.getByRole("button",{name:"文書の表示設定",exact:true}).click();
+            const field=tab.getByRole("textbox",{name:"本文の前の HTML"});
+            if(first) {
+                await field.fill("<header>PROFILE-HEADER</header>");
+                await tab.getByRole("button",{name:"表示設定を保存",exact:true}).click();
+                await tab.getByRole("status").filter({hasText:"文書の表示設定を保存"}).waitFor();
+            } else {
+                assert.equal(await field.inputValue(),"<header>PROFILE-HEADER</header>");
+                assert.equal(await tab.getByRole("textbox",{name:"既定の CSS"}).inputValue(),"");
+            }
+        }finally{ await context.close(); }
+    }
+    console.log("PASS: scoped docinfo in three slots, private/shared priority, folder-only grants, safe offline HTML; explicit settings survive restart and re-edit");
+}

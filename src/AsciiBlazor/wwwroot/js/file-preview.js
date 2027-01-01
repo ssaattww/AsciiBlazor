@@ -60,6 +60,9 @@ function copyStructure(input, output, images, mapping, code, diagrams) {
             // Only the two built-in text roles are presentational; never copy arbitrary author classes.
             if(tag==='mark'||tag==='span')for(const role of ['underline','line-through'])
                 if(node.classList.contains(role))element.classList.add(role);
+            // Only a genuine Asciidoctor admonition may produce this presentation marker.
+            if (tag === 'td' && node.hasAttribute(code.key + '-admonition'))
+                element.className = 'admonition-' + node.getAttribute(code.key + '-admonition');
             if (tag === "code" && node.hasAttribute(code.key))
                 code.set(element, code.formats[Number(node.getAttribute(code.key))]);
             // 表の結合は数値に限定する。入力属性の名前・文字列は出力に渡さない。
@@ -140,7 +143,25 @@ export async function prepareDocument(source, visual = false, live = false, imag
     // Keep parser metadata separate from document markup. Only the active converter can issue a key.
     const key='data-src-'+crypto.randomUUID(), formats=[], diagramKey=key+'-diagram', inputs=[];
     const lines=source.replaceAll('\r\n','\n').replaceAll('\r','\n').split('\n');
+    let docinfo = null;
     class ListingMetadata extends (mapping?.converter ?? Html5Converter) {
+        async convert_embedded(node) {
+            docinfo = { scope:node.getAttribute("docinfo"), directory:node.getAttribute("docinfodir") };
+            return super.convert_embedded(node);
+        }
+        async convert_admonition(node) {
+            const html = await super.convert_admonition(node);
+            const kind = node.getAttribute('name');
+            if (!['note','tip','important','warning','caution'].includes(kind)) return html;
+            const template = document.createElement('template');
+            template.innerHTML = html;
+            const label = template.content.querySelector('td.icon');
+            if (!label) return html;
+            label.setAttribute(key + '-admonition', kind);
+            // Keep the accessible label even if :icons: asks for a linked font or image.
+            if (label.querySelector('img, i')) label.textContent = node.getAttribute('textlabel');
+            return template.innerHTML;
+        }
         async convert_table(node) {
             // Reparse the body in the original table's document context. A
             // fragment has its own counter, but the original parser already
@@ -189,6 +210,7 @@ export async function prepareDocument(source, visual = false, live = false, imag
     const quotes = quoteSlots.bind(clean);
     return {
         editable: (syntax = false, owners = []) => ({ ...editableDocument(clean, css, policy, mapping, syntax, owners), quoteLines:quotes.lines }),
+        docinfoOptions: () => docinfo,
         listItems: () => mapping.listItems(),
         listTagSites: changed => mapping.listTagSites(changed),
         imageTargets: () => images.map(image => image.target),

@@ -337,3 +337,26 @@ Windows 版の閲覧・編集・保存・プラグインはそのままに、.NE
 ダウンロード開始だけではコピーの取得を判定できないため、利用者が「コピーを取得できたことを確認」を押すまで編集内容と未保存状態を保持する。コピーは再取得できる。コピー取得後に文書を変更した場合は、新しい内容を再取得する。取得確認前にページを再読込・離脱するとブラウザー標準の破棄確認が開く（ブラウザーが破棄確認を提供する操作に限る）。
 
 書き戻しが必要なブラウザー拡張は、対応 API の機能検出、ユーザーによるファイル選択と書き込み許可を前提とする。初版の保存はコピーダウンロード方式。静的ホストには publish 出力の `wwwroot` の内容全体を配置し、`.wasm` は `application/wasm`、JavaScript は JavaScript の MIME 型で配信する。外部 Sites への公開は別工程とする。
+
+### 注意書き、文書の表示設定と docinfo
+
+NOTE・TIP・IMPORTANT・WARNING・CAUTION は種類ごとの図と文字ラベルを並べる。本文をクリックするとその場で編集できる。図は固定版 Bootstrap Icons 1.13.1（MIT）を同梱し、HTML にも埋め込む。
+
+「設定 → 文書の表示設定」で、既定の CSS、head・本文の前・本文の後の HTML を編集して保存する。次回起動時も同じ設定を使う。Windows アプリとブラウザー版の保存領域は別で、ブラウザー版は同じサイトとブラウザープロファイルで再利用できる。アプリがこの設定として保存するのは、利用者がこの画面に入力した4項目だけ。文書内の情報や認証用トークンを設定に取り込まない。
+
+**文書固有の表示**は「フォルダを開く」で文書と一緒に選ぶ。[AsciiDoc の docinfo](https://docs.asciidoctor.org/asciidoc/latest/docinfo/) 属性で次のファイルを指定できる。
+
+| 位置 | 共有（shared） | 文書固有（private、文書名が note.adoc の例） |
+| --- | --- | --- |
+| HTML の head 末尾 | docinfo.html | note-docinfo.html |
+| 本文の前 | docinfo-header.html | note-docinfo-header.html |
+| 本文の後 | docinfo-footer.html | note-docinfo-footer.html |
+
+`:docinfo:` は private、`:docinfo: shared` は共有の3位置を選ぶ。`:docinfo: shared,private-footer` は共有3位置に加え、その文書のフッターを選ぶ。各位置にアプリ既定、共有、文書固有の順に追加する。同じ対象とプロパティの CSS は後の指定を優先する。単独ファイルで開いた場合はアプリ既定だけを使う。
+
+**表示設定で扱う範囲**
+
+- CSS の対象は body、p、h1〜h6、pre、code、blockquote、th、td、li、header、footer。カンマで列挙できる。文字色・背景色、一般フォント（serif、sans-serif、monospace、system-ui）、標準/イタリック、標準/太字、文字揃えを設定できる。例：`h1 { color: #245487 } p { font-family: serif }`。
+- head は `<style>` と説明・キーワード・著者を表す `<meta name="description|keywords|author" content="…">` に対応する。本文の前後は文章用の HTML（段落、強調、リスト、header/footer など）とテキストを使う。スクリプト・リンク・外部読み込み・イベントや装飾用属性は出力から除く。
+- 対象ファイルは UTF-8 で各 32 KiB まで。文書と同じフォルダまたは `:docinfodir:` で指定した配下を使う。未選択・欠落・読み取り不能のファイルは省略して残りを表示する。docinfo 内の属性展開、外部 CSS や個別プラグイン独自の書式は今回の対象外。
+- 同じ結果をプレビュー、直接編集の表示、HTML 出力に適用する。表示設定・docinfo は文書原本へ書き込まない。

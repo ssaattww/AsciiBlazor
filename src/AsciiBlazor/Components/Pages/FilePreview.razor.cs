@@ -160,6 +160,7 @@ public partial class FilePreview : IAsyncDisposable
     {
         if (firstRender)
         {
+            await LoadAppearanceAsync();
             var (startupPath, error) = Startup.Take();
             if (error is not null) { notice = error; StateHasChanged(); return; }
             if (startupPath is not null)

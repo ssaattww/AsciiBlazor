@@ -18,6 +18,12 @@
     <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="AngleSharp" Version="1.4.0" />
+    <PackageReference Include="ExCSS" Version="4.3.1" />
+    <EmbeddedResource Include="Resources/Admonitions/*.svg" LogicalName="Admonitions.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Resources/Admonitions/LICENSE.txt" LogicalName="Admonitions.LICENSE.txt" />
+  </ItemGroup>
+  <ItemGroup>
     <MauiIcon Include="Resources/AppIcon/appicon.svg" ForegroundFile="Resources/AppIcon/appiconfg.svg" Color="#245487" />
     <MauiSplashScreen Include="Resources/Splash/splash.svg" Color="#245487" BaseSize="128,128" />
   </ItemGroup>

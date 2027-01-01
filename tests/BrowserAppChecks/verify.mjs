@@ -1,3 +1,4 @@
+import { verifyAdmonitions, verifyDocinfo } from "./appearance.mjs";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { readFile, writeFile, mkdir, mkdtemp, cp, rm } from "node:fs/promises";
@@ -41,15 +42,29 @@ try {
     };
     const frame = () => page.frameLocator("iframe");
     const cancelDeparture=async(action)=>{
-        const waiting = page.waitForEvent("dialog",{timeout:10000});
-        const operation = action();
-        const dialog = await waiting;
-        assert.equal(dialog.type(),"beforeunload");
-        await dialog.dismiss();
-        await operation;
-        assert(!page.isClosed());
+        // waitForEvent removes its one-shot listener on delivery. Keep a
+        // subscription until dismissal finishes so Playwright cannot
+        // automatically close the dialog when its last listener is removed.
+        const keepDialogOpen=()=>{};
+        page.on("dialog",keepDialogOpen);
+        try {
+            const waiting = page.waitForEvent("dialog",{timeout:10000});
+            const operation = action();
+            const dialog = await waiting;
+            assert.equal(dialog.type(),"beforeunload");
+            await dialog.dismiss();
+            await operation;
+            assert(!page.isClosed());
+        } finally { page.off("dialog",keepDialogOpen); }
     };
-    const cancelReload=()=>cancelDeparture(()=>page.reload({timeout:2000}).catch(()=>null));
+    // Request reload at the browser protocol level, like the tab-close test below.
+    // Playwright reload has a navigation deadline even while a beforeunload
+    // prompt is open; a slow runner may cancel the operation before dismissal.
+    const cancelReload=async()=>{
+        const cdp=await page.context().newCDPSession(page);
+        try { await cancelDeparture(()=>cdp.send("Page.reload")); }
+        finally { await cdp.detach(); }
+    };
     const reloadWithoutPrompt=async()=>{
         const dialogs=[];
         const watch=d=>{dialogs.push(d.type());return d.accept();};
@@ -77,6 +92,8 @@ try {
     await frame().getByText(/public record Reading/).first().scrollIntoViewIfNeeded();
     await page.screenshot({path:join(evidence,"catalog-quote.png")});
     console.log("PASS: published app under /app/, actual catalog with decoded image and tagged local quote");
+
+    await verifyAdmonitions({page, frame, action, evidence, browser});
 
     const source = join(temp,"entry.adoc");
     const original = Buffer.from("\ufeff= 動作確認\r\n\r\n最初の本文\r\n");
@@ -202,11 +219,35 @@ try {
     await reloadWithoutPrompt();
     console.log("PASS: standard beforeunload guards unsaved direct/metadata/source edits and unconfirmed copies; confirmed copy/discard bypass it");
     console.log("PASS: cancel file/folder selection preserves the document, rejecting close preserves unsaved source, accepting closes it");
-    await action("設定","引用元の設定");
+    await page.setViewportSize({width:440,height:532});
+    const keyFocus=async(name)=>page.waitForFunction(value=>document.activeElement?.textContent.trim()===value,name);
+    await page.getByRole("button",{name:"設定",exact:true}).click();
+    await page.keyboard.press("ArrowDown");await keyFocus("引用元の設定");
+    await page.keyboard.press("Tab");await keyFocus("文書の表示設定");
+    const appearanceBounds=await page.getByRole("button",{name:"文書の表示設定",exact:true}).boundingBox();
+    assert(appearanceBounds.x>=0 && appearanceBounds.x+appearanceBounds.width<=440);
+    await page.keyboard.press("Enter");
+    await page.getByRole("textbox",{name:"既定の CSS"}).waitFor();
+    await page.getByRole("button",{name:"パネルを閉じる",exact:true}).click();
+    await page.getByRole("textbox",{name:"既定の CSS"}).waitFor({state:"hidden"});
+    await page.getByRole("button",{name:"設定",exact:true}).click();
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Tab");await keyFocus("文書の表示設定");
+    await page.keyboard.press("Tab");await keyFocus("ヘルプ");
+    assert.equal(await page.getByRole("button",{name:"引用元の設定",exact:true}).isVisible(),false);
+    await page.keyboard.press("Space");
+    await page.getByRole("button",{name:"AsciiBlazor について",exact:true}).waitFor();
+    await page.keyboard.press("ArrowLeft");await keyFocus("設定");
+    await page.keyboard.press("ArrowDown");await keyFocus("引用元の設定");
+    await page.keyboard.press("Enter");
+    await page.setViewportSize({width:1280,height:900});
+    console.log("PASS: compact Settings keyboard focus reaches both commands, next Help heading, and original quote settings");
     await page.getByRole("status").filter({hasText:"設定を提供する引用プラグインがありません"}).waitFor();
     assert.equal(await page.locator('input[type=password]').count(),0);
     assert.equal(await page.evaluate(()=>localStorage.length + sessionStorage.length),0);
     console.log("PASS: browser host exposes no credential field or persisted browser secrets");
+    await page.getByRole("button",{name:"パネルを閉じる",exact:true}).click();
+    await verifyDocinfo({page,frame,action,pick,evidence,temp,browser});
     const blocked=await browser.newContext({acceptDownloads:false});
     page=await blocked.newPage();
     page.on("pageerror",e=>errors.push(e.message));
