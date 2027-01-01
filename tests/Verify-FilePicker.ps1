@@ -1862,6 +1862,21 @@ try {
     Send-OwnedMenuKey '{ESC}'
     Write-Host 'PASS: native consecutive attributed headings, distinct IDs, removed metadata line rebased, Escape and keyboard save exact bytes.'
 
+    $gridPath=Join-Path $fixtures.FullName 'metadata-physical.adoc'
+    $physical="[discrete]  `r`n// preserve comment`n[[scope]]`n  `n////`n[.ignored]`n////`r`n[custom=`"x`"]`n== Alpha"
+    $source="= Context`r`n:station: North`n`n$physical`r`n`r`nNeighbor"
+    [IO.File]::WriteAllText($gridPath,$source,$withBom)
+    Use-FilePicker $gridPath
+    Select-ElementMetadata '見出し 12 行目' ($physical.Replace("`r`n","`n"))
+    if ($ExportEvidencePath){(Capture-GridPreview (Find-VisibleName '文書のプレビュー').Current.BoundingRectangle 'metadata-09-physical').Dispose()}
+    Send-OwnedMenuKey '^{END}X{ESC}'
+    Send-OwnedMenuKey '^s'
+    Assert-GridBytes ($source.Replace('== Alpha','== AlphaX'))
+    Use-FilePicker $gridPath
+    Select-ElementMetadata '見出し 12 行目' ($physical.Replace("`r`n","`n").Replace('== Alpha','== AlphaX'))
+    Send-OwnedMenuKey '{ESC}'
+    Write-Host 'PASS: native attribute trailing spaces, whitespace-only line, line and block comments, ID, custom attribute and exact mixed line endings.'
+
     $scrollFile=Join-Path $fixtures.FullName 'metadata-scroll.adoc'
     $scrollSource="= Scroll`n`n[discrete]`n=== Scroll owner`n`n== Next visible`n`n" + ((1..35 | ForEach-Object {"Scroll paragraph $_`n`n"}) -join '')
     [IO.File]::WriteAllText($scrollFile,$scrollSource,$withBom)
