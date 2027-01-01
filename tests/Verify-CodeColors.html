@@ -69,6 +69,10 @@ try{
         block.focus();key(block,'Enter');
         await until(()=>block.querySelector('.colored-input') && block.querySelector('.code-mirror .code-mark'));
         let input=block.querySelector('textarea');
+        const overlay=block.querySelector('.code-mirror').getBoundingClientRect(),field=input.getBoundingClientRect();
+        if(field.width<=0||field.height<=0||Math.abs(overlay.left-field.left)>1||
+           Math.abs(overlay.top-field.top)>1||overlay.width+1<field.width||overlay.height+1<field.height)
+            throw Error('colored text is clipped outside the active editor: '+JSON.stringify({overlay,field}));
         if(input.value!==values.source)throw Error('focus changed source');
         input.value=values.changed;input.setSelectionRange(5,7);input.dispatchEvent(new InputEvent('input',{bubbles:true}));
         await until(()=>block.querySelector('.code-mirror')?.textContent===values.changed);
