@@ -1,7 +1,7 @@
 using System.Text.Json;
 using AsciiBlazor.Preview;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Automation;
+using AutomationProperties = Microsoft.UI.Xaml.Automation.AutomationProperties;
 using Microsoft.Web.WebView2.Core;
 
 namespace AsciiBlazor;
