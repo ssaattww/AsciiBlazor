@@ -446,7 +446,11 @@ try {
     Open-MenuCommand "挿入" "コード引用"
     Click-VisibleButton (Wait-Until -Description 'Open GitHub source panel' -Condition { Get-PickerItem 'GitHub からコードを引用' })
     $edit = Wait-Until -Description 'GitHub URL field' -Condition { Get-PickerItem 'GitHub ファイル URL' $true }
-    $link = 'https://github.com/ssaattww/AsciiBlazor/blob/main/src/AsciiBlazor/MainPage.xaml.cs#L7'
+    # Resolve the moving main branch using a stable quotation fixture, not a
+    # production source line that can move when an unrelated feature changes.
+    $link = 'https://github.com/ssaattww/AsciiBlazor/blob/main/tests/fixtures/quotes/b/src/Example.cs#L1'
+    $branchLine = '// SECOND-FOLDER-VISIBLE'
+    $outsideBranchRange = 'OMIT-OTHER'
     # The WebView2 edit has HWND=0 and appears in two UIA trees on Windows CI.
     # Activate/click only the scoped field using the same native ownership checks
     # as the other controls. WebView focus is asynchronous; verify it before Ctrl+V.
@@ -489,7 +493,7 @@ try {
     }
     Click-VisibleButton (Wait-PickerButton '引用をプレビュー')
     $save = Wait-Until -Description 'Pinned GitHub source ready for saving' -Condition { Get-PickerItem '文書末尾に引用を保存' }
-    Assert-PreviewText @('public MainPage()') @()
+    Assert-PreviewText @($branchLine) @($outsideBranchRange)
     if ([IO.File]::ReadAllText($githubDoc) -cne $initial) { throw 'Preview changed the document before explicit save.' }
     # An old quote preview is bound to the original source. Changing and saving the
     # document invalidates it; preview again before appending to the new revision.
@@ -532,15 +536,15 @@ try {
     Click-VisibleButton $save
     $null = Wait-Until -Description 'Quote appended' -Condition { Find-RevealedName '固定した引用を文書末尾に保存しました。' }
     $saved = [IO.File]::ReadAllText($githubDoc)
-    $regex = 'include::https://raw\.githubusercontent\.com/ssaattww/AsciiBlazor/(?<sha>[0-9a-f]{40})/src/AsciiBlazor/MainPage\.xaml\.cs\[lines=7\]'
-    Assert-PreviewText @('公開コード引用の確認x', 'public MainPage()') @()
+    $regex = 'include::https://raw\.githubusercontent\.com/ssaattww/AsciiBlazor/(?<sha>[0-9a-f]{40})/tests/fixtures/quotes/b/src/Example\.cs\[lines=1\]'
+    Assert-PreviewText @('公開コード引用の確認x', $branchLine) @($outsideBranchRange)
     if (!$saved.StartsWith($initial) -or $saved -cnotmatch $regex) { throw 'Missing fixed SHA or incorrect saved range.' }
-    Write-Host "Saved main at $($Matches['sha']), lines=7."
+    Write-Host "Saved main at $($Matches['sha']), lines=1."
     Use-FilePicker $second
-    Assert-PreviewText @('二件目の段落。') @('public MainPage()')
+    Assert-PreviewText @('二件目の段落。') @('SECOND-FOLDER-VISIBLE')
     Use-FilePicker $githubDoc
-    Assert-PreviewText @('public MainPage()', $oldLine) @('同梱の AsciiDoc をその場で変換')
-    Write-Host 'PASS: actual app entered the main#L7 link, previewed, saved a pinned SHA and reopened both fixed references.'
+    Assert-PreviewText @($branchLine, $oldLine) @($outsideBranchRange, '同梱の AsciiDoc をその場で変換')
+    Write-Host 'PASS: actual app entered the main fixture #L1 link, previewed the exact line, saved a pinned SHA and reopened both fixed references.'
 
     # Address inputs and buttons only in this isolated app and its WebView roots.
     function Use-PickerItem([string]$Name) {
