@@ -16,7 +16,7 @@ const cases=[
     {name:'resize-1x1',rows:1,cols:1,resize:true}
 ];
 const initTable='[cols="1,1",options="header"]\n|===\n|  名前 | 値 \n| 左 |右\n|===';
-async function operation(dotnet,managed,trial){
+async function operation(dotnet,managed,trial,insertions){
     globalThis.__editingProbeManaged=managed;
     globalThis.__editingProbeCalls=[];
     const source=trial.resize?'= T\n\n'+initTable+'\n\nNeighbor':'= T\n\nLeftRight\n\nNeighbor';
@@ -24,7 +24,7 @@ async function operation(dotnet,managed,trial){
     const view=await prepareDocument(source,true,true,'',null,units);
     const f=document.createElement('iframe');f.allow='focus-without-user-activation *';
     f.style='width:900px;height:500px';f.sandbox.add('allow-scripts','allow-same-origin');document.body.append(f);
-    const ctrl=mountVisual(f,view.editable(true).html,dotnet,1);
+    const ctrl=mountVisual(f,view.editable(true).html,dotnet,1,insertions);
     try{
         await ctrl.read();ctrl.resume();const d=f.contentDocument;
         await waitFor(d,()=>!d.body.inert);
@@ -68,12 +68,12 @@ const median=values=>{
     return (sorted[Math.floor((sorted.length-1)/2)]+sorted[Math.floor(sorted.length/2)])/2;
 };
 const p95=values=>values.toSorted((a,b)=>a-b)[Math.ceil(values.length*.95)-1];
-export async function measure(dotnet){
+export async function measure(dotnet,insertions){
     const result=[];
     for(const trial of cases){
         const a=[[],[]];let expected;
         for(let i=0;i<34;i++)for(const k of i%2?[1,0]:[0,1]){
-            const v=await operation(dotnet,k===1,trial);
+            const v=await operation(dotnet,k===1,trial,insertions);
             expected??=v.raw;if(v.raw!==expected)throw Error('Changed authored bytes: '+trial.name);
             if(i>=4)a[k].push({domMs:v.domMs,frameMs:v.frameMs,calls:v.calls});
         }

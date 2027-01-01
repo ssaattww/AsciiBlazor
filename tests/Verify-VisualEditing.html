@@ -5,7 +5,7 @@
 import { prepareDocument, verifyVisual as verifyVisualPlan } from './PreviewFixture.js';
 import { visualVerification } from './VisualVerificationFixture.js';
 const verifyVisual=(source,edits,slots)=>verifyVisualPlan(visualVerification(source,edits,slots));
-import { mountVisual } from '../src/AsciiBlazor/wwwroot/js/visual-document.js';
+import { mountVisual } from './InsertionFixture.js';
 try {
     const source = '= Document\r\n\r\n== Section\n\nSame\r\n\r\nSame\n\n*strong*\n\n' +
         '[source]\n----\nSame\n----\n\n|===\n|Same\n|===\n\n[quote]\n____\nInside\n____\n\n' +

@@ -31,20 +31,8 @@
             <button type="button" @onclick="ShowPreviewAsync" disabled="@(busy || (!editing && visual is null))">文書のプレビュー</button>
         </div>
     </div>
-    <div class="menu-group">
-        <button class="menu-title" type="button" disabled="@(busy || confirmOpen)" aria-expanded="false">挿入</button>
-        <div class="menu-dropdown">
-            @foreach (var (key, label) in InsertableElements)
-            {
-                <button type="button" @onclick="() => InsertElementAsync(key)" disabled="@(busy || !syntaxMode || visual is null)">@label</button>
-            }
-            @if (FigureEditor is not null)
-            {
-                <button type="button" @onclick='() => InsertElementAsync("drawing")' disabled="@(busy || !syntaxMode || visual is null)">図を作成</button>
-            }
-            <button type="button" @onclick="BeginQuoteAsync" disabled="@(busy || buffer is null || editing || visual is not null && !syntaxMode || Dirty)">コード引用</button>
-        </div>
-    </div>
+    <InsertMenu Elements="InsertableElements" Disabled="@(busy || confirmOpen)" InsertDisabled="@(busy || !syntaxMode || visual is null)"
+                QuoteDisabled="@(busy || buffer is null || editing || visual is not null && !syntaxMode || Dirty)" Insert="InsertElementAsync" Quote="BeginQuoteAsync" />
     <div class="menu-group">
         <button class="menu-title" type="button" disabled="@(busy || confirmOpen)" aria-expanded="false">設定</button>
         <div class="menu-dropdown"><button type="button" disabled="@busy" @onclick="OpenQuoteSettingsAsync">引用元の設定</button>

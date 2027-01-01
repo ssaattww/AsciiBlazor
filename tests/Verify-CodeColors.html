@@ -2,7 +2,7 @@
 <html lang="ja"><meta charset="utf-8"><title>コードの色と注目行</title>
 <body><output>RUNNING</output><script type="module">
 import {prepareDocument,verifyVisual} from './PreviewFixture.js';
-import {mountVisual} from '../src/AsciiBlazor/wwwroot/js/visual-document.js';
+import {mountVisual} from './InsertionFixture.js';
 const status=document.querySelector('output'), until=async f=>{for(let n=0;n<180;n++){if(f())return;await new Promise(r=>setTimeout(r,10));}throw Error('timeout: '+f);};
 try{
     // Produced by the real .NET host using the installed DLL during QuoteHostChecks.

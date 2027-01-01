@@ -5,7 +5,7 @@
 import {prepareDocument,verifyVisual as verifyVisualPlan} from './PreviewFixture.js';
 import { visualVerification } from './VisualVerificationFixture.js';
 const verifyVisual=(source,edits,slots)=>verifyVisualPlan(visualVerification(source,edits,slots));
-import {mountVisual} from '../src/AsciiBlazor/wwwroot/js/visual-document.js';
+import {mountVisual} from './InsertionFixture.js';
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
 function check(value,msg){if(!value)throw Error(msg);}
 async function until(test,msg){for(let i=0;i<200;i++){if(test())return;await wait(10);}throw Error(msg);}
@@ -317,11 +317,19 @@ try {
         check(panel.hidden&&!panel.open,'separate list after heading inherited first list attributes');
         x.ctrl.close();x.f.remove();
     }
-    for(const kind of ['heading','ulist','olist','code','quote','image','table']){
+    const insertions=[['table','表',null],['image','画像','image::image.png[画像の説明]'],['heading','見出し','== 見出し'],['ulist','箇条書き','* 項目'],['olist','番号付きリスト','. 項目'],['code','コードブロック','[source]\n----\nコード\n----'],['quote','引用','____\n引用文\n____']];
+    for(const route of ['menu','context'])for(const [kind,label,raw] of insertions){
         const x=await fixture('= T\n\n.Caption\nimage::a.svg[Photo]\n\nFollowing');
         const panel=x.d.querySelector('[data-source-panel]');
         x.focus(3);x.input().setSelectionRange(x.input().value.length,x.input().value.length);
-        await x.ctrl.insertElement(kind);
+        if(route==='context'){
+            const calls=x.calls.length;
+            x.key('ContextMenu');
+            const select=x.d.querySelector('select'), options=[...select.querySelectorAll('optgroup option')];
+            check(JSON.stringify(options.map(o=>[o.value,o.textContent]))===JSON.stringify(insertions.map(([k,l])=>['insert:'+k,l+'を挿入'])),'wrong context insertions');
+            check(x.calls.length===calls,'opening context insertion made a host request');
+            select.value='insert:'+kind;select.dispatchEvent(new Event('change'));
+        }else await x.ctrl.insertElement(kind);
         if(kind==='table'){
             await until(()=>x.d.querySelector('fieldset.insert-table'),'insert table options');
             x.d.querySelector('fieldset.insert-table button').click();
@@ -330,7 +338,8 @@ try {
         x.at(3,1).focus();x.key('Enter',{altKey:true});
         check(panel.hidden&&!panel.open,'independent inserted element inherited image caption: '+kind);
         const edits=await x.read();
-        check(edits.length===1&&edits[0].text.startsWith('image::a.svg[Photo]\n\n'),'image or caption changed: '+kind);
+        const expected=raw??'[cols="1,1"]\n|===\n|セル1・1 |セル1・2\n|セル2・1 |セル2・2\n|===';
+        check(edits.length===1&&edits[0].text==='image::a.svg[Photo]\n\n'+expected,'image, caption or inserted source changed: '+kind+' '+JSON.stringify(edits));
         x.key('z',{ctrlKey:true});check(x.at(3,1)===undefined&&!panel.hidden,'Undo lost original image ownership: '+kind);
         x.key('y',{ctrlKey:true});x.at(3,1).focus();x.key('Enter',{altKey:true});
         check(panel.hidden&&!panel.open,'Redo inherited image caption: '+kind);
@@ -338,6 +347,16 @@ try {
         check(panel.open,'original image lost its caption: '+kind);
         x.at(2).focus();x.key('Enter');
         check(x.d.activeElement.value==='.Caption','image caption range incorrect: '+kind);
+        x.ctrl.close();x.f.remove();
+    }
+    {
+        const x=await fixture('LeftRight');
+        x.focus(0);const input=x.input();input.setSelectionRange(4,4);
+        input.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}));
+        await x.ctrl.insertElement('heading');await wait(20);
+        check(x.input()===input && input.value==='LeftRight' && input.selectionStart===4,'composition interrupted by insertion');
+        input.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true}));
+        check((await x.read()).length===0,'composition produced insertion');
         x.ctrl.close();x.f.remove();
     }
     for(const route of ['menu','context']){

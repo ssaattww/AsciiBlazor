@@ -500,7 +500,7 @@ function frameEditor(replaceAppearance) {
         el.addEventListener('drop', e => e.preventDefault());
     }
     window.addEventListener('message', function connect(e) {
-        if (e.source !== parent || e.data !== 'ascii-visual-connect' || !e.ports[0]) return;
+        if (e.source !== parent || e.data?.type !== 'ascii-visual-connect' || !e.ports[0]) return;
         window.removeEventListener('message', connect);
         port = e.ports[0];
         port.onmessage = ({ data, ports }) => {
@@ -530,7 +530,8 @@ export function editableDocument(sourceTree, baseCss, policy, mapping, syntax = 
 }
 
 const mounts = new WeakMap();
-export function mountVisual(frame, html, dotnet, generation, figures = false) {
+export function mountVisual(frame, html, dotnet, generation, insertions) {
+    const figures=insertions.some(item=>item.key==='drawing');
     const existing = mounts.get(frame);
     if (existing?.generation === generation) return existing.controller;
     existing?.controller.close();
@@ -675,8 +676,7 @@ export function mountVisual(frame, html, dotnet, generation, figures = false) {
     function connect(e) {
         if (e.source !== frame.contentWindow || e.data !== 'ascii-visual-ready') return;
         window.removeEventListener('message', connect);
-        frame.contentWindow.postMessage('ascii-visual-connect', '*', [port2]);
-        if(figures)port1.postMessage({type:'enable-figures'});
+        frame.contentWindow.postMessage({type:'ascii-visual-connect',insertions}, '*', [port2]);
     }
     window.addEventListener('message', connect);
     frame.srcdoc = html;
