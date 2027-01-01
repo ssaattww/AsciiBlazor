@@ -55,9 +55,10 @@ public partial class FilePreview
 
     private static async Task<Dictionary<int, ElementMetadata.Range>> MetadataAsync(IJSObjectReference module, string source)
     {
-        var plan = ElementMetadata.Prepare(source);
-        if (plan.Starts.Length == 0) return [];
+        if (!ElementMetadata.MightHaveMetadata(source)) return [];
         var actual = await module.InvokeAsync<ElementMetadata.Node[]>("metadataNodes", source.TrimStart('\uFEFF'), "");
+        var plan = ElementMetadata.Prepare(source, actual);
+        if (plan.Starts.Length == 0) return [];
         var probe = await module.InvokeAsync<ElementMetadata.Node[]>("metadataNodes", plan.Source, plan.Key);
         return ElementMetadata.Resolve(source, plan, actual, probe);
     }

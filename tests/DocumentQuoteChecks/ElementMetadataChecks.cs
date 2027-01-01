@@ -1,0 +1,70 @@
+using AsciiBlazor.Preview;
+
+internal static class ElementMetadataChecks
+{
+    internal static void Run()
+    {
+        // Physical fixtures and body lengths from the bundled Asciidoctor parser.
+        foreach (var (metadata, body, context, count) in new (string, string, string, int)[]
+        {
+            ("[discrete]  ", "== Alpha", "floating_title", 0),
+            ("[.chosen]\t\n// preserve comment\n[custom=\"x\"]  ", "Unique", "paragraph", 1),
+            ("[custom=\"x\"]\n// preserve comment", "Unique", "paragraph", 1),
+            ("[[p-id]]\n  \t\n[.chosen,odd=\"a,b\"]", "Unique", "paragraph", 1),
+            ("[.chosen]\n////\n[.not-an-attribute]\n\n////\n[custom=\"x\"]", "Unique", "paragraph", 1),
+            ("[NOTE]", "First line\n// preserve comment\nSecond line", "admonition", 2),
+            ("[source,java]", "First line\n// code comment\nSecond line", "listing", 3),
+            ("[quote,A]", "First line\nSecond line", "quote", 2),
+            ("[literal]", "First line\nSecond line", "literal", 2),
+            ("[verse,A]", "First line\n// verse text\nSecond line", "verse", 3),
+            ("[sidebar]", "First line\nSecond line", "sidebar", 2),
+            ("[source,java]", "----  \nint x;\n----  ", "listing", 1),
+            ("[NOTE]", "====  \nFirst\nSecond\n====  ", "admonition", 0),
+            ("[cols=\"1,1\"]", "|===  \n|Left|Right\n|===  ", "table", 0),
+        })
+        {
+            const int start = 3;
+            var expected = metadata + "\n" + body;
+            var local = string.Concat(expected.Split('\n').Select((line, i) => (i == 0 ? "" : i % 2 == 1 ? "\r\n" : "\n") + line));
+            var source = "\uFEFF= Title\r\n:station: North\n\n" + local + "\r\n\nNeighbor\r\n";
+            int bodyLine = start + metadata.Count(c => c == '\n') + 1;
+            int end = bodyLine + body.Count(c => c == '\n') + 1;
+            ElementMetadata.Node[] parsed = [new(bodyLine, context, null, count), new(end + 1, "paragraph", null, 1)];
+            var probe = ElementMetadata.Prepare(source, parsed);
+            Require(probe.Starts.SequenceEqual([start]), "Incorrect candidate partition: " + metadata);
+            var location = Array.IndexOf(probe.Map, bodyLine);
+            var resolved = ElementMetadata.Resolve(source, probe, parsed, [new(location, context, start, count)]);
+            Require(resolved.TryGetValue(bodyLine, out var range) && range.Start == start && range.End == end && ElementMetadata.Read(source, range) == expected,
+                "Incorrect physical ownership: " + metadata);
+            var edited = expected + "X";
+            Require(ElementMetadata.Replace(source, range!, edited) == source.Replace(local, local + "X"), "Untouched original bytes changed: " + metadata);
+        }
+
+        const string codeThenMetadata = "[source]\n----\n////\n[.fake]\n----\n\n[custom=\"x\"]\n////\ncomment\n////\nUnique";
+        ElementMetadata.Node[] codeParsed = [new(1, "listing", null, 2), new(10, "paragraph", null, 1)];
+        var codeProbe = ElementMetadata.Prepare(codeThenMetadata, codeParsed);
+        Require(codeProbe.Starts.SequenceEqual([0, 6]), "Code resembling comments or attributes swallowed the next block.");
+        var codeRange = ElementMetadata.Resolve(codeThenMetadata, codeProbe, codeParsed, [new(Array.IndexOf(codeProbe.Map, 10), "paragraph", 6, 1)]);
+        Require(codeRange[10].Start == 6 && codeRange[10].End == 11, "The next owner absorbed the preceding code.");
+
+        const string setting = "[.before]\n:station: North\n[custom=\"x\"]\nUnique";
+        ElementMetadata.Node[] settingParsed = [new(3, "paragraph", null, 1)];
+        var settingProbe = ElementMetadata.Prepare(setting, settingParsed);
+        Require(settingProbe.Starts.SequenceEqual([0, 2]), "Document attribute was treated as local trivia.");
+        var settingRange = ElementMetadata.Resolve(setting, settingProbe, settingParsed, [new(Array.IndexOf(settingProbe.Map, 3), "paragraph", 2, 1)]);
+        Require(settingRange[3].Start == 2, "Document attribute was included in the next local owner.");
+        Require(ElementMetadata.Resolve(setting, settingProbe, settingParsed, [new(Array.IndexOf(settingProbe.Map, 3), "paragraph", 0, 1)]).Count == 0,
+            "Synthetic marker crossed a document attribute boundary.");
+        const string unmatched = "[source,java]\n----  \nint x;\n\nNeighbor";
+        ElementMetadata.Node[] unmatchedParsed = [new(1, "listing", null, 3)];
+        var unmatchedProbe = ElementMetadata.Prepare(unmatched, unmatchedParsed);
+        Require(ElementMetadata.Resolve(unmatched, unmatchedProbe, unmatchedParsed, [new(Array.IndexOf(unmatchedProbe.Map, 1), "listing", 0, 3)]).Count == 0,
+            "An unclosed raw block was assigned a guessed extent.");
+        Console.WriteLine("PASS: parser-owned metadata whitespace, comment trivia, multiline physical extents, opaque code and document-attribute boundaries.");
+    }
+
+    private static void Require(bool value, string reason)
+    {
+        if (!value) throw new InvalidOperationException(reason);
+    }
+}

@@ -19,32 +19,37 @@ internal static class ElementMetadata
             _ => null
         };
     }
-    internal sealed record Probe(string Source, string Key, int[] Map, int[] Starts);
+    internal sealed record Probe(string Source, string Key, int[] Map, int[] Starts, bool[] Trivia);
 
-    internal static Probe Prepare(string source)
+    internal static bool MightHaveMetadata(string source) => Lines(source).Any(IsMetadataLine);
+
+    internal static Probe Prepare(string source, Node[] parsed)
     {
         var lines = Lines(source);
         var key = "ab-owner-" + Guid.NewGuid().ToString("N");
         var text = new List<string>();
         var map = new List<int>();
         var starts = new List<int>();
+        var opaque = OpaqueLines(lines, parsed);
+        var trivia = MetadataTrivia(lines, opaque);
         bool following = false;
         for (int i = 0; i < lines.Length; i++)
         {
             var s = lines[i];
-            bool candidate = IsMetadataLine(s);
+            bool candidate = !opaque[i] && !trivia[i] && IsMetadataLine(s);
             if (candidate && !following)
             {
                 starts.Add(i);
                 text.Add($"[{key}={i}]");
                 map.Add(-1);
             }
-            // Never include a document-level setting, even if it precedes a local attribute.
-            following = candidate || following && s.Length == 0;
+            // The parser carries local attributes across blank lines and comments.
+            // A document setting or another authored block ends the contiguous local range.
+            following = candidate || following && trivia[i];
             text.Add(s);
             map.Add(i);
         }
-        return new(string.Join('\n', text), key, [.. map], [.. starts]);
+        return new(string.Join('\n', text), key, [.. map], [.. starts], trivia);
     }
 
     internal static Dictionary<int, Range> Resolve(string source, Probe probe, Node[] parsed, Node[] marked)
@@ -69,22 +74,25 @@ internal static class ElementMetadata
             if (body <= start || body >= lines.Length) continue;
             var match = byLocation[(body, n.Context)].ToArray();
             if (match.Length != 1) continue;
-            // The synthetic attribute preceding the first line must reach precisely this
-            // original context and body. A setting, comment or conditional is a boundary.
-            if (lines[start..body].Any(s => !(s.Trim().Length == 0 ||
-                IsMetadataLine(s)))) continue;
+            // The synthetic attribute must reach the same original physical block.
+            // Preserve interstitial comments/blank lines, but never absorb document settings or other blocks.
+            if (Enumerable.Range(start, body - start).Any(i => !probe.Trivia[i] && !IsMetadataLine(lines[i]))) continue;
             var end = body + 1;
-            var opener = lines[body];
+            var opener = lines[body].TrimEnd(' ', '\t');
             if (opener.Length >= 4 && (opener.All(c => c == opener[0]) && "-._=*+/".Contains(opener[0]) ||
                 "|!,:".Contains(opener[0]) && opener.AsSpan(1).IndexOfAnyExcept('=') < 0) || opener == "--")
             {
-                int close = Array.IndexOf(lines, opener, body + 1);
+                int close = Array.FindIndex(lines, body + 1, value => value.TrimEnd(' ', '\t') == opener);
                 if (close < 0) continue;
                 end = close + 1;
             }
-            else if (n.Context == "paragraph") end = Math.Min(lines.Length, body + Math.Max(1, match[0].node.Lines));
             else if (n.Context is "ulist" or "olist" or "dlist")
                 end = Math.Min(lines.Length, ends[match[0].index]);
+            else if (match[0].node.Lines > 0)
+            {
+                if (n.Lines != match[0].node.Lines || PhysicalBodyEnd(lines, probe.Trivia, parsed, body, n.Lines) is not int through) continue;
+                end = through;
+            }
             owners.TryAdd(body, new(start, body, end, n.Context, match[0].node.Citation));
         }
         // A nested child can end an enclosing raw region without becoming editable.
@@ -110,14 +118,69 @@ internal static class ElementMetadata
         return owners;
     }
 
+    private static int? PhysicalBodyEnd(string[] lines, bool[] trivia, Node[] parsed, int body, int remaining)
+    {
+        // Non-delimited blocks expose their authored body line count in the parser.
+        // A prose comment may be omitted from that count, so walk physical lines without crossing the next parsed block or a blank line.
+        var limit = parsed.Where(node => node.Line > body).Select(node => node.Line).DefaultIfEmpty(lines.Length).Min();
+        for (int i = body; i < limit && i < lines.Length; i++)
+        {
+            if (string.IsNullOrWhiteSpace(lines[i])) return null;
+            if (!trivia[i] && --remaining == 0) return i + 1;
+        }
+        return null;
+    }
+
     private static bool IsMetadataLine(string s) =>
-        s.StartsWith('[') && s.EndsWith(']') ||
+        s.StartsWith('[') && s.TrimEnd(' ', '\t').EndsWith(']') ||
         s.Length > 1 && s[0] == '.' && s[1] != '.' && !char.IsWhiteSpace(s[1]);
+
+    private static bool[] OpaqueLines(string[] lines, Node[] parsed)
+    {
+        var opaque = new bool[lines.Length];
+        foreach (var node in parsed)
+        {
+            if (node.Context is not ("listing" or "literal" or "pass" or "stem" or "verse" or "table") || node.Line < 0 || node.Line >= lines.Length) continue;
+            var opener = lines[node.Line].TrimEnd(' ', '\t');
+            var end = Math.Min(lines.Length, node.Line + Math.Max(1, node.Lines));
+            if (opener.Length >= 4 && (opener.All(c => c == opener[0]) && "-._+".Contains(opener[0]) ||
+                "|!,:".Contains(opener[0]) && opener.AsSpan(1).IndexOfAnyExcept('=') < 0))
+            {
+                for (int i = node.Line + 1; i < lines.Length; i++)
+                    if (lines[i].TrimEnd(' ', '\t') == opener) { end = i + 1; break; }
+            }
+            // Parser-owned verbatim/table bodies can contain text which merely resembles comment delimiters or attributes.
+            Array.Fill(opaque, true, node.Line, end - node.Line);
+        }
+        return opaque;
+    }
+
+    private static bool[] MetadataTrivia(string[] lines, bool[] opaque)
+    {
+        var trivia = new bool[lines.Length];
+        for (int i = 0; i < lines.Length; i++)
+        {
+            if (opaque[i]) continue;
+            var line = lines[i].TrimEnd(' ', '\t');
+            if (string.IsNullOrWhiteSpace(line)) { trivia[i] = true; continue; }
+            if (!line.StartsWith("//", StringComparison.Ordinal)) continue;
+            if (line.Length < 4 || !line.All(c => c == '/')) { trivia[i] = true; continue; }
+            // Only a complete matching block comment belongs to the interstitial trivia.
+            for (int j = i + 1; j < lines.Length; j++)
+                if (!opaque[j] && lines[j].TrimEnd(' ', '\t') == line)
+                {
+                    Array.Fill(trivia, true, i, j - i + 1);
+                    i = j;
+                    break;
+                }
+        }
+        return trivia;
+    }
 
     private static Node[] NormalizeQuotes(Node[] nodes, string[] lines) => nodes.Select(n =>
         n is { Context: "listing", Line: < 0, Citation: int at } &&
-        at > 0 && at + 1 < lines.Length && lines[at - 1] == "----" &&
-        lines[at].StartsWith("include::", StringComparison.Ordinal) && lines[at + 1] == "----"
+        at > 0 && at + 1 < lines.Length && lines[at - 1].TrimEnd(' ', '\t') == "----" &&
+        lines[at].StartsWith("include::", StringComparison.Ordinal) && lines[at + 1].TrimEnd(' ', '\t') == "----"
             ? n with { Line = at - 1 } : n).ToArray();
 
     internal static string Read(string source, Range r) => string.Join('\n', Lines(source)[r.Start..r.End]);
