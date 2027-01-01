@@ -154,7 +154,7 @@ public partial class FilePreview
             object? value = method switch
             {
                 "import" or "prepareDocument" => this,
-                "quoteTargets" => new QuoteRequest[] {new(FixtureTarget,"lines","1")},
+                "quoteTargets" => new ParsedQuoteRequest[] {new(FixtureTarget,new() {["lines"]="1"})},
                 "codeListings" => Array.Empty<CodeColoring.RenderInput>(),
                 "imageTargets" => Array.Empty<string>(),
                 "metadataNodes" => Array.Empty<ElementMetadata.Node>(),

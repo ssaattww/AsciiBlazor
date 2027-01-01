@@ -1,0 +1,84 @@
+import assert from "node:assert/strict";
+import { mkdir, writeFile, readFile } from "node:fs/promises";
+import { join } from "node:path";
+
+export async function verifyQuoteRanges({page,frame,action,pick,evidence,temp,measure=false}) {
+    const dir=join(temp,"parsed-ranges");
+    await mkdir(dir,{recursive:true});
+    const file=join(dir,"ranges.adoc"), asset=join(dir,"Reading.cs");
+    const code="// tag::first[]\nFIRST-ONLY\n// end::first[]\n// tag::second[]\nSECOND-ONLY\n// end::second[]\nNEVER-SHOW\n";
+    const directive=attrs=>"include::Reading.cs["+attrs+"]";
+    const source="\ufeff= 引用範囲\r\n:custom: 固有属性\r\n\r\n[source,text]\n----\r\n"+directive("lines=2")+ "\n----\r\n\r\nNeighbor {custom}\n";
+    await writeFile(file,source);await writeFile(asset,code);
+    await pick("フォルダを開く",dir);
+    await page.getByRole("button",{name:"ranges.adoc",exact:true}).click();
+    const rendered=frame().locator("pre code").first(), editor=frame().getByRole("textbox",{name:"要素の AsciiDoc 構文"});
+    const shown=async expected=>{
+        await rendered.waitFor();
+        await frame().getByText(expected,{exact:true}).first().waitFor();
+        assert.equal(await rendered.textContent(),expected);
+        assert(!(await frame().locator("body").innerText()).includes("NEVER-SHOW"));
+    };
+    const select=async attrs=>{
+        await rendered.click();
+        await editor.waitFor();
+        // A click on a rendered quote can leave the source field read-only until the caret is chosen.
+        await editor.press("Home");
+        assert.equal(await editor.inputValue(),directive(attrs));
+    };
+    const set=async(before,after,expected)=>{
+        await select(before);
+        const start=performance.now();
+        await editor.fill(directive(after));
+        await editor.press("Escape");
+        await shown(expected);
+        return performance.now()-start;
+    };
+    const missing="［Reading.cs: lines、tag、tags のいずれか一つで引用範囲を指定してください。］";
+    await shown("FIRST-ONLY");
+    await page.screenshot({path:join(evidence,"quote-ranges-original.png")});
+    await set("lines=2","tag=second","SECOND-ONLY");
+    await set("tag=second","tags=first;second","FIRST-ONLY\nSECOND-ONLY");
+    await set("tags=first;second","lines=2,tag=second",missing);
+    await page.screenshot({path:join(evidence,"quote-ranges-conflict.png")});
+    await set("lines=2,tag=second","",missing);
+    await set("","lines=","［Reading.cs: 行範囲  を表示できません（全7行）。］");
+    await set("lines=","tag=first","FIRST-ONLY");
+    await select("tag=first");
+    await editor.press("Control+z");
+    await editor.press("Escape");
+    await shown("［Reading.cs: 行範囲  を表示できません（全7行）。］");
+    await select("lines=");
+    await editor.press("Control+y");
+    await editor.press("Escape");
+    await shown("FIRST-ONLY");
+    await page.screenshot({path:join(evidence,"quote-ranges-undo-redo.png")});
+    if(measure) {
+        const times=[];
+        for(let i=0;i<34;i++){
+            const before=i%2?"tag=second":"tag=first";
+            const after=i%2?"tag=first":"tag=second";
+            const duration=await set(before,after,i%2?"FIRST-ONLY":"SECOND-ONLY");
+            if(i>=4)times.push(duration);
+        }
+        console.log("QUOTE_RANGE_TIMES "+JSON.stringify(times));
+    }
+    assert.equal(await readFile(file,"utf8"),source);
+    const [saved]=await Promise.all([page.waitForEvent("download"),action("ファイル","編集した文書のコピーをダウンロード")]);
+    const savedPath=join(dir,"saved.adoc");await saved.saveAs(savedPath);
+    const accept=page.getByRole("button",{name:"コピーを取得できたことを確認",exact:true});
+    await accept.click();
+    assert.equal(await readFile(savedPath,"utf8"),source.replace("lines=2","tag=first"));
+    await action("ファイル","文書を閉じる");
+    await pick("フォルダを開く",dir);
+    await page.getByRole("button",{name:"saved.adoc",exact:true}).click();
+    await shown("FIRST-ONLY");
+    const [html]=await Promise.all([page.waitForEvent("download"),action("ファイル","HTML をダウンロード")]);
+    const htmlPath=join(evidence,"quote-ranges-reopened.html");await html.saveAs(htmlPath);
+    const body=await readFile(htmlPath,"utf8");
+    assert(body.includes("FIRST-ONLY")&&body.includes("Neighbor 固有属性")&&!body.includes("SECOND-ONLY")&&!body.includes("NEVER-SHOW"));
+    assert.equal(await readFile(asset,"utf8"),code);
+    await page.screenshot({path:join(evidence,"quote-ranges-reopened.png")});
+    await action("ファイル","文書を閉じる");
+    console.log("PASS: actual browser quote line/tag/tags, conflict/missing/empty, Undo/Redo, byte-exact copy/reopen, HTML and source unchanged.");
+}

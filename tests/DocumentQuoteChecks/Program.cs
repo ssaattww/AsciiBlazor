@@ -51,6 +51,36 @@ foreach (var (doc, target, selector, value, expected) in cases)
 }
 Console.WriteLine($"PASS: {cases.Length} document-relative quote and diagnostic cases.");
 
+// Preserve the converter boundary distinction between absence and explicitly empty/null.
+// Resolve through the same file-reading path used by initial and live previews.
+var parsedRanges = new (string Attributes, string Expected)[]
+{
+    ("""{"lines":"2..3"}""", string.Join("\n", lines[1..3])),
+    ("""{"tag":"example"}""", "// SINGLE-TAG-VISIBLE"),
+    ("""{"tags":"second;first"}""", "// FIRST-TAG-VISIBLE\n// SECOND-TAG-VISIBLE"),
+    ("""{"lines":"1","tag":"example"}""", "lines、tag、tags のいずれか一つで引用範囲を指定してください。"),
+    ("""{"tag":"example","tags":""}""", "lines、tag、tags のいずれか一つで引用範囲を指定してください。"),
+    ("{}", "lines、tag、tags のいずれか一つで引用範囲を指定してください。"),
+    ("""{"lines":""}""", "行範囲  を表示できません（全26行）。"),
+    ("""{"lines":null}""", "行範囲  を表示できません（全26行）。"),
+    ("""{"tags":""}""", "タグ名を指定してください。"),
+    ("""{"tag":null}""", "タグ名を指定してください。")
+};
+foreach (var (attributes, expected) in parsedRanges)
+{
+    var parsed = System.Text.Json.JsonSerializer.Deserialize<ParsedQuoteRequest>(
+        "{\"target\":\"../src/Example.cs\",\"attributes\":" + attributes + "}",
+        System.Text.Json.JsonSerializerOptions.Web)!;
+    var reader = new DocumentQuotes(Path.Combine(fixtures, "a/docs/sample.adoc"));
+    var quote = await reader.ReadPreviewAsync(parsed.ToQuoteRequest());
+    var rejected = expected.EndsWith("。", StringComparison.Ordinal);
+    if (quote.Text != (rejected ? $"［{src}: {expected}］" : expected) || quote.Succeeded == rejected)
+        throw new InvalidOperationException($"Parsed range {attributes}: {quote.Text}");
+    if (expected.StartsWith("lines、", StringComparison.Ordinal) && reader.Remaining != DocumentQuotes.DocumentLimit)
+        throw new InvalidOperationException("An ambiguous citation consumed the reading budget.");
+}
+Console.WriteLine($"PASS: {parsedRanges.Length} parsed selection cases, no quota consumption for ambiguous/missing range.");
+
 var root = Path.GetPathRoot(fixtures)!;
 var immediatelyBelowRoot = Path.Combine(root, "docs");
 if (!DocumentQuotes.IsWithinQuoteScope(immediatelyBelowRoot, ["..", "src", "Example.cs"]))
