@@ -226,6 +226,13 @@ try {
     await page.keyboard.press("Tab");await keyFocus("文書の表示設定");
     const appearanceBounds=await page.getByRole("button",{name:"文書の表示設定",exact:true}).boundingBox();
     assert(appearanceBounds.x>=0 && appearanceBounds.x+appearanceBounds.width<=440);
+    await page.keyboard.press("Enter");
+    await page.getByRole("textbox",{name:"既定の CSS"}).waitFor();
+    await page.getByRole("button",{name:"パネルを閉じる",exact:true}).click();
+    await page.getByRole("textbox",{name:"既定の CSS"}).waitFor({state:"hidden"});
+    await page.getByRole("button",{name:"設定",exact:true}).click();
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Tab");await keyFocus("文書の表示設定");
     await page.keyboard.press("Tab");await keyFocus("ヘルプ");
     assert.equal(await page.getByRole("button",{name:"引用元の設定",exact:true}).isVisible(),false);
     await page.keyboard.press("Space");

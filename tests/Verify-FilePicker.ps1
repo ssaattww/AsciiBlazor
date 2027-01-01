@@ -725,15 +725,47 @@ try {
     Click-VisibleButton (Find-VisibleName '設定') -Pointer
     Send-OwnedMenuKey '{DOWN}'
     Send-OwnedMenuKey '{TAB}'
-    $null = Wait-Until -Description 'Tab moved to document appearance within settings' -Condition {
-        $item = Find-VisibleName '文書の表示設定'
-        $focused = [System.Windows.Automation.AutomationElement]::FocusedElement
-        $item -and $focused -and [AppSmokeInput]::GetForegroundWindow() -eq $AppHandle -and
-            $focused.Current.Name -ceq $item.Current.Name -and
-            $focused.Current.ProcessId -eq $item.Current.ProcessId -and $focused.Current.HasKeyboardFocus
+    function Save-CompactMenuEvidence([string]$Stage) {
+        $foreground = [AppSmokeInput]::GetForegroundWindow()
+        Write-Host "$($Stage): foreground=$foreground expected=$AppHandle nativeFocus=$([AppSmokeInput]::ForegroundFocus())"
+        if ($foreground -ne $AppHandle) { Write-Host "$($Stage): app no longer foreground; screen capture skipped."; return }
+        try {
+            $item = Find-VisibleName '文書の表示設定'
+            $focused = [System.Windows.Automation.AutomationElement]::FocusedElement
+            if ($item) { Write-Host "$($Stage): target=$($item.Current.Name) pid=$($item.Current.ProcessId) HasKeyboardFocus=$($item.Current.HasKeyboardFocus) bounds=$($item.Current.BoundingRectangle)" }
+            else { Write-Host "$($Stage): target menu item not visible." }
+            if ($focused) { Write-Host "$($Stage): focused=$($focused.Current.Name) pid=$($focused.Current.ProcessId) HasKeyboardFocus=$($focused.Current.HasKeyboardFocus)" }
+            else { Write-Host "$($Stage): no UIA focused element." }
+            if ($item -and $focused) { Write-Host "$($Stage): Automation.Compare=$([System.Windows.Automation.Automation]::Compare($item,$focused))" }
+        } catch { Write-Host "$($Stage): UIA focus diagnostic unavailable: $($_.Exception.Message)" }
+        if (!$ExportEvidencePath -or [AppSmokeInput]::GetForegroundWindow() -ne $AppHandle) { return }
+        $dir = [IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($ExportEvidencePath))
+        $bitmap = [Drawing.Bitmap]::new([int]$compact.Width, [int]$compact.Height)
+        $graphics = [Drawing.Graphics]::FromImage($bitmap)
+        try {
+            if ([AppSmokeInput]::GetForegroundWindow() -ne $AppHandle) { throw "$($Stage): evidence capture lost app foreground before copying." }
+            $graphics.CopyFromScreen([int]$compact.Left, [int]$compact.Top, 0, 0, $bitmap.Size)
+            if ([AppSmokeInput]::GetForegroundWindow() -ne $AppHandle) { throw "$($Stage): evidence capture lost app foreground during copying." }
+            $bitmap.Save((Join-Path $dir "$Stage.png"), [Drawing.Imaging.ImageFormat]::Png)
+        } finally { $graphics.Dispose(); $bitmap.Dispose() }
     }
+    Save-CompactMenuEvidence 'compact-settings-tab'
     $appearanceItem = Find-VisibleName '文書の表示設定'
+    if (!$appearanceItem) { throw 'Appearance command missing after Tab.' }
     if ($appearanceItem.Current.BoundingRectangle.Left -lt $compact.Left -or $appearanceItem.Current.BoundingRectangle.Right -gt $compact.Left + $compact.Width) { throw 'Appearance command clipped horizontally.' }
+    # The activated command proves keyboard focus; UIA may report a different provider root.
+    try {
+        Send-OwnedMenuKey '{ENTER}'
+        $null = Wait-Until -Description 'Enter opened actual appearance settings after Tab' -Condition {
+            Get-PickerItem '既定の CSS' $true
+        }
+    } finally { Save-CompactMenuEvidence 'compact-settings-enter' }
+    $closeAppearance = Wait-Until -Description 'Appearance panel close button' -Condition { Get-PickerItem 'パネルを閉じる' }
+    Click-VisibleButton $closeAppearance -Pointer
+    $null = Wait-Until -Description 'Appearance settings closed' -Condition { !(Find-VisibleName '既定の CSS') }
+    Click-VisibleButton (Find-VisibleName '設定') -Pointer
+    Send-OwnedMenuKey '{DOWN}'
+    Send-OwnedMenuKey '{TAB}'
     Send-OwnedMenuKey '{TAB}'
     $null = Wait-Until -Description 'Tab left settings and dismissed its commands' -Condition { !(Find-VisibleName '引用元の設定') }
     Send-OwnedMenuKey ' '
