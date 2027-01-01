@@ -25,7 +25,8 @@ internal sealed class DiagramSurface : ILocalDiagramSurface
         dialog.Resources["ContentDialogMaxHeight"] = Math.Max(400, root.Size.Height - 30);
         string? result = null;
         Exception? failure = null;
-        bool closed = false;
+        bool closed = false, coreReady = false, filterRegistered = false, editorReady = false, policyServed = false, editorResourceObserved = false;
+        var navigation = "未完了";
         dialog.Opened += async (_, _) =>
         {
             try
@@ -33,6 +34,7 @@ internal sealed class DiagramSurface : ILocalDiagramSurface
                 await view.EnsureCoreWebView2Async();
                 if (closed) return;
                 var core = view.CoreWebView2;
+                coreReady = true;
                 core.Settings.AreDevToolsEnabled = false;
                 core.Settings.AreDefaultContextMenusEnabled = false;
                 core.Settings.AreHostObjectsAllowed = false;
@@ -40,7 +42,8 @@ internal sealed class DiagramSurface : ILocalDiagramSurface
                 core.SetVirtualHostNameToFolderMapping(Host, bridgeDirectory, CoreWebView2HostResourceAccessKind.Deny);
                 core.SetVirtualHostNameToFolderMapping(Editor, editorDirectory, CoreWebView2HostResourceAccessKind.DenyCors);
                 core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All, CoreWebView2WebResourceRequestSourceKinds.All);
-                bool policyServed = false, editorResourceObserved = false;
+                filterRegistered = true;
+                core.NavigationCompleted += (_, e) => navigation = e.IsSuccess ? "成功" : e.WebErrorStatus.ToString();
                 var policy = File.ReadAllText(Path.Combine(bridgeDirectory, "editor.csp")).Trim();
                 core.WebResourceRequested += (_, request) =>
                 {
@@ -79,6 +82,7 @@ internal sealed class DiagramSurface : ILocalDiagramSurface
                         switch (doc.RootElement.GetProperty("event").GetString())
                         {
                             case "ready":
+                                editorReady = true;
                                 // Verify the separate-origin iframe is actually covered before sending document data.
                                 if (!policyServed || !editorResourceObserved)
                                     throw new InvalidDataException("ローカルエディターの通信制限を確認できません。");
@@ -97,7 +101,12 @@ internal sealed class DiagramSurface : ILocalDiagramSurface
         };
         try { await dialog.ShowAsync(); }
         finally { closed = true; view.Close(); }
-        if (failure is not null) throw new InvalidOperationException("ローカルの作図エディターを開けませんでした。", failure);
+        if (failure is not null)
+        {
+            static string State(bool value) => value ? "確認済み" : "未確認";
+            throw new InvalidDataException(
+                $"ローカルの作図エディターを安全に開けませんでした（例外: {failure.GetType().Name}、画面: {State(coreReady)}、監視登録: {State(filterRegistered)}、ナビゲーション: {navigation}、編集画面: {State(editorReady)}、CSP: {State(policyServed)}、資源: {State(editorResourceObserved)}）。");
+        }
         return result;
     }
 }
