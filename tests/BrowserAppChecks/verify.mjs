@@ -40,6 +40,25 @@ try {
         await chooser.setFiles(file);
     };
     const frame = () => page.frameLocator("iframe");
+    const cancelDeparture=async(action)=>{
+        const waiting = page.waitForEvent("dialog",{timeout:10000});
+        const operation = action();
+        const dialog = await waiting;
+        assert.equal(dialog.type(),"beforeunload");
+        await dialog.dismiss();
+        await operation;
+        assert(!page.isClosed());
+    };
+    const cancelReload=()=>cancelDeparture(()=>page.reload({timeout:2000}).catch(()=>null));
+    const reloadWithoutPrompt=async()=>{
+        const dialogs=[];
+        const watch=d=>{dialogs.push(d.type());return d.accept();};
+        page.on("dialog",watch);
+        await page.reload();
+        await page.getByRole("button",{name:"ファイル",exact:true}).waitFor();
+        page.off("dialog",watch);
+        assert.deepEqual(dialogs,[]);
+    };
     const catalog = fileURLToPath(new URL("../../samples/element-catalog/",import.meta.url));
     const selected = join(temp,"catalog");
     await cp(catalog,selected,{recursive:true});
@@ -73,6 +92,9 @@ try {
     assert.equal(await editor.inputValue(),"最初の本文");
     await page.keyboard.press("Control+y");
     assert.equal(await editor.inputValue(),"最初の本文追記");
+    await page.locator(".document-name").filter({hasText:"*"}).waitFor();
+    await cancelReload();
+    assert.equal(await editor.inputValue(),"最初の本文追記");
     await page.keyboard.press("Escape");
     await frame().getByText("最初の本文追記",{exact:true}).first().waitFor();
     const dl=async(label,file)=>{
@@ -82,6 +104,17 @@ try {
     };
     const copy=join(temp,"copy.adoc");
     await dl("編集した文書のコピーをダウンロード",copy);
+    const confirmCopy=()=>page.getByRole("button",{name:"コピーを取得できたことを確認",exact:true});
+    await confirmCopy().waitFor();
+    await cancelReload();
+    await frame().getByText("最初の本文追記",{exact:true}).first().waitFor();
+    const retry=join(temp,"retry.adoc");
+    await dl("編集した文書のコピーをダウンロード",retry);
+    assert.deepEqual(await readFile(copy),await readFile(retry));
+    await confirmCopy().click();
+    await confirmCopy().waitFor({state:"hidden"});
+    assert(!(await page.locator(".document-name").innerText()).endsWith("*"));
+    await reloadWithoutPrompt();
     assert.deepEqual(await readFile(source),original);
     assert.deepEqual(await readFile(copy),Buffer.from(original.toString("utf8").replace("最初の本文","最初の本文追記")));
     await pick("文書を開く",copy);
@@ -90,6 +123,22 @@ try {
     await dl("HTML をダウンロード",exported);
     assert.match(await readFile(exported,"utf8"),/最初の本文追記/);
     await page.screenshot({path:join(evidence,"reopened.png")});
+    const metadata = join(temp,"metadata.adoc");
+    await writeFile(metadata,"= 属性の確認\n\n[discrete]\n== 対象の見出し\n");
+    await pick("文書を開く",metadata);
+    await frame().getByRole("heading",{name:"対象の見出し"}).click();
+    const meta=page.getByRole("textbox",{name:"属性を含む要素の AsciiDoc 構文"});
+    await meta.waitFor();
+    const metaChanged=(await meta.inputValue()).replace("対象の見出し","変更中の見出し");
+    await meta.fill(metaChanged);
+    await page.locator(".document-name").filter({hasText:"*"}).waitFor();
+    await cancelReload();
+    assert.equal(await meta.inputValue(),metaChanged);
+    await meta.press("Escape");
+    await frame().getByRole("heading",{name:"変更中の見出し"}).waitFor();
+    page.once("dialog",d=>d.accept());
+    await action("ファイル","文書を閉じる");
+    await page.getByRole("status").filter({hasText:"文書を閉じました"}).waitFor();
     const fixtures = join(temp,"同名の資料");
     for (const [sub, value] of [["東","EAST-ONLY"],["西","WEST-ONLY"]]) {
         const location = join(fixtures,sub);
@@ -118,8 +167,15 @@ try {
     await cancelChoice("文書を開く");
     await cancelChoice("フォルダを開く");
     await action("表示","ソース表示");
-    const raw = page.getByRole("textbox",{name:"AsciiDoc ソース"});
+    let raw = page.getByRole("textbox",{name:"AsciiDoc ソース"});
     await raw.fill((await raw.inputValue())+"\n閉じる前の変更");
+    await cancelReload();
+    assert((await raw.inputValue()).endsWith("閉じる前の変更"));
+    // Playwright page.close can destroy its context directly. Request a browser tab close instead.
+    const cdp=await page.context().newCDPSession(page);
+    await cancelDeparture(()=>cdp.send("Page.close"));
+    await cdp.detach();
+    assert((await raw.inputValue()).endsWith("閉じる前の変更"));
     const closeDirty=async(accept)=>{
         page.once("dialog", dialog=>accept?dialog.accept():dialog.dismiss());
         await action("ファイル","文書を閉じる");
@@ -129,16 +185,56 @@ try {
     await closeDirty(true);
     await page.getByRole("status").filter({hasText:"文書を閉じました"}).waitFor();
     assert.equal(await page.locator("iframe,textarea").count(),0);
+    await reloadWithoutPrompt();
+    console.log("PASS: standard beforeunload guards unsaved direct/metadata/source edits and unconfirmed copies; confirmed copy/discard bypass it");
     console.log("PASS: cancel file/folder selection preserves the document, rejecting close preserves unsaved source, accepting closes it");
     await action("設定","引用元の設定");
     await page.getByRole("status").filter({hasText:"設定を提供する引用プラグインがありません"}).waitFor();
     assert.equal(await page.locator('input[type=password]').count(),0);
     assert.equal(await page.evaluate(()=>localStorage.length + sessionStorage.length),0);
     console.log("PASS: browser host exposes no credential field or persisted browser secrets");
+    const blocked=await browser.newContext({acceptDownloads:false});
+    page=await blocked.newPage();
+    page.on("pageerror",e=>errors.push(e.message));
+    page.on("request",req=>{if (/^https?:/.test(req.url())&&!req.url().startsWith(origin+"/"))external.push(req.url());});
+    await page.goto(origin+"/app/");
+    await pick("文書を開く",source);
+    await frame().getByText("最初の本文",{exact:true}).waitFor();
+    await action("表示","ソース表示");
+    raw = page.getByRole("textbox",{name:"AsciiDoc ソース"});
+    await raw.fill((await raw.inputValue())+"\nダウンロード失敗時の変更");
+    for(let i=0;i<2;i++){
+        const [download]=await Promise.all([page.waitForEvent("download"),action("ファイル","編集した文書のコピーをダウンロード")]);
+        assert(await download.failure(),"download should be rejected by this browser context");
+        await confirmCopy().waitFor();
+        assert((await raw.inputValue()).endsWith("ダウンロード失敗時の変更"));
+        assert((await page.locator(".document-name").innerText()).endsWith("*"));
+    }
+    await page.screenshot({path:join(evidence,"download-retry.png")});
+    await action("ファイル","文書を開く");
+    const openWarning=page.getByRole("region",{name:"未保存の変更"});
+    await openWarning.waitFor();
+    const [blockedOpen]=await Promise.all([page.waitForEvent("download"),page.getByRole("button",{name:"コピーをダウンロードして開く",exact:true}).click()]);
+    assert(await blockedOpen.failure());
+    await openWarning.waitFor();
+    assert((await raw.inputValue()).endsWith("ダウンロード失敗時の変更"));
+    await page.getByRole("button",{name:"開くのを取り消す",exact:true}).click();
+    await raw.fill((await raw.inputValue())+"、追加修正");
+    await confirmCopy().waitFor({state:"hidden"});
+    await closeDirty(false);
+    assert((await raw.inputValue()).endsWith("ダウンロード失敗時の変更、追加修正"));
+    await cancelReload();
+    assert((await raw.inputValue()).endsWith("ダウンロード失敗時の変更、追加修正"));
+    await page.screenshot({path:join(evidence,"download-blocked.png")});
+    await closeDirty(true);
+    await page.getByRole("status").filter({hasText:"文書を閉じました"}).waitFor();
+    await reloadWithoutPrompt();
+    assert.deepEqual(await readFile(source),original);
+    console.log("PASS: rejected downloads remain retryable, changed content invalidates old receipt, close/reload cancellation retains edits and original");
     assert.deepEqual(errors,[]);
     assert.deepEqual(external,[]);
     console.log("PASS: direct edit, Undo/Redo, byte-exact copy with BOM/CRLF, unchanged original, reopen and independent HTML download");
 } catch (err) {
-    if (page) { console.error((await page.locator("body").innerText()).slice(-1200)); await page.screenshot({path:join(evidence,"failure.png")}); }
+    if (page && !page.isClosed()) { console.error((await page.locator("body").innerText()).slice(-1200)); await page.screenshot({path:join(evidence,"failure.png")}); }
     throw err;
 } finally { await browser?.close(); server.close(); await rm(temp,{recursive:true,force:true}); }

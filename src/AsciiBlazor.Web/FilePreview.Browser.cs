@@ -42,10 +42,29 @@ public partial class FilePreview
         return directory ? Path.Combine(root, top!) : first;
     }
 
+    private (DocumentEditBuffer Document, string Source)? downloadedCopy;
+    private bool BrowserCopyReady => downloadedCopy is { } copy && ReferenceEquals(copy.Document, buffer) &&
+        copy.Source == copy.Document.Current && metadataEdit is null && !visualDirty && Dirty;
+
     private async Task PersistDocumentAsync(DocumentEditBuffer document, string documentPath)
     {
-        await DownloadAsync(Path.GetFileName(documentPath), document.Current, "text/plain;charset=utf-8");
-        buffer = new DocumentEditBuffer(document.Current);
+        var source = document.Current;
+        await DownloadAsync(Path.GetFileName(documentPath), source, "text/plain;charset=utf-8");
+        downloadedCopy = (document, source);
+    }
+
+    private async Task ConfirmBrowserCopyAsync()
+    {
+        if (busy || !BrowserCopyReady || downloadedCopy is not { } copy || !await ReadVisualAsync()) return;
+        if (ReferenceEquals(copy.Document, buffer) && copy.Source == copy.Document.Current)
+        {
+            buffer = new(copy.Source);
+            downloadedCopy = null;
+            CloseGuard.IsDirty = false;
+            notice = "編集した文書のコピーを取得済みとして確認しました。";
+            if (confirmOpen) { await OpenConfirmedAsync(false); return; }
+        }
+        await ResumeVisualAsync();
     }
 
     private async Task DownloadAsync(string name, string content, string type)
@@ -64,6 +83,7 @@ public partial class FilePreview
         { await ResumeVisualAsync(); return; }
         await LeaveVisualAsync();
         (buffer, preview, folder, path, standaloneImage, openedEntry, notice) = (null, null, null, "", null, null, "文書を閉じました。");
+        downloadedCopy = null;
         CloseGuard.IsDirty = editing = false;
         documentGeneration++;
         ResetPanel();
@@ -72,6 +92,7 @@ public partial class FilePreview
 
     private async Task ReleaseUnusedSelectionsAsync()
     {
+        if (downloadedCopy is { } copy && !ReferenceEquals(copy.Document, buffer)) downloadedCopy = null;
         foreach (var (root, selected) in selections.ToArray())
         {
             if (path.StartsWith(root + "/", StringComparison.Ordinal) || folder?.Root.StartsWith(root + "/", StringComparison.Ordinal) == true) continue;

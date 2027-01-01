@@ -112,6 +112,10 @@
         <pre aria-label="保存するコード">@draft.Excerpt</pre>
         <button type="button" @onclick="SaveQuoteAsync" disabled="@busy">文書末尾に引用を保存</button>
     }
+    @if (OperatingSystem.IsBrowser() && BrowserCopyReady)
+    {
+        <button type="button" disabled="@busy" @onclick="ConfirmBrowserCopyAsync">コピーを取得できたことを確認</button>
+    }
     @if (confirmOpen)
     {
         <section aria-label="未保存の変更">
@@ -378,10 +382,10 @@ else if (preview is not null)
             await LeaveVisualAsync();
             (preview, quoteCount, requiresExportWarning) = (rendered.Html, rendered.Count, rendered.RequiresWarning);
             if (live) StartLive(rendered.Visual!, buffer.Current);
-            CloseGuard.IsDirty = false;
-            notice = OperatingSystem.IsBrowser() ? "編集した文書のコピーのダウンロードを開始しました。" : "文書を保存しました。";
+            CloseGuard.IsDirty = buffer.IsDirty;
+            notice = OperatingSystem.IsBrowser() ? "コピーのダウンロードを開始しました。" : "文書を保存しました。";
             documentGeneration++;
-            return true;
+            return !buffer.IsDirty;
         }
         catch (InvalidDataException ex) { notice = ex.Message; }
         catch (Exception) { notice = "文書を保存できませんでした。編集内容を保持しています。"; }

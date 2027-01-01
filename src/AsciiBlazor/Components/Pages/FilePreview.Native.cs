@@ -19,4 +19,6 @@ public partial class FilePreview
     private static Task DownloadHtmlAsync(string documentPath, string html) => throw new PlatformNotSupportedException();
     private static Task CloseBrowserDocumentAsync() => throw new PlatformNotSupportedException();
     private static Task ReleaseUnusedSelectionsAsync() => Task.CompletedTask;
+    private static bool BrowserCopyReady => false;
+    private static Task ConfirmBrowserCopyAsync() => throw new PlatformNotSupportedException();
 }
