@@ -496,7 +496,7 @@ export function mountVisual(frame, html, dotnet, generation) {
     if (existing?.generation === generation) return existing.controller;
     existing?.controller.close();
     const { port1, port2 } = new MessageChannel();
-    let latestQuoteRevision=0,latestDiagramRevision=0;
+    let latestQuoteRevision=0,latestDiagramRevision=0,latestBoundary=0;
     const ready = new Promise((resolve) => {
         port1.onmessage = e => {
             if (e.data?.type === 'color-code') {
@@ -541,6 +541,25 @@ export function mountVisual(frame, html, dotnet, generation) {
                     if(revision===latestDiagramRevision)port1.postMessage({type:'diagram-images',revision,drawn:drawn??[]});
                 }).catch(()=>{if(revision===latestDiagramRevision)port1.postMessage({type:'diagram-images',revision,drawn:[]});});
                 return;
+            }
+            if(e.data?.type==='formatted-boundary'){
+                const {id,raw,axis,at,head,signature,context}=e.data;
+                latestBoundary=id;
+                (async()=>{
+                    const spans=signature.map(row=>row.cells.map(c=>[c.colSpan,c.rowSpan]));
+                    const edit=await dotnet.invokeMethodAsync('InsertFormattedTable',generation,raw,spans,axis,at,head);
+                    if(!edit||latestBoundary!==id)return null;
+                    const expected=structuredClone(signature);
+                    const blank=tag=>({tag,colSpan:1,rowSpan:1,text:'',shape:''});
+                    if(axis==='row')expected.splice(at,0,{section:'TBODY',cells:Array.from({length:edit.width},()=>blank('TD'))});
+                    else expected.forEach((row,i)=>row.cells.splice(edit.physical[i],0,blank(row.cells[0].tag)));
+                    // Verify before offering +. The same signature is checked again at save in the complete document.
+                    const {prepareDocument,tableMatches}=await import('./file-preview.js');
+                    const plan=await prepareDocument(edit.raw,false,false,'',context);
+                    const doc=new DOMParser().parseFromString(await plan.render([],[],true),'text/html');
+                    return tableMatches(doc,expected)?{edit,expected}:null;
+                })().then(result=>{if(latestBoundary===id)port1.postMessage({type:'formatted-boundary',id,...result});},
+                    ()=>port1.postMessage({type:'formatted-boundary',id}));return;
             }
             if (e.data?.type === 'render-block') {
                 const {id,revision,raw}=e.data;

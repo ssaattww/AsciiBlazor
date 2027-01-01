@@ -1572,6 +1572,27 @@ try {
     $null=Get-GridCell 'RightX'
     Write-Host 'PASS: native table boundary +, empty-column save/reopen, direct cell input, outside and inside hover, direct local source and exact bytes.'
 
+    # Real pointer and complete-file check for non-PSV and rich cells.
+    $formatCases=@(
+        @{ Name='tsv'; Body="[cols=`"1,1`",format=tsv,options=header]`n|===`nName`tValue`nLeft`tRight`n|==="; Before="Left`tRight"; After="Left`t`"`"`tRight" },
+        @{ Name='dsv'; Body="[format=dsv,separator=`";`"]`n|===`nName;Value`nLeft;Right`n|==="; Before='Left;Right'; After='Left;;Right' },
+        @{ Name='rich'; Body="[%header,cols=`"1,1`"]`n|===`n|Name |Value`n|Left a|`n* Right`n|==="; Before='|Left a|'; After='|Left | a|' }
+    )
+    foreach($case in $formatCases){
+        $gridPath=Join-Path $fixtures.FullName ("format-"+$case.Name+".adoc")
+        $source="= Formats`r`n`r`n"+$case.Body+"`n`nNeighbor`r`n"
+        [IO.File]::WriteAllText($gridPath,$source,$withBom)
+        Use-FilePicker $gridPath
+        Invoke-GridBoundary 'Left' 'Right' '2 列目に空列を挿入'
+        $null=Get-GridCell '空のセル (2 行 2 列)'
+        $want=$source.Replace($case.Before,$case.After).Replace('cols="1,1"','cols="1,1,1"').Replace("Name`tValue","Name`t`"`"`tValue").Replace('Name;Value','Name;;Value').Replace('|Name |Value','|Name | |Value')
+        Open-MenuCommand 'ファイル' '文書を保存'
+        Assert-GridBytes $want
+        Use-FilePicker $gridPath
+        $null=Get-GridCell '空のセル (2 行 2 列)'
+    }
+    Write-Host 'PASS: TSV, DSV and rich table native boundary insert, save and reopen.'
+
     # Open only the second of two identical code blocks' source attributes.
     $attributeFile=Join-Path $fixtures.FullName 'context-attributes.adoc'
     $attributeOriginal="= Note`r`n`r`nBefore`n`n[source,csharp]`n----`r`nvar a = 6;`n----`r`n`r`n[source,csharp]`n----`nvar a = 6;`r`n----"

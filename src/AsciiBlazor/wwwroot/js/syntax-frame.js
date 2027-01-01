@@ -332,22 +332,49 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
         sel.addEventListener('blur',()=>queueMicrotask(()=>{if(helper===sel){off();finishUnfocused();}}));
     }
 
-    let boundary;
-    function clearBoundary(){boundary?.button.remove();boundary=null;}
+    let boundary, formatRequest, formatId=0;
+    function clearBoundary(){
+        boundary?.button.remove();boundary=null;
+        if(formatRequest?.hint)formatRequest.cell.removeAttribute('title');
+        formatRequest=null;
+    }
     function tableChange(b,table,axis,index,remove){
         const grid=tableGrid(b.raw,table),next=grid?.change(axis,index,remove);
         if(next==null)return;
-        finish(active?.block===b);off();clearBoundary();
-        const old=snapshot(b.group);
+        finish(active?.block===b);
         const expected=structuredClone(b.tableExpected??tableSignature(table));
         const blank=tag=>({tag,colSpan:1,rowSpan:1,text:'',shape:''});
         if(axis==='row')expected.splice(index,Number(remove),...(remove?[]:[{section:'TBODY',cells:Array(grid.cols).fill(null).map(()=>blank('TD'))}]));
         else for(const row of expected)row.cells.splice(index,Number(remove),...(remove?[]:[blank(row.cells[0].tag)]));
+        applyTableChange(b,next,expected);
+    }
+    function applyTableChange(b,next,expected){
+        finish(active?.block===b);off();clearBoundary();
+        const old=snapshot(b.group);
         b.tableExpected=expected;
         if(b.lineMap)b.lineMap=next.lineMap.map(i=>i<0?-1:b.lineMap[i]);
         b.raw=next.raw;
         record(b.group,old,snapshot(b.group),b.group.blocks.indexOf(b),0);
         paint(b);dirty();b.el.focus({preventScroll:true});
+    }
+    // A DOM cellIndex counts elements, not visual columns. Rows can start under a rowspan.
+    const columnCache=new WeakMap();
+    function logicalColumn(table,cell){
+        if(columnCache.has(table))return columnCache.get(table)?.get(cell)??cell.cellIndex;
+        if(!table.querySelector('[colspan]:not([colspan="1"]),[rowspan]:not([rowspan="1"])')){
+            columnCache.set(table,null);return cell.cellIndex;
+        }
+        const positions=new WeakMap(),until=[];
+        columnCache.set(table,positions);
+        for(const row of table.rows){
+            let col=0;
+            for(const item of row.cells){
+                while((until[col]??0)>row.rowIndex)col++;
+                positions.set(item,col);
+                for(let i=0;i<item.colSpan;i++)until[col++]=row.rowIndex+item.rowSpan;
+            }
+        }
+        return positions.get(cell);
     }
     function hoverBoundary(b,e){
         if(boundary?.button.contains(e.target))return;
@@ -365,9 +392,9 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
                 Math.min(z.bottom-1,Math.max(a.top+1,y)))?.closest('th,td');
         }
         if(cell?.closest('table')!==table){clearBoundary();return;}
-        const rect=cell.getBoundingClientRect(),ri=cell.parentElement.rowIndex,ci=cell.cellIndex;
-        const tops=[[Math.abs(e.clientY-rect.top),'row',ri,rect.top],[Math.abs(e.clientY-rect.bottom),'row',ri+1,rect.bottom],
-            [Math.abs(e.clientX-rect.left),'column',ci,rect.left],[Math.abs(e.clientX-rect.right),'column',ci+1,rect.right]];
+        const rect=cell.getBoundingClientRect(),ri=cell.parentElement.rowIndex,ci=logicalColumn(table,cell);
+        const tops=[[Math.abs(e.clientY-rect.top),'row',ri,rect.top],[Math.abs(e.clientY-rect.bottom),'row',ri+cell.rowSpan,rect.bottom],
+            [Math.abs(e.clientX-rect.left),'column',ci,rect.left],[Math.abs(e.clientX-rect.right),'column',ci+cell.colSpan,rect.right]];
         const [dist,axis,at,edge]=tops.sort((a,z)=>a[0]-z[0])[0];
         if(dist>Math.min(6,(axis==='row'?rect.height:rect.width)/4)){clearBoundary();return;}
         if(boundary?.block===b&&boundary.button.isConnected&&boundary.axis===axis&&boundary.at===at&&boundary.cell===cell){
@@ -377,13 +404,29 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
             else boundary.button.style.top=e.clientY-box.top+'px';
             return;
         }
-        clearBoundary();if(!tableGrid(b.raw,table)?.can(axis,at,false))return;
+        const x=e.clientX,y=e.clientY;
+        if(formatRequest?.cell===cell&&formatRequest.axis===axis&&formatRequest.at===at&&formatRequest.raw===b.raw){
+            formatRequest.x=x;formatRequest.y=y;return;
+        }
+        clearBoundary();
+        const ordinary=tableGrid(b.raw,table);
+        if(ordinary?.layout){
+            if(ordinary.can(axis,at,false))showBoundary(b,cell,axis,at,edge,x,y,()=>tableChange(b,table,axis,at,false));
+            return;
+        }
+        if(!b.group.tableRange||active||!port||table.tFoot)return;
+        const id=++formatId;
+        formatRequest={id,block:b,cell,axis,at,edge,x,y,raw:b.raw};
+        port.postMessage({type:'formatted-boundary',id,raw:b.raw,axis,at,head:table.tHead?.rows.length??0,
+            signature:tableSignature(table),context:b.group.tableContext});
+    }
+    function showBoundary(b,cell,axis,at,edge,x,y,apply){
         const box=b.el.getBoundingClientRect(),button=document.createElement('button');
         button.type='button';button.className='table-boundary';button.textContent='＋';
         button.setAttribute('aria-label',(at+1)+(axis==='row'?' 行目に空行を挿入':' 列目に空列を挿入'));
-        button.style.left=(axis==='column'?edge:e.clientX)-box.left+'px';
-        button.style.top=(axis==='row'?edge:e.clientY)-box.top+'px';
-        button.addEventListener('click',event=>{event.stopPropagation();tableChange(b,table,axis,at,false);});
+        button.style.left=(axis==='column'?edge:x)-box.left+'px';
+        button.style.top=(axis==='row'?edge:y)-box.top+'px';
+        button.addEventListener('click',event=>{event.stopPropagation();apply();});
         b.el.append(button);boundary={block:b,button,cell,axis,at};
     }
     function tableMenu(b,cell,table=cell?.closest('table')){
@@ -501,7 +544,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
             showHelper();
         });
         el.addEventListener('pointermove',event=>hoverBoundary(b,event));
-        el.addEventListener('pointerleave',()=>{if(boundary?.block===b)clearBoundary();});
+        el.addEventListener('pointerleave',()=>{if(boundary?.block===b||formatRequest?.block===b)clearBoundary();});
         return b;
     }
     function register(target,tail=false) {
@@ -1284,6 +1327,16 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
                     else if(f.end!=null&&!active.input.readOnly)active.input.setSelectionRange(f.offset,f.end);
                 }
                 return;
+            }
+            if(data?.type==='formatted-boundary'){
+                const f=formatRequest;
+                if(!f||f.id!==data.id||!f.cell.isConnected||f.block.raw!==f.raw||active||helper||composing)return;
+                if(!data.edit){
+                    f.cell.title='この境界は表の右クリックメニューから原文を編集できます。';f.hint=true;return;
+                }
+                showBoundary(f.block,f.cell,f.axis,f.at,f.edge,f.x,f.y,()=>{
+                    if(f.cell.isConnected&&f.block.raw===f.raw&&!active)applyTableChange(f.block,data.edit,data.expected);
+                });return;
             }
             if(data?.type==='table-invalid'){
                 const item=pending.get(data.id),b=item?.b;

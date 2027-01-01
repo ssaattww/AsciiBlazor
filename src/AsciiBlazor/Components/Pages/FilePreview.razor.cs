@@ -73,6 +73,11 @@ public partial class FilePreview : IAsyncDisposable
         catch (Exception ex) when (ex is not (OutOfMemoryException or AccessViolationException)) { return null; }
     }
 
+    /// <summary>一つの表で、原文と表示セルの境界が一致する場合だけ挿入候補を返します。</summary>
+    [JSInvokable]
+    public object? InsertFormattedTable(int session, string raw, int[][][] spans, string axis, int at, int head) =>
+        session == visualSession && syntaxMode && visual is not null ? FormattedTable.Insert(raw, spans, axis, at, head) : null;
+
     private long quoteRevision;
     public sealed record LiveQuoteEdit(int Line, QuoteRequest? Request);
 
