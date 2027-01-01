@@ -114,7 +114,7 @@ public partial class FilePreview : IAsyncDisposable
         if (confirmOpen) return;
         if (visualRemountPending && (session == visualSession || session == visualRemountFromSession))
         {
-            visualSavePending = true;
+            QueueVisualCommand(VisualCommand.Save);
             return;
         }
         if (session != visualSession) return;
@@ -202,12 +202,13 @@ public partial class FilePreview : IAsyncDisposable
                     await mounted.InvokeVoidAsync("focusListItem", focus, redo, beforeFrame);
                 }
                 if(pendingMetadataScroll is int scroll){pendingMetadataScroll=null;await mounted.InvokeVoidAsync("metadataScroll",scroll);}
-                if (visualRemountPending)
+                if (visualRemountPending && session == visualSession && session != visualRemountFromSession)
                 {
+                    var metadataHistory = visualMetadataHistory;
                     EndVisualRemount();
-                    if (visualSavePending && metadataEdit is null)
+                    if (visualCommands.Count > 0 && metadataEdit is null)
                     {
-                        await CompleteVisualSaveAsync();
+                        await CompleteVisualCommandsAsync(metadataHistory);
                         StateHasChanged();
                     }
                 }
@@ -330,7 +331,7 @@ public partial class FilePreview : IAsyncDisposable
         if (!preserveListHistory)
         {
             EndVisualRemount();
-            visualSavePending = false;
+            visualCommands.Clear();
             listUndo.Clear();
             listRedo.Clear();
             pendingListFocus = null;

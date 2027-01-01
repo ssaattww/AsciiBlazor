@@ -7,7 +7,7 @@ namespace AsciiBlazor.Components.Pages;
 
 public partial class FilePreview
 {
-    private sealed record ListHistoryStep(string Before, string After, ListFocus BeforeFocus, ListFocus AfterFocus, string BeforeFrameSource, JsonElement? BeforeFrame, JsonElement? AfterRedo = null);
+    private sealed record ListHistoryStep(string Before, string After, ListFocus BeforeFocus, ListFocus AfterFocus, string BeforeFrameSource, JsonElement? BeforeFrame, JsonElement? AfterRedo = null, bool IsMetadata = false);
     private readonly Stack<ListHistoryStep> listUndo = new(), listRedo = new();
     private ListFocus? pendingListFocus;
     private JsonElement? pendingTextRedo, pendingBeforeFrame;
@@ -122,6 +122,18 @@ public partial class FilePreview
         await InvokeAsync(async () =>
         {
             if (session != visualSession || busy || confirmOpen || !syntaxMode || buffer is null) return;
+            // A connected replacement frame can send a key before its focus-restoration round trip completes.
+            // Queue only the already resolved metadata-history fallback, never local JavaScript history.
+            if (visualRemountPending && visualMetadataHistory && session != visualRemountFromSession &&
+                !branchChanged && (textRedo is null || textRedo is { ValueKind: JsonValueKind.Array } localRedo && localRedo.GetArrayLength() == 0))
+            {
+                if ((reverse ? listRedo : listUndo).TryPeek(out var owner) && owner.IsMetadata)
+                {
+                    QueueVisualCommand(reverse ? VisualCommand.Redo : VisualCommand.Undo);
+                    accepted = true;
+                }
+                return;
+            }
             // A fresh text edit forks the timeline, even if subsequently undone.
             if (branchChanged) listRedo.Clear();
             var from = reverse ? listRedo : listUndo;
@@ -129,7 +141,8 @@ public partial class FilePreview
             if (!from.TryPeek(out var step)) return;
             try
             {
-                await BeginVisualRemountAsync(keyboardHandoff: true);
+                await BeginVisualRemountAsync(keyboardHandoff: true, metadataHistory: step.IsMetadata &&
+                    (reverse ? step.AfterRedo is null || step.AfterRedo is { ValueKind: JsonValueKind.Array } local && local.GetArrayLength() == 0 : step.BeforeFrame is null));
                 if (!await ReadVisualAsync()) return;
                 busy = true;
                 if (buffer.Current != (reverse ? step.Before : step.After)) return;
@@ -150,7 +163,7 @@ public partial class FilePreview
                     EndVisualRemount();
                     await ResumeVisualAsync();
                     await visualFrame.FocusAsync(preventScroll: true);
-                    await CompleteVisualSaveAsync();
+                    await CompleteVisualCommandsAsync();
                 }
                 StateHasChanged();
             }

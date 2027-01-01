@@ -54,39 +54,68 @@ public partial class FilePreview
     private int metadataToken;
     private int? pendingMetadataScroll;
     private ElementReference visualKeyboardTarget;
-    private bool visualRemountPending, visualSavePending, visualKeyboardHandoff;
+    private bool visualRemountPending, visualKeyboardHandoff, visualMetadataHistory;
     private int? visualRemountFromSession;
+    private enum VisualCommand { Save, Undo, Redo }
+    private readonly Queue<VisualCommand> visualCommands = new();
 
-    private async Task BeginVisualRemountAsync(bool keyboardHandoff)
+    private async Task BeginVisualRemountAsync(bool keyboardHandoff, bool metadataHistory = false)
     {
         visualRemountPending = true;
         visualRemountFromSession = visualSession;
         visualKeyboardHandoff = keyboardHandoff;
+        visualMetadataHistory = keyboardHandoff && metadataHistory;
         if (keyboardHandoff) await visualKeyboardTarget.FocusAsync(preventScroll: true);
     }
 
     private void EndVisualRemount()
     {
-        visualRemountPending = visualKeyboardHandoff = false;
+        visualRemountPending = visualKeyboardHandoff = visualMetadataHistory = false;
         visualRemountFromSession = null;
+    }
+
+    private void QueueVisualCommand(VisualCommand command)
+    {
+        if (command != VisualCommand.Save || visualCommands.Count == 0 || visualCommands.Last() != VisualCommand.Save)
+            visualCommands.Enqueue(command);
     }
 
     private async Task VisualKeyAsync(KeyboardEventArgs key)
     {
-        if (!(key.CtrlKey || key.MetaKey) || !key.Key.Equals("s", StringComparison.OrdinalIgnoreCase)) return;
-        if (metadataEdit is { } active)
+        if (!(key.CtrlKey || key.MetaKey)) return;
+        if (key.Key.Equals("s", StringComparison.OrdinalIgnoreCase))
         {
-            visualSavePending = true;
-            if (!busy) await CommitMetadataAsync(active, ElementMetadataEditor.Exit.Save);
+            if (metadataEdit is { } active)
+            {
+                QueueVisualCommand(VisualCommand.Save);
+                if (!busy) await CommitMetadataAsync(active, ElementMetadataEditor.Exit.Save);
+            }
+            else if (visualRemountPending) QueueVisualCommand(VisualCommand.Save);
         }
-        else if (visualRemountPending) visualSavePending = true;
+        else if (visualRemountPending && visualMetadataHistory && metadataEdit is null)
+        {
+            // The replacement metadata frame has no local text history to intercept.
+            if (key.Key.Equals("z", StringComparison.OrdinalIgnoreCase))
+                QueueVisualCommand(key.ShiftKey ? VisualCommand.Redo : VisualCommand.Undo);
+            else if (key.Key.Equals("y", StringComparison.OrdinalIgnoreCase))
+                QueueVisualCommand(VisualCommand.Redo);
+        }
     }
 
-    private async Task CompleteVisualSaveAsync()
+    private async Task CompleteVisualCommandsAsync(bool metadataHistory = false)
     {
-        if (!visualSavePending) return;
-        visualSavePending = false;
-        await SaveDocumentAsync();
+        while (!visualRemountPending && metadataEdit is null && visualCommands.TryDequeue(out var command))
+        {
+            if (command == VisualCommand.Save) await SaveDocumentAsync();
+            else if (metadataHistory)
+            {
+                var reverse = command == VisualCommand.Redo;
+                var history = reverse ? listRedo : listUndo;
+                if (history.TryPeek(out var step) && step.IsMetadata)
+                    await LiveListHistory(visualSession, reverse, null, false);
+                else await ResumeVisualAsync();
+            }
+        }
     }
 
     private static async Task<Dictionary<int, ElementMetadata.Range>> MetadataAsync(IJSObjectReference module, string source)
@@ -206,7 +235,7 @@ public partial class FilePreview
             if (changed)
             {
                 // Keep keyboard input in the Razor component while the old frame is replaced.
-                await BeginVisualRemountAsync(exit is ElementMetadataEditor.Exit.Escape or ElementMetadataEditor.Exit.Save or ElementMetadataEditor.Exit.Scroll);
+                await BeginVisualRemountAsync(exit is ElementMetadataEditor.Exit.Escape or ElementMetadataEditor.Exit.Save or ElementMetadataEditor.Exit.Scroll, metadataHistory: true);
                 var after = new ListFocus(active.Range.Start, null, DisplayOnly: true);
                 pendingMetadataScroll = scroll;
                 await RemountListAsync(next, after);
@@ -215,7 +244,7 @@ public partial class FilePreview
                 var slot = visual.Slots.FirstOrDefault(s => s.Line == body);
                 after = new ListFocus(body, null, DisplayOnly: true, Part: slot?.Part ?? 0);
                 pendingListFocus = after;
-                RememberListStep(new(source, next, back, after, source, null));
+                RememberListStep(new(source, next, back, after, source, null, IsMetadata: true));
             }
             else
             {
@@ -246,10 +275,10 @@ public partial class FilePreview
         catch (Exception)
         {
             EndVisualRemount();
-            visualSavePending = false;
+            visualCommands.Clear();
             notice = "この要素を再表示できませんでした。編集内容を確認してください。";
         }
         finally { busy = false; }
-        if (!visualRemountPending && metadataEdit is null) await CompleteVisualSaveAsync();
+        if (!visualRemountPending && metadataEdit is null) await CompleteVisualCommandsAsync();
     }
 }

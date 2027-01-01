@@ -1835,6 +1835,33 @@ try {
         $h.Contains('Local heading') -and !$h.Contains('data-metadata-line') -and !$h.Contains('ab-owner-') -and !$h.Contains('element-metadata-editor')
     }
 
+    $gridPath=Join-Path $fixtures.FullName 'metadata-history-order.adoc'
+    $source="= History`r`n`r`n[discrete]`n== First`r`n`r`n[discrete]`n== Second`r`n`r`nNeighbor"
+    [IO.File]::WriteAllText($gridPath,$source,$withBom)
+    Use-FilePicker $gridPath
+    Select-ElementMetadata '見出し 4 行目' "[discrete]`n== First"
+    Send-OwnedMenuKey '^{END}X{ESC}'
+    Select-ElementMetadata '見出し 7 行目' "[discrete]`n== Second"
+    Send-OwnedMenuKey '^{END}X{ESC}'
+    $null=Wait-Until -Description 'Second changed element is visible' -Condition {(Get-PreviewText -Observe @('SecondX')).Contains('SecondX')}
+    Send-OwnedMenuKey '^z^s^s'
+    try {
+        Assert-GridBytes ($source.Replace('== First','== FirstX'))
+    } finally {
+        if ($ExportEvidencePath) {
+            $dir=[IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($ExportEvidencePath))
+            Copy-Item -LiteralPath $gridPath -Destination (Join-Path $dir 'metadata-undo-key-result.adoc')
+            try {(Capture-GridPreview (Find-VisibleName '文書のプレビュー').Current.BoundingRectangle 'metadata-undo-key-result').Dispose()}
+            catch {Write-Warning "Could not capture the owned metadata undo fixture: $_"}
+        }
+    }
+    Use-FilePicker $gridPath
+    Select-ElementMetadata '見出し 4 行目' "[discrete]`n== FirstX"
+    Send-OwnedMenuKey '{ESC}'
+    Select-ElementMetadata '見出し 7 行目' "[discrete]`n== Second"
+    Send-OwnedMenuKey '{ESC}'
+    Write-Host 'PASS: keyboard undo immediately followed by repeated save retains only the first changed element.'
+
     $gridPath=Join-Path $fixtures.FullName 'same-heading-id.adoc'
     $m1='[[first]]'; $m2='[[second]]'; $key1='[.blue,note-x="both",project-note="A,B"]'; $key2=$key1.Replace('A,B','B,C')
     $source="= Test`r`n:station: North`n`n$m1`n$key1`r`n== Duplicate`r`n`r`nOne`n`n$m2`r`n$key2`n== Duplicate`r`n`r`nTwo`n"

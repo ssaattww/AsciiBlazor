@@ -100,6 +100,22 @@ public partial class FilePreview
         if (opened?.Draft != "[[two]]\n[discrete]\n== Same" || opened.FrameLine != 5 || !opened.PendingMount) throw new Exception("Owner line shifted incorrectly.");
         if (page.NextMetadata(active, click, true, changedSource.Replace("[[two]]", "[[bad]]")) is not null) throw new Exception("Changed identity was accepted.");
         Console.WriteLine("PASS: next metadata owner: same heading, exact ID, physical line removed, new view re-identification and refusal.");
+        // Changing documents and ordinary non-history remounts must discard the prior frame's commands.
+        page.metadataEdit = null;
+        var oldSession = page.visualSession;
+        await page.BeginVisualRemountAsync(keyboardHandoff: false);
+        page.QueueVisualCommand(VisualCommand.Undo);
+        page.QueueVisualCommand(VisualCommand.Save);
+        page.QueueVisualCommand(VisualCommand.Save);
+        if (!page.visualCommands.SequenceEqual(new[] { VisualCommand.Undo, VisualCommand.Save }))
+            throw new Exception("Deferred commands lost their order or duplicate saves were queued.");
+        await page.LeaveVisualAsync();
+        const string other = "= Other document";
+        page.buffer = new(other);
+        page.StartLive(new VisualDocument("", [], null, null), other);
+        if (page.visualSession == oldSession || page.visualRemountPending || page.visualRemountFromSession is not null || page.visualCommands.Count != 0 || page.buffer.Current != other)
+            throw new Exception("Old document commands survived document replacement.");
+        Console.WriteLine("PASS: deferred visual commands retain arrival order, coalesce consecutive saves and end at the document boundary.");
     }
 
     private static void Require(bool value)
