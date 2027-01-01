@@ -48,3 +48,5 @@ Cloud で実公式エディターの編集、保存、再開、取消を操作�
 明示応答後の Windows 実操作では最初のモデル表示・ラベル編集・保存が成功し、同じアプリから二度目の編集画面を開くと初期化画面で停止した。保存済みの図は別プロセス・新しい WebView プロファイルで再び開いて編集後のラベルを確認できた（[比較 CI](https://github.com/ssaattww/AsciiBlazor/actions/runs/53133239830)）。この比較は同一プロセスでの失敗を合格に置き換えない。
 
 次の候補は[WinUI 3 の公式カスタムコントローラー設定](https://learn.microsoft.com/en-us/microsoft-edge/webview2/platforms/winui3-windows-app-sdk#winappsdk-supports-custom-webview2-environments)を使い、作図画面ごとに固有の InPrivate プロファイルを作成する。名前と InPrivate を確認してから初期化し、画面終了時に確認済みの専用プロファイルだけを削除対象にする。既定のプロファイルや本体の認証情報には触れない。通信制限を変更せず、同一アプリで連続して開く検証を続ける。
+
+別の環境インスタンスを作成した場合、[Windows 診断 CI](https://github.com/ssaattww/AsciiBlazor/actions/runs/53134979847) で同じデータフォルダーが選ばれ、WinUI の初期化通知が `COMException/0x8007139F` となり、Core が取得できなかった。Microsoft の [WebView2Feedback #5356](https://github.com/MicrosoftEdge/WebView2Feedback/issues/5356) に報告された同じ失敗と一致する。[MAUI の Windows Blazor ハンドラー](https://github.com/dotnet/maui/blob/main/src/BlazorWebView/src/Maui/Windows/BlazorWebViewHandler.Windows.cs) はネイティブ WinUI WebView2 を公開するため、その Core が持つ環境ハンドルだけを利用する。図編集画面の固有 InPrivate プロファイル、名前照合、通信制限、保存条件は維持する。初回と連続再開の成立は次の Windows CI で判定する。

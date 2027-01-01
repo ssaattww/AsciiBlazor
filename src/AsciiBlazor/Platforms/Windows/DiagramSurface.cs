@@ -17,7 +17,8 @@ internal sealed class DiagramSurface : ILocalDiagramSurface
 
     private static async Task<string?> ShowAsync(string bridgeDirectory, string editorDirectory, string model)
     {
-        var native = Microsoft.Maui.Controls.Application.Current?.Windows.FirstOrDefault()?.Handler?.PlatformView as Microsoft.UI.Xaml.Window;
+        var window = Microsoft.Maui.Controls.Application.Current?.Windows.FirstOrDefault();
+        var native = window?.Handler?.PlatformView as Microsoft.UI.Xaml.Window;
         if (native?.Content?.XamlRoot is not { } root) throw new InvalidOperationException("編集ウィンドウを開けません。");
         var view = new WebView2 { MinHeight = 350, MinWidth = 600 };
         var dialog = new ContentDialog { XamlRoot = root, Title = "図を編集", Content = view,
@@ -53,10 +54,11 @@ internal sealed class DiagramSurface : ILocalDiagramSurface
         {
             try
             {
-                initializationStage = "環境作成";
-                var environment = await CoreWebView2Environment.CreateAsync()
-                    ?? throw new InvalidDataException("WebView2環境が取得できません。");
-                if (closed) return;
+                initializationStage = "本体の環境取得";
+                // WinUI's existing browser environment must be reused. Only
+                // the environment is shared; the editor gets a distinct profile.
+                var environment = (window?.Page as MainPage)?.DiagramEnvironment
+                    ?? throw new InvalidDataException("本体のWebView2環境が取得できません。");
                 initializationStage = "環境指定確認";
                 var configuredFolder = System.Environment.GetEnvironmentVariable("WEBVIEW2_USER_DATA_FOLDER");
                 dataFolderOverride = string.IsNullOrEmpty(configuredFolder) ? "未指定" :
