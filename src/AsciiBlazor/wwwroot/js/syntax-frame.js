@@ -114,8 +114,16 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
         return g.tail ? '文書末尾の入力位置' : (names[g.kind]||'本文')+' '+(g.line+1)+' 行目'+(g.part?' '+g.part+' 番目':'');
     }
     const cellName=(cell,value)=>value||'空のセル ('+(cell.parentElement.rowIndex+1)+' 行 '+(cell.cellIndex+1)+' 列)';
+    function syncFigureHandle(image){
+        const existing=image.nextElementSibling?.matches('button.drawio-handle')?image.nextElementSibling:null;
+        if(!insertions.drawing||!image.hasAttribute('data-small-diagram')){existing?.remove();return;}
+        if(existing)return;
+        const button=document.createElement('button');
+        button.type='button';button.className='drawio-handle';button.textContent='図を編集';image.after(button);
+    }
     function paint(b) {
         paintContent(b);
+        for(const image of b.el.querySelectorAll('img[data-small-diagram]'))syncFigureHandle(image);
         // A newly restored block must not reuse a picture allocated by an older document quota.
         if(port)for(const node of b.el.querySelectorAll('[data-diagram-line]')){
             if(node.querySelector('img'))updateDiagram(node,b.raw,'作図を更新中…');
@@ -562,7 +570,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
                 const r=document.createRange();r.selectNodeContents(el);r.setEnd(point.startContainer,point.startOffset);
                 offset=rawOffset(b,r.toString().length);
             }
-            const image=event.target.closest('img');
+            const image=event.target.closest('img')??event.target.closest('button.drawio-handle')?.previousElementSibling;
             const parsed=image&&image.dataset.editImageTarget?imageMacros(b.raw):[];
             const candidates=parsed.map((m,i)=>({m,i})).filter(({m})=>{
                 const dir=(b.imagesDir??b.group.imagesDir)?.replace(/\/$/,'');
@@ -575,8 +583,13 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
                 const result=await editFigure(target);
                 if(!result?.ordinary){
                     if(result?.image){
-                        for(const node of document.querySelectorAll('img[data-edit-image-target]'))if(node.dataset.editImageTarget===target)node.src=result.image;
-                        for(const group of groups)for(const node of group.originalNode?.querySelectorAll('img[data-edit-image-target]')??[])if(node.dataset.editImageTarget===target)node.src=result.image;
+                        function update(node){
+                            if(node.dataset.editImageTarget!==target)return;
+                            node.src=result.image;node.toggleAttribute('data-small-diagram',!!result.needsEditHandle);
+                            if(node.isConnected)syncFigureHandle(node);
+                        }
+                        for(const node of document.querySelectorAll('img[data-edit-image-target]'))update(node);
+                        for(const group of groups)for(const node of group.originalNode?.querySelectorAll('img[data-edit-image-target]')??[])update(node);
                     }
                     return;
                 }
@@ -1481,7 +1494,9 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
                 return;
             }
             if(data?.type==='metadata-scroll'){window.scrollTo(0,data.scroll);return;}
-            if(data?.type==='enable-figures'){insertions.drawing='図';return;}
+            if(data?.type==='enable-figures'){
+                insertions.drawing='図';for(const image of document.querySelectorAll('img[data-small-diagram]'))syncFigureHandle(image);return;
+            }
             if(data?.type==='insert-element'){insertAtCaret(data.kind);return;}
             if(data?.type==='focus-list-item'){
                 if(data.redo)restoreSteps(redo,data.redo);

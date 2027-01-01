@@ -368,7 +368,7 @@ export function visualMapping(source, live = false, quoteLine = ()=>undefined, u
         },
         rememberCode(node,language){ codeLanguages.set(node,language); },
         rememberDiagram(node,line){if(line!==null)diagramLines.set(node,line);},
-        rememberImage(node,target){resolvedImages.set(node,target);},
+        rememberImage(node,target,small){resolvedImages.set(node,{target,small});},
         remember(input, output) {
             if(input.hasAttribute(anchorKey)){
                 const loc=anchors.get(Number(input.getAttribute(anchorKey)));if(loc)anchorNodes.set(output,loc);
@@ -396,7 +396,11 @@ export function visualMapping(source, live = false, quoteLine = ()=>undefined, u
                 if(nodes.has(original))editableNodes.set(clone,nodes.get(original));
                 if(codeLanguages.has(original))clone.dataset.codeFormat=JSON.stringify(codeLanguages.get(original));
                 if(diagramLines.has(original))clone.dataset.diagramLine=String(diagramLines.get(original));
-                if(resolvedImages.has(original))clone.dataset.editImageTarget=resolvedImages.get(original);
+                if(resolvedImages.has(original)){
+                    const {target,small}=resolvedImages.get(original);
+                    clone.dataset.editImageTarget=target;
+                    if(small)clone.dataset.smallDiagram='';
+                }
                 if(anchorNodes.has(original))editableAnchors.set(clone,anchorNodes.get(original));
             }
             // Add an editor only to the live clone; exported markup and native <dt>/<em>
@@ -568,8 +572,8 @@ export function mountVisual(frame, html, dotnet, generation, figures = false) {
                         const colors=await Promise.all(doc.codeListings(excerpts,hints).map(listing=>
                             dotnet.invokeMethodAsync('ColorLiveCode',generation,{...listing,...site.format},listing.hasFailedQuote).catch(()=>null)));
                         const targets=doc.imageTargets();
-                        const images=targets.length?await dotnet.invokeMethodAsync('ReadLiveImages',generation,targets):[];
-                        const parsed=new DOMParser().parseFromString(await doc.render(images,excerpts,true,colors),'text/html');
+                        const images=targets.length?await dotnet.invokeMethodAsync('ReadLiveImages',generation,targets):{values:[],smallEditableFigures:[]};
+                        const parsed=new DOMParser().parseFromString(await doc.render(images.values,excerpts,true,colors,[],images.smallEditableFigures),'text/html');
                         if(revision===latestQuoteRevision)port1.postMessage({type:'block-html',id:site.id,revision,html:parsed.body.innerHTML});
                     }));
                 }).catch(()=>{});
@@ -619,12 +623,12 @@ export function mountVisual(frame, html, dotnet, generation, figures = false) {
                 import('./file-preview.js').then(async ({prepareDocument,tableMatches})=>{
                     const prepared=await prepareDocument(raw,false,false,typeof e.data.imagesDir==='string'?e.data.imagesDir:'',e.data.tableContext,null,e.data.isTable?{autoCaption:e.data.tableCaption}:null);
                     const targets=prepared.imageTargets();
-                    const images=targets.length?await dotnet.invokeMethodAsync('ReadLiveImages',generation,targets):[];
+                    const images=targets.length?await dotnet.invokeMethodAsync('ReadLiveImages',generation,targets):{values:[],smallEditableFigures:[]};
                     const excerpts=[],hints=[];
                     const colors=await Promise.all(prepared.codeListings(excerpts,hints).map(listing=>
                         dotnet.invokeMethodAsync('ColorLiveCode',generation,listing,listing.hasFailedQuote).catch(()=>null)));
                     // Diagram images are resolved together from the entire edited document.
-                    const parsed=new DOMParser().parseFromString(await prepared.render(images,excerpts,true,colors),'text/html');
+                    const parsed=new DOMParser().parseFromString(await prepared.render(images.values,excerpts,true,colors,[],images.smallEditableFigures),'text/html');
                     if(e.data.tableExpected&&!tableMatches(parsed,e.data.tableExpected,e.data.expectedCaption)){
                         port1.postMessage({type:'table-invalid',id,revision});return;
                     }

@@ -12,7 +12,7 @@ public partial class FilePreview
         (ExtensionServices.GetService(typeof(IReadOnlyList<ILocalDiagramEditor>)) as IReadOnlyList<ILocalDiagramEditor>)?.FirstOrDefault();
 
     public sealed record FigureDraft(string Name, JsonElement Edits);
-    public sealed record FigureResult(bool Ordinary, string? Reference = null, string? Image = null, string? Target = null);
+    public sealed record FigureResult(bool Ordinary, string? Reference = null, string? Image = null, string? Target = null, bool NeedsEditHandle = false);
 
     private async Task<string> NewFigureTargetAsync(FigureDraft draft)
     {
@@ -49,10 +49,11 @@ public partial class FilePreview
             var result = await editor.EditAsync(source.Model);
             if (result is null || session != visualSession) return null;
             await source.SaveAsync(result);
-            var presentation = await new DocumentImages(path).ReadAsync(target);
+            var images = new DocumentImages(path);
+            var presentation = await images.ReadAsync(target);
             if (!presentation.StartsWith("data:image/svg+xml;base64,",StringComparison.Ordinal)) throw new InvalidDataException(presentation);
             notice = "図を保存しました。";
-            return new(false, draft?.Name, presentation, target);
+            return new(false, draft?.Name, presentation, target, images.SmallEditableFigures.Contains(target));
         }
         catch (InvalidDataException ex) { notice = ex.Message; return null; }
         catch (Exception ex) when (ex is not (OutOfMemoryException or AccessViolationException))

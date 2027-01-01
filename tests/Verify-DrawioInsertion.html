@@ -5,6 +5,7 @@
 import {prepareDocument} from './PreviewFixture.js';
 import {mountVisual} from '../src/AsciiBlazor/wwwroot/js/visual-document.js';
 const svg='data:image/svg+xml;base64,'+btoa('<svg xmlns="http://www.w3.org/2000/svg" width="40" height="30"><rect width="40" height="30" fill="blue"/></svg>');
+const tiny='data:image/svg+xml;base64,'+btoa('<svg xmlns="http://www.w3.org/2000/svg" width="1px" height="1px" viewBox="0 0 1 1"><g/></svg>');
 function check(value,message){if(!value)throw Error(message);}
 async function until(test,message){for(let i=0;i<200;i++){if(test())return;await new Promise(r=>setTimeout(r,10));}throw Error(message);}
 // Only these fixture documents have single-line paragraphs and tail edits.
@@ -17,7 +18,7 @@ function apply(source,edits){
     }
     return lines.join('\n');
 }
-async function insert(source,line,dir,{typed=null,earlier=null,cancel=false}={}){
+async function insert(source,line,dir,{typed=null,earlier=null,cancel=false,small=false}={}){
     const view=await prepareDocument(source,true,true);
     const {html}=view.editable(true), frame=document.createElement('iframe');
     frame.allow='focus-without-user-activation *';frame.style='width:800px;height:450px';frame.sandbox.add('allow-scripts','allow-same-origin');document.body.append(frame);
@@ -34,10 +35,10 @@ async function insert(source,line,dir,{typed=null,earlier=null,cancel=false}={})
             const candidate=await prepareDocument(planned);
             check(candidate.imageTargets().join()===expected,'candidate image directory differs from expected: '+candidate.imageTargets().join());
             if(cancel)return null;
-            images[expected]=svg;
-            return {reference:draft.name,image:svg,target:expected};
+            images[expected]=small?tiny:svg;
+            return {reference:draft.name,image:images[expected],target:expected,needsEditHandle:small};
         }
-        if(method==='ReadLiveImages')return args[1].map(target=>images[target]);
+        if(method==='ReadLiveImages')return {values:args[1].map(target=>images[target]),smallEditableFigures:small?[expected]:[]};
         return false;
     }},1,true);
     try{
@@ -69,7 +70,7 @@ async function insert(source,line,dir,{typed=null,earlier=null,cancel=false}={})
         check(reopened.imageTargets().join()===expected,'reopened reference differs from saved file');
         const out=await reopened.render(reopened.imageTargets().map(target=>images[target]));
         const shared=new DOMParser().parseFromString(out,'text/html').querySelector('img');
-        check(shared?.getAttribute('src')===svg,'shared HTML lost saved figure');
+        check(shared?.getAttribute('src')===images[expected],'shared HTML lost saved figure');
         ctrl.resume();await until(()=>!doc.body.inert,'locked before undo');
         function key(key){doc.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key,ctrlKey:true,bubbles:true,cancelable:true}));}
         key('z');
@@ -80,6 +81,34 @@ async function insert(source,line,dir,{typed=null,earlier=null,cancel=false}={})
         ctrl.resume();await until(()=>!doc.body.inert,'locked after redo');
         doc.querySelector('textarea')?.blur();
         await until(visible,'redo lost correct image directory');
+        if(small)await until(()=>visible()?.nextElementSibling?.textContent==='図を編集','blank insertion/redo lost its editing affordance');
+    }finally{ctrl.close();frame.remove();}
+}
+async function reopenSmall(enabled){
+    const target='./assets/blank.drawio.svg', ordinary='./assets/pixel.drawio.svg';
+    const source='= T\n:imagesdir: ./assets/\n\nimage::blank.drawio.svg[図]\n\nimage::pixel.drawio.svg[通常画像]';
+    const view=await prepareDocument(source,true,true);
+    const shared=await view.render([tiny,tiny],[],false,[],[],[target]);
+    check(!shared.includes('data-small-diagram')&&!shared.includes('図を編集'),'sharing includes editing affordance');
+    const {html}=view.editable(true),frame=document.createElement('iframe');frame.allow='focus-without-user-activation *';frame.style='width:800px;height:450px';frame.sandbox.add('allow-scripts','allow-same-origin');document.body.append(frame);
+    const calls=[];
+    const ctrl=mountVisual(frame,html,{invokeMethodAsync:async(method,...args)=>{
+        if(method==='EditFigure'){calls.push(args[1]);return calls.length===1?null:{ordinary:false,image:svg,needsEditHandle:false};}
+        return false;
+    }},1,enabled);
+    try{
+        await ctrl.read();ctrl.resume();const d=frame.contentDocument;
+        await until(()=>!d.body.inert,'locked at reopen');
+        const getImage=t=>d.querySelector('img[data-edit-image-target="'+t+'"]');
+        check(getImage(ordinary)&&!getImage(ordinary).nextElementSibling?.matches('button.drawio-handle'),'ordinary 1px image gained editing button');
+        if(!enabled){check(!d.querySelector('button.drawio-handle'),'disabled plugin gained editing button');return;}
+        const button=()=>d.querySelector('button.drawio-handle');
+        await until(button,'reopened blank diagram missing button');
+        button().click();await until(()=>calls.length===1&&!d.body.inert,'blank diagram did not enter editor');
+        check(calls[0]===target&&button()&&!d.querySelector('textarea'),'cancel changed source or removed empty diagram handle');
+        button().click();await until(()=>calls.length===2&&!d.body.inert,'blank diagram did not reopen');
+        check(!button()&&getImage(target).src===svg,'saving visible drawing did not replace blank handle');
+        check((await ctrl.read()).length===0,'editing SVG changed AsciiDoc source');
     }finally{ctrl.close();frame.remove();}
 }
 try{
@@ -95,6 +124,8 @@ try{
     await insert('= T\n:imagesdir: assets\n\nBody',-1,'',{typed:':imagesdir!:'});
     await insert('= T\n:imagesdir: assets\n\nFirst\n\nSecond',-1,'other',{earlier:{line:3,text:':imagesdir: other\n\nFirst'}});
     await insert('= T\n:imagesdir: assets\n\nBody',-1,'other',{typed:':imagesdir: other',cancel:true});
+    await insert('= T\n\nBody\n\n:imagesdir: ./assets/',-1,'./assets',{small:true});
+    await reopenSmall(true);await reopenSmall(false);
     document.querySelector('output').textContent='PASS';
 }catch(e){document.querySelector('output').textContent='FAIL: '+e.message;}
 </script>

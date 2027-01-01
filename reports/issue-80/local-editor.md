@@ -50,3 +50,13 @@ Cloud で実公式エディターの編集、保存、再開、取消を操作�
 次の候補は[WinUI 3 の公式カスタムコントローラー設定](https://learn.microsoft.com/en-us/microsoft-edge/webview2/platforms/winui3-windows-app-sdk#winappsdk-supports-custom-webview2-environments)を使い、作図画面ごとに固有の InPrivate プロファイルを作成する。名前と InPrivate を確認してから初期化し、画面終了時に確認済みの専用プロファイルだけを削除対象にする。既定のプロファイルや本体の認証情報には触れない。通信制限を変更せず、同一アプリで連続して開く検証を続ける。
 
 別の環境インスタンスを作成した場合、[Windows 診断 CI](https://github.com/ssaattww/AsciiBlazor/actions/runs/53134979847) で同じデータフォルダーが選ばれ、WinUI の初期化通知が `COMException/0x8007139F` となり、Core が取得できなかった。Microsoft の [WebView2Feedback #5356](https://github.com/MicrosoftEdge/WebView2Feedback/issues/5356) に報告された同じ失敗と一致する。[MAUI の Windows Blazor ハンドラー](https://github.com/dotnet/maui/blob/main/src/BlazorWebView/src/Maui/Windows/BlazorWebViewHandler.Windows.cs) はネイティブ WinUI WebView2 を公開するため、その Core が持つ環境ハンドルだけを利用する。図編集画面の固有 InPrivate プロファイル、名前照合、通信制限、保存条件は維持する。初回と連続再開の成立は次の Windows CI で判定する。
+
+## 空の図を再編集する操作
+
+Windows の実アプリ試験で既存図の編集・保存・同一プロセスからの再開と取消、新規図・文書末尾への挿入が成功した。次の再起動直後だけ図のクリックから原文編集へ入った。固定版エディターで白紙を実際に保存すると `width="1px" height="1px" viewBox="0 0 1 1"` の透明 SVG だった。
+
+同じ SVG と `:imagesdir: ./assets/` を使った Chromium の文書編集面で、クリック対象の寸法が 1×1 CSS ピクセル、整数座標の中心が画像の外の DIV に当たり、図の編集要求 0 件で原文入力欄が開くことを再現した。編集モデルを含む 1×1 SVG の場合のみ、文書編集面に「図を編集」ボタンを出す。共有用 HTML の SVG サイズと元ファイル、通常の画像と非空図はそのままにする。
+
+実際のマウスと Enter キーで新しいボタン（試験環境で 68×25 CSS ピクセル）を選ぶと、それぞれ正しい `./assets/blank.drawio.svg` への編集要求が 1 件発生し、原文入力欄は開かなかった。取消後もボタンを使え、可視図への更新後はボタンが消える。C# の画像読み込みとブラウザーの挿入・再開回帰を実行した。Windows の再起動後の空図操作は更新したネイティブ CI 試験で確認する。
+
+![空の図の編集操作（Chromium）](empty-figure-handle.png)

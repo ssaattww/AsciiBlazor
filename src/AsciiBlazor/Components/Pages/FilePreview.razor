@@ -485,7 +485,8 @@ else if (preview is not null)
         var listingColors = (await document.InvokeAsync<CodeColoring.RenderInput[]>("codeListings", quoteResults, quoteHints))
             .Select(input => input.Paint(Highlighters)).ToArray();
         var diagrams = DiagramRendering.Render(await document.InvokeAsync<DiagramRendering.Input[]>("diagramInputs"), DiagramRenderers);
-        var html = await document.InvokeAsync<string>("render", results, quoteResults, false, listingColors, diagrams);
+        var html = await document.InvokeAsync<string>("render", results, quoteResults, false, listingColors, diagrams,
+            syntax && images.SmallEditableFigures.Count != 0 && FigureEditor is not null ? images.SmallEditableFigures : []);
         var owners = visualEditing && syntax ? await MetadataAsync(module,source) : [];
         var view = visualEditing ? await document.InvokeAsync<VisualDocument>("editable", syntax, owners.Values.ToArray()) : null;
         if (syntax && view is not null)

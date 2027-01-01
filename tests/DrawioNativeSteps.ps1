@@ -85,11 +85,18 @@ try {
             Write-Host 'PASS: existing saved diagram reopened in a fresh process/profile.'
         }
         'reopen-new' {
-            $image=Wait-Until -Description 'Saved new figure rendered after app restart' -Condition { Find-VisibleName '図' }
-            Click-VisibleButton $image -Pointer
+            $handle=Wait-Until -Description 'Saved empty figure edit affordance after app restart' -Condition { Find-VisibleName '図を編集' }
+            Save-DrawioWindow 'drawio-windows-empty-figure'
+            Click-VisibleButton $handle -Pointer
             $null=Wait-DiagramReady
             Click-VisibleButton (Find-VisibleName '取り消す') -Pointer
             $null=Wait-Until -Description 'Document resumed after cancel' -Condition { !(Find-VisibleName '図を保存') }
+            $handle=Wait-Until -Description 'Empty figure edit affordance remains available' -Condition { Find-VisibleName '図を編集' }
+            $handle.SetFocus()
+            Send-OwnedMenuKey '{ENTER}'
+            $null=Wait-DiagramReady
+            Click-VisibleButton (Find-VisibleName '取り消す') -Pointer
+            $null=Wait-Until -Description 'Document resumed after keyboard reopen and cancel' -Condition { !(Find-VisibleName '図を保存') }
         }
     }
 } catch {
