@@ -47,7 +47,7 @@ URL が手元にない場合は、「挿入 → コード引用」→「GitHub �
 
 1. GitHub の **Settings → Developer settings → Personal access tokens → Fine-grained tokens** からトークンを作ります。
 2. **Resource owner** で引用元の個人または Organization を選び、**Repository access → Only select repositories** で対象リポジトリを指定します。**Repository permissions → Contents** を **Read-only** にします（**Metadata** の読み取りは自動で付きます）。Organization が承認を求める場合は、承認後に使えます。
-3. AsciiBlazor の **設定 → 引用元の設定 → GitHub 認証設定** で、その Owner 名とトークンを登録します。別の Owner からも非公開コードを引用する場合は、その Owner 用のトークンを追加します。
+3. AsciiBlazor の **設定 → 引用元の設定 → GitHub 認証設定** で、その Owner 名とトークンを登録します。 たとえば `https://github.com/ibis-ssl/Duck` の場合、GitHub の **Resource owner** と AsciiBlazor の **Owner** はどちらも `ibis-ssl` で、`Duck` は別に選ぶリポジトリ名です。別の Owner からも非公開コードを引用する場合は、その Owner 用のトークンを追加します。
 
 既存の classic PAT も対象 Owner に登録できますが、非公開コードに必要な `repo` スコープは書き込みを含む広い権限です。[GitHub のトークン作成手順](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens)／[ファイル読み取りに必要な権限](https://docs.github.com/en/rest/repos/contents#get-repository-content)
 
