@@ -94,6 +94,14 @@ try {
     assert.equal(await editor.inputValue(),"最初の本文追記");
     await page.locator(".document-name").filter({hasText:"*"}).waitFor();
     await cancelReload();
+    // Browser confirmation can take focus out of the frame. Exercise that ordinary blur path
+    // in both Chrome variants, then reselect the same preserved paragraph for editing.
+    const dirtyEntry=page.locator(".document-name").filter({hasText:"entry.adoc *"});
+    await dirtyEntry.click();
+    const retainedParagraph=frame().getByText("最初の本文追記",{exact:true}).first();
+    await retainedParagraph.waitFor();
+    await dirtyEntry.waitFor();
+    await retainedParagraph.click();
     assert.equal(await editor.inputValue(),"最初の本文追記");
     await page.keyboard.press("Escape");
     await frame().getByText("最初の本文追記",{exact:true}).first().waitFor();
@@ -133,6 +141,12 @@ try {
     await meta.fill(metaChanged);
     await page.locator(".document-name").filter({hasText:"*"}).waitFor();
     await cancelReload();
+    const dirtyMetadata=page.locator(".document-name").filter({hasText:"metadata.adoc *"});
+    await dirtyMetadata.click();
+    const retainedHeading=frame().getByRole("heading",{name:"変更中の見出し"});
+    await retainedHeading.waitFor();
+    await dirtyMetadata.waitFor();
+    await retainedHeading.click();
     assert.equal(await meta.inputValue(),metaChanged);
     await meta.press("Escape");
     await frame().getByRole("heading",{name:"変更中の見出し"}).waitFor();
