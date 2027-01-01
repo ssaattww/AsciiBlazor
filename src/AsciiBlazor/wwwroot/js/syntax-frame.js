@@ -525,6 +525,11 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
             edit(b,idx!==null?parsed[idx].index:image?null:offset,idx);
         });
         el.addEventListener('keydown',event=>{
+            if(event.key==='Escape'&&!event.defaultPrevented&&!composing&&!event.isComposing&&event.keyCode!==229&&active?.block===b&&active.quoteView){
+                event.preventDefault();
+                if(helper){off();active.input.focus();return;}
+                finish();el.focus();return;
+            }
             const cell=event.target.closest('td,th');
             if(cell&&event.target===cell){
                 if(cell.closest('table')!==localTable(b))return;
