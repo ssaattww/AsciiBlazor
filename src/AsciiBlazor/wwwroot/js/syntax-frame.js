@@ -8,12 +8,12 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
     let diagramRevision=0, diagramTimer, diagramSignature;
     const names = {heading:'見出し', paragraph:'段落', cell:'表のセル', quote:'引用本文', item:'項目','list-text':'項目本文','block-text':'ブロック本文', code:'コード',image:'画像',range:'原文'};
     const insertions = {table:'表',image:'画像',heading:'見出し',ulist:'箇条書き',olist:'番号付きリスト',code:'コードブロック',quote:'引用'};
-    function editFigure(target,dir,tail=false) {
+    function editFigure(target,draft=null) {
         const channel=new MessageChannel();
         document.body.inert=true;
         return new Promise(resolve=>{
             channel.port1.onmessage=e=>{channel.port1.close();document.body.inert=false;resolve(e.data);};
-            port.postMessage({type:'edit-figure',target,dir,tail},[channel.port2]);
+            port.postMessage({type:'edit-figure',target,draft},[channel.port2]);
         });
     }
     const parts = value => value.match(/^(={1,6} |\* |\. )?(.*)$/su);
@@ -106,7 +106,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
         b.revision=token;
         if (!port || !b.raw || b.group.literal&&b.group.kind!=='range' || b.raw===b.group.original&&!b.group.quoteChanged) return;
         pending.set(b.id,{b,raw:b.raw});
-        port.postMessage({type:'render-block', id:b.id, revision:token, raw:b.raw,imagesDir:b.group.imagesDir,tableExpected:b.tableExpected,expectedCaption:b.tableCaptionExpected,isTable:b.group.tableRange,tableCaption:b.group.tableCaption,tableContext:b.group.paragraphRange||b.tableExpected||b.group.tableRange||/^\[cols=.*\]\n\|===/.test(b.raw)?b.group.tableContext:null});
+        port.postMessage({type:'render-block', id:b.id, revision:token, raw:b.raw,imagesDir:b.imagesDir??b.group.imagesDir,tableExpected:b.tableExpected,expectedCaption:b.tableCaptionExpected,isTable:b.group.tableRange,tableCaption:b.group.tableCaption,tableContext:b.group.paragraphRange||b.tableExpected||b.group.tableRange||/^\[cols=.*\]\n\|===/.test(b.raw)?b.group.tableContext:null});
     }
     const off = () => { if (helper) { helper.remove(); helper=null; } };
     function label(b) {
@@ -565,14 +565,14 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
             const image=event.target.closest('img');
             const parsed=image&&image.dataset.editImageTarget?imageMacros(b.raw):[];
             const candidates=parsed.map((m,i)=>({m,i})).filter(({m})=>{
-                const dir=b.group.imagesDir?.replace(/\/$/,'');
+                const dir=(b.imagesDir??b.group.imagesDir)?.replace(/\/$/,'');
                 const src=dir?dir+'/'+m[1]:m[1], alt=m[2].split(',')[0];
                 return src===image.dataset.editImageTarget&&alt===image.alt;
             });
             const idx=candidates.length===1?candidates[0].i:null;
             if(insertions.drawing && image && /\.(?:dio|drawio)\.svg$/i.test(image.dataset.editImageTarget??'')){
                 const target=image.dataset.editImageTarget;
-                const result=await editFigure(target,'');
+                const result=await editFigure(target);
                 if(!result?.ordinary){
                     if(result?.image){
                         for(const node of document.querySelectorAll('img[data-edit-image-target]'))if(node.dataset.editImageTarget===target)node.src=result.image;
@@ -627,7 +627,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
     function register(target,tail=false) {
         const original=tail?'':(target.dataset.liveRaw ?? target.dataset.syntaxPrefix+target.textContent);
         const g={sourceOwner:target.dataset.sourceOnly?undefined:target.closest('[data-source-owner]')?.dataset.sourceOwner,line:tail?-1:Number(target.dataset.editLine),part:Number(target.dataset.editPart||0),
-            original,quoteRaw:original,quoteDirective:target.dataset.quoteDirective==='true',quoteFormat:target.dataset.quoteDirective&&target.querySelector('[data-code-format]')?JSON.parse(target.querySelector('[data-code-format]').dataset.codeFormat):null,termDelimiter:target.dataset.termDelimiter,callout:target.dataset.callout==='true',definition:target.dataset.definition==='true',codeFormat:target.dataset.codeFormat ? JSON.parse(target.dataset.codeFormat) : null,listPrefix:target.dataset.listPrefix||null,paragraphRange:target.dataset.paragraphRange==='true',tableRange:target.dataset.tableRange==='true',tableCaption:target.dataset.tableCaption,kind:target.dataset.editKind,beforeMetadata:target.dataset.beforeMetadata==='true',sourceOnly:target.dataset.sourceOnly==='true',regionLabel:target.getAttribute('aria-label')||'',tableContext:tail?tailTableContext:(target.dataset.tableContext?JSON.parse(target.dataset.tableContext):null),imagesDir:tail?(tailTableContext?.imagesdir||''):(target.dataset.imagesDir||''),tail,joinBefore:target.dataset.joinBefore==='true',blocks:[],anchor:document.createComment('source')};
+            original,quoteRaw:original,quoteDirective:target.dataset.quoteDirective==='true',quoteFormat:target.dataset.quoteDirective&&target.querySelector('[data-code-format]')?JSON.parse(target.querySelector('[data-code-format]').dataset.codeFormat):null,termDelimiter:target.dataset.termDelimiter,callout:target.dataset.callout==='true',definition:target.dataset.definition==='true',codeFormat:target.dataset.codeFormat ? JSON.parse(target.dataset.codeFormat) : null,listPrefix:target.dataset.listPrefix||null,paragraphRange:target.dataset.paragraphRange==='true',tableRange:target.dataset.tableRange==='true',tableCaption:target.dataset.tableCaption,kind:target.dataset.editKind,beforeMetadata:target.dataset.beforeMetadata==='true',sourceOnly:target.dataset.sourceOnly==='true',regionLabel:target.getAttribute('aria-label')||'',tableContext:tail?tailTableContext:(target.dataset.tableContext?JSON.parse(target.dataset.tableContext):null),imagesDir:target.dataset.imagesDir||'',tail,joinBefore:target.dataset.joinBefore==='true',blocks:[],anchor:document.createComment('source')};
         g.literal=['cell','quote','code','range','list-text','block-text'].includes(g.kind);
         for(const node of target.querySelectorAll('[data-diagram-line]'))node.dataset.diagramLine=String(Number(node.dataset.diagramLine)-g.line);
         if(g.kind==='cell'){
@@ -759,10 +759,10 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
         if(active&&!composing&&!pointerTransfer&&!active.block.el.contains(document.activeElement))finish();
     }
     function blockState(b){
-        return {raw:b.raw,lineMap:b.lineMap,tableExpected:b.tableExpected,tableCaptionExpected:b.tableCaptionExpected,invalidTable:b.invalidTable};
+        return {raw:b.raw,lineMap:b.lineMap,tableExpected:b.tableExpected,tableCaptionExpected:b.tableCaptionExpected,invalidTable:b.invalidTable,imagesDir:b.imagesDir};
     }
     function sameState(a,b){
-        return a.raw===b.raw&&a.lineMap===b.lineMap&&a.tableExpected===b.tableExpected&&a.tableCaptionExpected===b.tableCaptionExpected&&a.invalidTable===b.invalidTable;
+        return a.raw===b.raw&&a.lineMap===b.lineMap&&a.tableExpected===b.tableExpected&&a.tableCaptionExpected===b.tableCaptionExpected&&a.invalidTable===b.invalidTable&&a.imagesDir===b.imagesDir;
     }
     function restoreBlockState(b,state){
         if(sameState(b,state))return;
@@ -1159,25 +1159,35 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
         if(!active)edit(b,start);
         const input=active.input;
         off();
-        const submit=raw=>{
+        const insertion=raw=>{
             const index=group.blocks.indexOf(b);
-            if(index<0)return;
+            if(index<0)return null;
             const before=snapshot(group), left=b.raw.slice(0,start), right=b.raw.slice(end);
-            active=null;off();
             // Retain the two exact text fragments on opposite sides of the new block.
             const values=[...before.slice(0,index),...(left?[left]:[]),raw,...(right?[right]:[]),...before.slice(index+1)];
             values.states=[...before.states.slice(0,index),...(left?[left===b.raw?before.states[index]:null]:[]),null,
                 ...(right?[right===b.raw?before.states[index]:null]:[]),...before.states.slice(index+1)];
+            return {before,values,index,at:index+Number(!!left)};
+        };
+        const submit=(raw,plan=insertion(raw))=>{
+            if(!plan)return;
+            const {before,values,index,at}=plan;
+            active=null;off();
             rebuild(group,values);layoutLists();
-            const inserted=group.blocks[index+Number(!!left)];
+            const inserted=group.blocks[at];
             lastCaret={block:inserted,start:0,end:0};inserted.el.focus();
             record(group,before,snapshot(group),index,start);dirty();
         };
         if(kind==='drawing'){
-            const result=await editFigure(null,b.group.imagesDir||'',b.group.tail);
-            if(result?.reference && b.el.isConnected){
-                if(b.group.tail) b.group.imagesDir=result.imagesDir;
-                submit('image::'+result.reference+'[図]');
+            const name='figure-'+crypto.randomUUID().replaceAll('-','')+'.drawio.svg';
+            const raw='image::'+name+'[図]',plan=insertion(raw);
+            if(!plan)return;
+            const draft=changes(groups.map(g=>g===group?{...g,blocks:plan.values.map((raw,i)=>({...plan.values.states[i],raw}))}:g));
+            const result=await editFigure(null,{name,edits:draft});
+            if(result?.reference===name&&result.target&&b.el.isConnected){
+                const dir=result.target===name?'':result.target.slice(0,-name.length-1);
+                plan.values.states[plan.at]={imagesDir:dir};
+                submit(raw,plan);
             }
             return;
         }

@@ -5,44 +5,81 @@
 import {prepareDocument} from './PreviewFixture.js';
 import {mountVisual} from '../src/AsciiBlazor/wwwroot/js/visual-document.js';
 const svg='data:image/svg+xml;base64,'+btoa('<svg xmlns="http://www.w3.org/2000/svg" width="40" height="30"><rect width="40" height="30" fill="blue"/></svg>');
-const name='figure-example.drawio.svg', macro='image::'+name+'[図]';
 function check(value,message){if(!value)throw Error(message);}
 async function until(test,message){for(let i=0;i<200;i++){if(test())return;await new Promise(r=>setTimeout(r,10));}throw Error(message);}
-async function insert(source,line,dir){
+// Only these fixture documents have single-line paragraphs and tail edits.
+// The managed host tests exercise the actual ElementSyntax.ApplyLive boundary.
+function apply(source,edits){
+    const lines=source.split('\n');
+    for(const edit of [...edits].sort((a,b)=>(b.line===-1?lines.length:b.line)-(a.line===-1?lines.length:a.line))){
+        if(edit.operation==='end')lines.push('',...edit.text.split('\n'));
+        else {check(edit.operation==='replace','unexpected source operation');lines.splice(edit.line,1,...edit.text.split('\n'));}
+    }
+    return lines.join('\n');
+}
+async function insert(source,line,dir,{typed=null,earlier=null,cancel=false}={}){
     const view=await prepareDocument(source,true,true);
     const {html}=view.editable(true), frame=document.createElement('iframe');
     frame.allow='focus-without-user-activation *';frame.style='width:800px;height:450px';frame.sandbox.add('allow-scripts','allow-same-origin');document.body.append(frame);
     const received=[], images={};
-    const expected=dir ? dir+'/'+name : name;
+    let expected,macro,planned;
     const ctrl=mountVisual(frame,html,{invokeMethodAsync:async(method,...args)=>{
         if(method==='EditFigure'){
+            const draft=args[2];
             received.push(args.slice(1));
-            const target=args[2] ? args[2]+'/'+name : name;
-            images[target]=svg;
-            return {reference:name,image:svg};
+            check(args[1]===null&&/^figure-[a-f0-9]{32}\.drawio\.svg$/.test(draft.name),'new figure name');
+            macro='image::'+draft.name+'[図]';
+            expected=dir ? dir+'/'+draft.name : draft.name;
+            planned=apply(source,draft.edits);
+            const candidate=await prepareDocument(planned);
+            check(candidate.imageTargets().join()===expected,'candidate image directory differs from expected: '+candidate.imageTargets().join());
+            if(cancel)return null;
+            images[expected]=svg;
+            return {reference:draft.name,image:svg,target:expected};
         }
         if(method==='ReadLiveImages')return args[1].map(target=>images[target]);
         return false;
-    }},1,true,source);
+    }},1,true);
     try{
         await ctrl.read();ctrl.resume();const doc=frame.contentDocument;
         await until(()=>!doc.body.inert,'locked at startup');
-        const field=doc.querySelector('[data-live-line="'+line+'"]');
-        field.focus();field.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
-        const input=doc.querySelector('textarea');check(input,'cannot open insertion position');
-        input.setSelectionRange(input.value.length,input.value.length);
+        function openInput(at,value){
+            const field=doc.querySelector('[data-live-line="'+at+'"]');
+            field.focus();field.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
+            const input=doc.querySelector('textarea');check(input,'cannot open insertion position');
+            if(value!==null){input.value=value;input.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText',data:value}));}
+            input.setSelectionRange(input.value.length,input.value.length);
+            return input;
+        }
+        if(earlier){openInput(earlier.line,earlier.text).blur();await until(()=>!doc.querySelector('textarea'),'earlier edit stayed active');}
+        openInput(line,typed);
         await ctrl.insertElement('drawing');
-        await until(()=>received.length===1,'drawio did not receive insertion');
-        check(received[0][0]===null&&received[0][1]===dir,'line '+line+' expected '+JSON.stringify(dir)+', got '+JSON.stringify(received[0]));
-        await until(()=>doc.querySelector('img[data-edit-image-target="'+expected+'"]'),'inserted figure did not render at '+expected);
-        const [edit]=await ctrl.read();
-        check(edit.line===line&&edit.text.endsWith(macro),'source image directive changed unexpectedly');
-        const saved=line===-1 ? source+'\n\n'+edit.text : source.split('\n').map((text,index)=>index===line?edit.text:text).join('\n');
+        await until(()=>received.length===1&&!doc.body.inert,'drawio did not complete insertion');
+        if(cancel){
+            const edits=await ctrl.read();
+            check(!edits.some(e=>e.text.includes(macro))&&edits.some(e=>e.text===typed)&&!doc.querySelector('img'),'cancel changed the original pending source');
+            return;
+        }
+        const visible=()=>doc.querySelector('img[data-edit-image-target="'+expected+'"]');
+        await until(visible,'inserted figure did not render at '+expected);
+        const edits=await ctrl.read();
+        const saved=apply(source,edits);
+        check(saved===planned&&edits.some(e=>e.line===line&&e.text.endsWith(macro)),'applied source differs from the validated insertion');
         const reopened=await prepareDocument(saved);
         check(reopened.imageTargets().join()===expected,'reopened reference differs from saved file');
         const out=await reopened.render(reopened.imageTargets().map(target=>images[target]));
         const shared=new DOMParser().parseFromString(out,'text/html').querySelector('img');
         check(shared?.getAttribute('src')===svg,'shared HTML lost saved figure');
+        ctrl.resume();await until(()=>!doc.body.inert,'locked before undo');
+        function key(key){doc.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key,ctrlKey:true,bubbles:true,cancelable:true}));}
+        key('z');
+        const undone=apply(source,await ctrl.read());
+        check(!undone.includes(macro)&&(!typed||undone.includes(typed))&&(!earlier||undone.includes(earlier.text)),'undo lost pending attribute or unrelated edit');
+        ctrl.resume();await until(()=>!doc.body.inert,'locked before redo');key('y');
+        check(apply(source,await ctrl.read())===planned,'redo changed insertion source or unrelated edit');
+        ctrl.resume();await until(()=>!doc.body.inert,'locked after redo');
+        doc.querySelector('textarea')?.blur();
+        await until(visible,'redo lost correct image directory');
     }finally{ctrl.close();frame.remove();}
 }
 try{
@@ -53,6 +90,11 @@ try{
     await insert(changed+'\n\n:imagesdir!:',-1,'');
     await insert('= T\n\nBody',-1,'');
     await insert('= T\n\nBody\n\n:imagesdir: ./assets/',-1,'./assets');
+    await insert('= T\n:imagesdir: assets\n\nBody',-1,'other',{typed:':imagesdir: other'});
+    await insert('= T\n\nBody',-1,'assets',{typed:':imagesdir: assets'});
+    await insert('= T\n:imagesdir: assets\n\nBody',-1,'',{typed:':imagesdir!:'});
+    await insert('= T\n:imagesdir: assets\n\nFirst\n\nSecond',-1,'other',{earlier:{line:3,text:':imagesdir: other\n\nFirst'}});
+    await insert('= T\n:imagesdir: assets\n\nBody',-1,'other',{typed:':imagesdir: other',cancel:true});
     document.querySelector('output').textContent='PASS';
 }catch(e){document.querySelector('output').textContent='FAIL: '+e.message;}
 </script>

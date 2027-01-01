@@ -48,18 +48,24 @@ try {
             Click-VisibleButton (Find-VisibleName '取り消す') -Pointer
             $null=Wait-Until -Description 'Document resumed after cancel' -Condition { !(Find-VisibleName '図を保存') }
         }
-        { $_ -in 'new','tail' } {
+        { $_ -in 'new','tail','pending-tail' } {
             $paragraph=Wait-Until -Description 'Caret destination for new diagram' -Condition {
-                if ($DrawioMode -eq 'tail') { Find-VisibleName '文書末尾の入力位置' }
+                if ($DrawioMode -in 'tail','pending-tail') { Find-VisibleName '文書末尾の入力位置' }
                 else { Find-VisibleName '編集を試すときは、この文書と assets を一緒にコピーしてください。' }
             }
             Click-VisibleButton $paragraph -Pointer
             Send-OwnedMenuKey '{END}'
             $field=Wait-Until -Description 'Paragraph source at caret' -Condition {Find-VisibleName '要素の AsciiDoc 構文'}
-            Click-VisibleButton $field -Pointer -RightClick
-            $null=Wait-Until -Description 'Caret context menu' -Condition {Find-VisibleName '要素の種類'}
-            # The context menu is an expanded listbox. End selects the final insertion command (図を挿入).
-            Send-OwnedMenuKey '{END}'
+            if ($DrawioMode -eq 'pending-tail') {
+                Send-OwnedMenuKey ':imagesdir: other'
+                # Invoke without saving or remounting; the pending textarea is the only copy of this attribute.
+                Open-MenuCommand '挿入' '図を作成'
+            } else {
+                Click-VisibleButton $field -Pointer -RightClick
+                $null=Wait-Until -Description 'Caret context menu' -Condition {Find-VisibleName '要素の種類'}
+                # The context menu is an expanded listbox. End selects the final insertion command (図を挿入).
+                Send-OwnedMenuKey '{END}'
+            }
             $save=Wait-DiagramReady
             Click-VisibleButton $save -Pointer
             $null=Wait-Until -Description 'Inserted diagram saved' -Condition { Find-VisibleName '図を保存しました。' }

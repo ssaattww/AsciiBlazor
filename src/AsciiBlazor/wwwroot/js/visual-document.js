@@ -526,7 +526,7 @@ export function editableDocument(sourceTree, baseCss, policy, mapping, syntax = 
 }
 
 const mounts = new WeakMap();
-export function mountVisual(frame, html, dotnet, generation, figures = false, source = '') {
+export function mountVisual(frame, html, dotnet, generation, figures = false) {
     const existing = mounts.get(frame);
     if (existing?.generation === generation) return existing.controller;
     existing?.controller.close();
@@ -537,21 +537,8 @@ export function mountVisual(frame, html, dotnet, generation, figures = false, so
             if (e.data?.type === 'edit-figure' && e.ports[0]) {
                 const reply=e.ports[0];
                 if (!figures) { reply.postMessage(null);reply.close();return; }
-                (async()=>{
-                    let dir=e.data.dir??'';
-                    if(e.data.tail && e.data.target===null){
-                        // The last body block's snapshot omits attribute changes after that block.
-                        // Evaluate the actual insertion position with the existing AsciiDoc parser.
-                        const {prepareDocument}=await import('./file-preview.js');
-                        const probe=crypto.randomUUID()+'.drawio.svg';
-                        const prepared=await prepareDocument(source+'\n\nimage::'+probe+'[]');
-                        const target=prepared.imageTargets().find(t=>t===probe||t.endsWith('/'+probe));
-                        if(!target)return null;
-                        dir=target===probe?'':target.slice(0,-probe.length-1);
-                    }
-                    const value=await dotnet.invokeMethodAsync('EditFigure',generation,e.data.target??null,dir);
-                    return value&&{...value,imagesDir:dir};
-                })().then(value=>reply.postMessage(value)).catch(()=>reply.postMessage(null)).finally(()=>reply.close());
+                dotnet.invokeMethodAsync('EditFigure',generation,e.data.target??null,e.data.draft??null)
+                    .then(value=>reply.postMessage(value)).catch(()=>reply.postMessage(null)).finally(()=>reply.close());
                 return;
             }
             if (e.data?.type === 'color-code') {

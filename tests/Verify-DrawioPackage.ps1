@@ -39,6 +39,15 @@ try {
     if ($tailRef.Count -ne 1 -or !(Test-Path (Join-Path $inputs ("assets/"+$tailRef[0].Groups[1].Value))) -or (Test-Path (Join-Path $inputs $tailRef[0].Groups[1].Value))) { throw 'Tail insertion did not respect the final imagesdir.' }
     & $test -ExePath $exe -StartupArguments @($tailDoc) -DrawioMode 'reopen-new' -DrawioEvidence $evidence
     Write-Host 'PASS: restored new image was opened in the official editor; the editor sends data only after observing the iframe policy and its local subresource request.'
+    $pendingDoc=Join-Path $inputs 'pending.adoc'
+    $null=New-Item -ItemType Directory -Path (Join-Path $inputs 'other') -Force
+    [IO.File]::WriteAllLines($pendingDoc, @('= Pending',':imagesdir: assets','','本文'))
+    & $test -ExePath $exe -StartupArguments @($pendingDoc) -DrawioMode 'pending-tail' -DrawioEvidence $evidence
+    $pendingSource=[IO.File]::ReadAllText($pendingDoc)
+    $pendingRef=[regex]::Matches($pendingSource,'image::(figure-[0-9a-f]{32}\.drawio\.svg)\[図\]')
+    if ($pendingRef.Count -ne 1 -or !$pendingSource.Contains(':imagesdir: other') -or !(Test-Path (Join-Path $inputs ("other/"+$pendingRef[0].Groups[1].Value))) -or (Test-Path (Join-Path $inputs ("assets/"+$pendingRef[0].Groups[1].Value)))) { throw 'Pending imagesdir was not applied to the new diagram.' }
+    & $test -ExePath $exe -StartupArguments @($pendingDoc) -DrawioMode 'reopen-new' -DrawioEvidence $evidence
+    Write-Host 'PASS: pending direct-edit attribute selected the correct folder; application restart reopened that diagram.'
     $manifest=Join-Path $run 'plugins/enabled.txt'
     [IO.File]::WriteAllLines($manifest,@([IO.File]::ReadAllLines($manifest) | Where-Object { $_ -ne 'AsciiBlazor.Drawio' }))
     & $test -ExePath $exe -StartupArguments @($doc) -DrawioMode 'disabled' -DrawioEvidence $evidence
