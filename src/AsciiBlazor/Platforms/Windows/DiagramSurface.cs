@@ -1,6 +1,7 @@
 using System.Text.Json;
 using AsciiBlazor.Preview;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.Web.WebView2.Core;
 
 namespace AsciiBlazor;
@@ -9,6 +10,8 @@ namespace AsciiBlazor;
 internal sealed class DiagramSurface : ILocalDiagramSurface
 {
     private const string BridgeUrl = DiagramAssets.BridgeUrl;
+    private static string? lastDataFolder;
+    private static uint? lastBrowser;
 
     public Task<string?> OpenAsync(string bridgeDirectory, string editorDirectory, string model) =>
         MainThread.InvokeOnMainThreadAsync(() => ShowAsync(bridgeDirectory, editorDirectory, model));
@@ -26,6 +29,28 @@ internal sealed class DiagramSurface : ILocalDiagramSurface
         Exception? failure = null;
         bool closed = false, coreReady = false, filterRegistered = false, editorReady = false, policyServed = false, editorResourceObserved = false;
         var navigation = "未完了";
+        var sameProfile = "初回";
+        var sameBrowser = "初回";
+        var frameNavigation = "未完了";
+        var frameDom = false;
+        var scriptState = "未取得";
+        int successful = 0, blocked = 0, missing = 0, others = 0;
+        var scripts = new int[5];
+        CoreWebView2Frame? editorFrame = null;
+        AutomationProperties.SetAutomationId(dialog, "DrawioStartupDiagnostics");
+        void PublishDiagnostic()
+        {
+            if (closed) return;
+            try
+            {
+                AutomationProperties.SetHelpText(dialog, $"profile={sameProfile}; browser={sameBrowser}; top={navigation}; iframe={frameNavigation}; dom={frameDom}; " +
+                    $"200={successful}; 403={blocked}; 404={missing}; other={others}; boot/pre/app/main/post={string.Join("/", scripts)}; " +
+                    $"CSP={policyServed}; assets={editorResourceObserved}; init={editorReady}; script={scriptState}");
+            }
+            catch (Exception ex) when (ex is not (OutOfMemoryException or AccessViolationException))
+            { System.Diagnostics.Debug.WriteLine("Draw.io UIA diagnostic unavailable: " + ex.GetType().Name); }
+        }
+        PublishDiagnostic();
         dialog.Opened += async (_, _) =>
         {
             try
@@ -34,6 +59,11 @@ internal sealed class DiagramSurface : ILocalDiagramSurface
                 if (closed) return;
                 var core = view.CoreWebView2;
                 coreReady = true;
+                sameProfile = lastDataFolder is null ? "初回" : lastDataFolder == core.Environment.UserDataFolder ? "同一" : "別";
+                sameBrowser = lastBrowser is null ? "初回" : lastBrowser == core.BrowserProcessId ? "同一" : "別";
+                lastDataFolder = core.Environment.UserDataFolder;
+                lastBrowser = core.BrowserProcessId;
+                PublishDiagnostic();
                 core.Settings.AreDevToolsEnabled = false;
                 core.Settings.AreDefaultContextMenusEnabled = false;
                 core.Settings.AreHostObjectsAllowed = false;
@@ -43,7 +73,33 @@ internal sealed class DiagramSurface : ILocalDiagramSurface
                 var assets = new DiagramAssets(bridgeDirectory, editorDirectory);
                 core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All, CoreWebView2WebResourceRequestSourceKinds.All);
                 filterRegistered = true;
-                core.NavigationCompleted += (_, e) => navigation = e.IsSuccess ? "成功" : e.WebErrorStatus.ToString();
+                core.NavigationCompleted += (_, e) =>
+                {
+                    navigation = e.IsSuccess ? "成功" : e.WebErrorStatus.ToString();
+                    PublishDiagnostic();
+                };
+                core.FrameCreated += (_, e) =>
+                {
+                    var frame = e.Frame;
+                    frame.NavigationStarting += (_, nav) =>
+                    {
+                        if (Uri.TryCreate(nav.Uri, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps &&
+                            uri.IsDefaultPort && uri.Host == DiagramAssets.EditorHost && uri.AbsolutePath == "/index.html")
+                            editorFrame = frame;
+                    };
+                    frame.DOMContentLoaded += (_, _) =>
+                    {
+                        if (ReferenceEquals(editorFrame, frame)) { frameDom = true; PublishDiagnostic(); }
+                    };
+                    frame.NavigationCompleted += (_, nav) =>
+                    {
+                        if (ReferenceEquals(editorFrame, frame))
+                        {
+                            frameNavigation = nav.IsSuccess ? "成功" : nav.WebErrorStatus.ToString();
+                            PublishDiagnostic();
+                        }
+                    };
+                };
                 var policy = File.ReadAllText(Path.Combine(bridgeDirectory, "editor.csp")).Trim();
                 core.WebResourceRequested += (_, request) =>
                 {
@@ -55,9 +111,25 @@ internal sealed class DiagramSurface : ILocalDiagramSurface
                         // stream leaves no pinned file handle when the editor closes.
                         var content = asset.Bytes is null ? null : new MemoryStream(asset.Bytes, writable: false).AsRandomAccessStream();
                         request.Response = core.Environment.CreateWebResourceResponse(content, asset.Status, reason, asset.Headers(policy));
-                        if (!asset.Success || !asset.Editor) return;
-                        if (asset.Index) policyServed = true;
-                        else editorResourceObserved = true;
+                        switch (asset.Status)
+                        {
+                            case 200: successful++; break;
+                            case 403: blocked++; break;
+                            case 404: missing++; break;
+                            default: others++; break;
+                        }
+                        if (asset.Success && asset.Editor)
+                        {
+                            if (asset.Index) policyServed = true;
+                            else editorResourceObserved = true;
+                            if (Uri.TryCreate(request.Request.Uri, UriKind.Absolute, out var uri))
+                            {
+                                var script = uri.AbsolutePath switch { "/js/bootstrap.js" => 0, "/js/PreConfig.js" => 1,
+                                    "/js/app.min.js" => 2, "/js/main.js" => 3, "/js/PostConfig.js" => 4, _ => -1 };
+                                if (script >= 0) scripts[script]++;
+                            }
+                        }
+                        PublishDiagnostic();
                     }
                     catch (Exception ex) when (ex is not (OutOfMemoryException or AccessViolationException))
                     {
@@ -88,6 +160,7 @@ internal sealed class DiagramSurface : ILocalDiagramSurface
                         {
                             case "ready":
                                 editorReady = true;
+                                PublishDiagnostic();
                                 // Verify the separate-origin iframe is actually covered before sending document data.
                                 if (!policyServed || !editorResourceObserved)
                                     throw new InvalidDataException("ローカルエディターの通信制限を確認できません。");
@@ -101,6 +174,36 @@ internal sealed class DiagramSurface : ILocalDiagramSurface
                     { failure = ex; dialog.Hide(); }
                 };
                 core.Navigate(BridgeUrl);
+                // Observe only the fixed upstream startup globals before the model is sent.
+                // This diagnostic neither retries the navigation nor changes the editor.
+                while (!closed && !editorReady)
+                {
+                    await Task.Delay(500);
+                    if (closed || editorReady) break;
+                    if (editorFrame is not { } frame) continue;
+                    try
+                    {
+                        if (frame.IsDestroyed() != 0) continue;
+                        var snapshot = await frame.ExecuteScriptAsync("""
+                            ({state:document.readyState, bootstrap:typeof urlParams!=="undefined",
+                            scripts:window.mxScriptsLoaded===true, loaded:window.mxWinLoaded===true,
+                            app:typeof App!=="undefined", error:!!document.getElementById("geStatus")?.textContent})
+                            """);
+                        if (closed || editorReady) break;
+                        using var state = JsonDocument.Parse(snapshot);
+                        var value = state.RootElement;
+                        if (value.ValueKind == JsonValueKind.Object)
+                        {
+                            var readyState = value.GetProperty("state").GetString() switch
+                            { "loading" => "loading", "interactive" => "interactive", "complete" => "complete", _ => "unknown" };
+                            string Flag(string name) => value.GetProperty(name).ValueKind == JsonValueKind.True ? "1" : "0";
+                            scriptState = $"{readyState}:bootstrap={Flag("bootstrap")},scripts={Flag("scripts")},load={Flag("loaded")},app={Flag("app")},error={Flag("error")}";
+                        }
+                    }
+                    catch (Exception ex) when (ex is not (OutOfMemoryException or AccessViolationException))
+                    { scriptState = ex.GetType().Name; }
+                    PublishDiagnostic();
+                }
             }
             catch (Exception ex) { if (!closed) { failure = ex; dialog.Hide(); } }
         };

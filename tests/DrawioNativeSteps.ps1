@@ -15,8 +15,22 @@ function Open-ExistingFigure {
     $image=Wait-Until -Description 'Draw.io image in document' -Condition { Find-VisibleName '温度の作図例' }
     Click-VisibleButton $image -Pointer
 }
+function Write-DrawioDiagnostic {
+    $condition=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::AutomationIdProperty,'DrawioStartupDiagnostics')
+    try {
+        foreach ($root in @(Get-AppRoots)) {
+            $element=$root.FindFirst([System.Windows.Automation.TreeScope]::Subtree,$condition)
+            if ($element -and $element.Current.HelpText) { Write-Host ("Draw.io initialization: "+$element.Current.HelpText); return }
+        }
+        Write-Host 'Draw.io initialization diagnostic not available in UIA.'
+    } catch { Write-Host ("Draw.io diagnostic read failed: "+$_.Exception.GetType().Name) }
+}
 function Wait-DiagramReady {
-    Wait-Until -Description 'Official editor loaded its model' -Condition { $b=Find-VisibleName '図を保存';if ($b -and $b.Current.IsEnabled) { $b } }
+    try {
+        $button=Wait-Until -Description 'Official editor loaded its model' -Condition { $b=Find-VisibleName '図を保存';if ($b -and $b.Current.IsEnabled) { $b } }
+        Write-Host 'PASS: official canvas ready and model loaded.'
+        $button
+    } finally { Write-DrawioDiagnostic }
 }
 try {
     switch ($DrawioMode) {
@@ -39,9 +53,11 @@ try {
             Send-OwnedMenuKey 'CI-Edited'
             Send-OwnedMenuKey '{F2}'
             $null=Wait-Until -Description 'Edited shape text in canvas' -Condition { Find-VisibleName 'CI-Edited' }
+            Write-Host 'PASS: actual native canvas label edited.'
             Save-DrawioWindow 'drawio-windows-opened'
             Click-VisibleButton $save -Pointer
             $null=Wait-Until -Description 'Existing diagram saved' -Condition { Find-VisibleName '図を保存しました。' }
+            Write-Host 'PASS: first native diagram save completed; opening again in the same process.'
             Open-ExistingFigure
             $null=Wait-DiagramReady
             $null=Wait-Until -Description 'Edited label reopened' -Condition { Find-VisibleName 'CI-Edited' }
@@ -71,6 +87,14 @@ try {
             $null=Wait-Until -Description 'Inserted diagram saved' -Condition { Find-VisibleName '図を保存しました。' }
             Open-MenuCommand 'ファイル' '文書を保存'
             $null=Wait-Until -Description 'Document saved with new image' -Condition { Find-VisibleName '文書を保存しました。' }
+        }
+        'reopen-saved' {
+            Open-ExistingFigure
+            $null=Wait-DiagramReady
+            $null=Wait-Until -Description 'Edited label in fresh process' -Condition { Find-VisibleName 'CI-Edited' }
+            Save-DrawioWindow 'drawio-windows-fresh-reopen'
+            Click-VisibleButton (Find-VisibleName '取り消す') -Pointer
+            Write-Host 'PASS: existing saved diagram reopened in a fresh process/profile.'
         }
         'reopen-new' {
             $image=Wait-Until -Description 'Saved new figure rendered after app restart' -Condition { Find-VisibleName '図' }

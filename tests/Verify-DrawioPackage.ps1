@@ -24,7 +24,18 @@ try {
     if ((Get-FileHash $sample).Hash -ne $imageHash) { throw 'Missing assets changed the original diagram.' }
     & dotnet run --file (Join-Path $run 'tools/InstallDrawio.cs') -- $run
     if ($LASTEXITCODE) { throw 'Failed to install the pinned upstream editor.' }
-    & $test -ExePath $exe -StartupArguments @($doc) -DrawioMode 'save' -DrawioEvidence $evidence
+    try { & $test -ExePath $exe -StartupArguments @($doc) -DrawioMode 'save' -DrawioEvidence $evidence }
+    catch {
+        $originalFailure=$_
+        # Diagnose the already-observed same-process failure without turning it into a pass.
+        [xml]$checkSaved=[IO.File]::ReadAllText($sample)
+        if ($checkSaved.DocumentElement.InnerText.Contains('CI-Edited')) {
+            Write-Host 'First save persisted the edited label; comparing a fresh app process/profile.'
+            try { & $test -ExePath $exe -StartupArguments @($doc) -DrawioMode 'reopen-saved' -DrawioEvidence $evidence }
+            catch { Write-Host 'Fresh process comparison also failed.' }
+        }
+        throw $originalFailure
+    }
     [xml]$saved=[IO.File]::ReadAllText($sample)
     [xml]$model=$saved.DocumentElement.GetAttribute('content')
     if (!$saved.DocumentElement.InnerText.Contains('CI-Edited') -or @($model.mxfile.diagram).Count -ne 2 -or (Get-FileHash $doc).Hash -ne $base) { throw 'Existing draw.io model or source document changed unexpectedly.' }
