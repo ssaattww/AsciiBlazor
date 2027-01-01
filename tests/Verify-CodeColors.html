@@ -66,9 +66,25 @@ try{
     const d=frame.contentDocument, block=d.querySelector('.live-block code .tok-string').closest('.live-block');
     const key=(e,k,options={})=>e.dispatchEvent(new KeyboardEvent('keydown',{key:k,bubbles:true,cancelable:true,...options}));
     if(location.search){status.textContent='READY';window.probe={frame,block,values,control,view};}else{
+        const quote=[...d.querySelectorAll('.live-block')].find(b=>b.querySelector('pre')?.textContent===excerpts[0]);
+        if(!quote)throw Error('quotation missing from editor');
+        quote.focus();key(quote,'Enter');
+        await until(()=>quote.querySelector('[aria-label="引用内容（読み取り専用）"] .code-mark'));
+        // Clicking the displayed excerpt again moves browser focus to its block, not the textarea.
+        quote.focus();await Promise.resolve();
+        key(quote,'Escape');
+        await until(()=>!quote.querySelector('textarea')&&quote.querySelector('pre .code-mark'));
+        quote.focus();key(quote,'Enter');
+        await until(()=>quote.querySelector('textarea')?.value==='include::local.cs[tag=sample]');
+        key(quote.querySelector('textarea'),'Escape');
+        await until(()=>!quote.querySelector('textarea'));
         block.focus();key(block,'Enter');
         await until(()=>block.querySelector('.colored-input') && block.querySelector('.code-mirror .code-mark'));
         let input=block.querySelector('textarea');
+        const overlay=block.querySelector('.code-mirror').getBoundingClientRect(),field=input.getBoundingClientRect();
+        if(field.width<=0||field.height<=0||Math.abs(overlay.left-field.left)>1||
+           Math.abs(overlay.top-field.top)>1||overlay.width+1<field.width||overlay.height+1<field.height)
+            throw Error('colored text is clipped outside the active editor: '+JSON.stringify({overlay,field}));
         if(input.value!==values.source)throw Error('focus changed source');
         input.value=values.changed;input.setSelectionRange(5,7);input.dispatchEvent(new InputEvent('input',{bubbles:true}));
         await until(()=>block.querySelector('.code-mirror')?.textContent===values.changed);

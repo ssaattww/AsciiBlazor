@@ -525,6 +525,11 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
             edit(b,idx!==null?parsed[idx].index:image?null:offset,idx);
         });
         el.addEventListener('keydown',event=>{
+            if(event.key==='Escape'&&!event.defaultPrevented&&!composing&&!event.isComposing&&event.keyCode!==229&&active?.block===b&&active.quoteView){
+                event.preventDefault();
+                if(helper){off();active.input.focus();return;}
+                finish();el.focus();return;
+            }
             const cell=event.target.closest('td,th');
             if(cell&&event.target===cell){
                 if(cell.closest('table')!==localTable(b))return;
@@ -713,6 +718,10 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
             }
         }
         b.raw=raw;
+        if(active?.block===b && active.quoteView){
+            const {excerpt,notice}=active.quoteView;
+            excerpt.hidden=raw!==active.initial;notice.hidden=!excerpt.hidden;
+        }
     }
     function remember(changes,index,caret) {
         if (changes.every(({before,after})=>before.length===after.length && before.every((v,i)=>v===after[i]&&sameState(before.states[i],after.states[i]))))return;
@@ -911,7 +920,19 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
         input.className='live-input';
         const prior=b.el.firstElementChild;
         if(prior){const style=getComputedStyle(prior);input.style.font=style.font;input.style.marginBlock=style.marginBlock;}input.setAttribute('aria-label','要素の AsciiDoc 構文');
-        input.value=b.raw; b.el.replaceChildren(input);
+        input.value=b.raw;
+        let quoteView;
+        if(b.group.quoteDirective){
+            // Keep the already rendered excerpt read-only; only the local directive is editable.
+            const excerpt=document.createElement('div'), notice=document.createElement('small');
+            excerpt.setAttribute('role','group');excerpt.setAttribute('aria-label','引用内容（読み取り専用）');
+            excerpt.append(...b.el.childNodes);
+            const label=document.createElement('label');label.textContent='引用元と範囲';
+            input.id='quote-source-'+b.id;label.htmlFor=input.id;
+            notice.setAttribute('role','status');notice.hidden=true;
+            notice.textContent='Esc または別の要素をクリックすると、変更した範囲の引用内容を表示します。';
+            b.el.replaceChildren(excerpt,notice,label,input);quoteView={excerpt,notice};
+        }else b.el.replaceChildren(input);
         if(offset===null){
             const prompt=document.createElement('small');prompt.textContent='原文をクリックするか、矢印キーで入力位置を選んでください。';
             prompt.setAttribute('role','status');b.el.append(prompt);input.readOnly=true;
@@ -919,7 +940,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
             const choose=e=>{if(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home','End'].includes(e.key)||((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='a'))unlock();};
             input.addEventListener('pointerdown',unlock);input.addEventListener('keydown',choose,true);offset=0;
         }
-        active={block:b,input,initial:b.raw,initialState:b.group.tableRange||b.tableExpected||b.lineMap?blockState(b):null};
+        active={block:b,input,quoteView,initial:b.raw,initialState:b.group.tableRange||b.tableExpected||b.lineMap?blockState(b):null};
         let compositionStart;
         input.addEventListener('compositionstart',()=>{composing=true;requestColor(b);compositionStart=snapshot(b.group);});
         input.addEventListener('compositionend',()=>{
@@ -1359,6 +1380,10 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
                 if(b && b.revision===data.revision && item.raw===b.raw){
                     pending.delete(b.id);b.rendered=b.raw;b.html=data.html;
                     if(active?.block!==b && b.el.isConnected)paint(b);
+                    else if(active?.block===b&&active.quoteView&&active.initial===item.raw){
+                        // A delayed resolver reply updates the excerpt without replacing the focused field.
+                        active.quoteView.excerpt.innerHTML=data.html;
+                    }
                     else if(active?.inline?.marker&&!composing&&!helper&&active.block===b&&document.activeElement===active.input){
                         // Apply the parser's result without ending the new inline edit.
                         const projected={...b,el:document.createElement('div')};
