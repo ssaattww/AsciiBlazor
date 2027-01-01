@@ -52,13 +52,15 @@ internal sealed record DocumentAppearance(string Head, string Header, string Foo
         return new(head.ToString(),header.ToString(),footer.ToString());
     }
 
-    internal string Apply(string html)
+    internal string Apply(string html, bool editable = false)
     {
         var end = html.LastIndexOf("</body>", StringComparison.Ordinal);
         var body = html.IndexOf("<body>",StringComparison.Ordinal);
         var head = html.IndexOf("</head>",StringComparison.Ordinal);
         if (head < 0 || body <= head || end <= body) return html;
-        return html.Insert(end,Footer).Insert(body+6,Header).Insert(head,Head);
+        static string Region(string slot, string value, bool editable) => editable
+            ? $"<template data-ascii-appearance=\"{slot}-start\"></template>{value}<template data-ascii-appearance=\"{slot}-end\"></template>" : value;
+        return html.Insert(end,Region("footer",Footer,editable)).Insert(body+6,Region("header",Header,editable)).Insert(head,Region("head",Head,editable));
     }
 
     private static string Fragment(string html, bool head)

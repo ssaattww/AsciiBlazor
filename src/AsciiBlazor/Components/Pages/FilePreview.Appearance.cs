@@ -29,12 +29,11 @@ public partial class FilePreview
             appearance=value;
             if(buffer is not null && !editing)
             {
-                var live = visual is not null;
-                var result=await RenderAsync(path,buffer.Current,visualEditing:live,syntax:live&&syntaxMode);
-                var syntax=syntaxMode;
-                await LeaveVisualAsync();
+                var result=await RenderAsync(path,buffer.Current);
+                // Appearance changes do not change source ownership or start a new edit session.
+                if (controller is not null && !await controller.InvokeAsync<bool>("applyAppearance", result.Layout))
+                    throw new JSException("The appearance slots are unavailable.");
                 (preview,quoteCount,requiresExportWarning)=(result.Html,result.Count,result.RequiresWarning);
-                if(live) { StartLive(result.Visual!,buffer.Current); syntaxMode=syntax; }
                 documentGeneration++;
             }
             ResetPanel(); notice="文書の表示設定を保存しました。";

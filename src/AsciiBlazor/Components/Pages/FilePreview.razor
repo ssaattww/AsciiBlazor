@@ -452,7 +452,7 @@ else if (preview is not null)
         finally { await ResumeVisualAsync(); busy = false; }
     }
 
-    private async Task<(string Html, string? Excerpt, int Count, bool RequiresWarning, VisualDocument? Visual)> RenderAsync(string filePath, string text, QuoteRequest? addition = null, bool visualEditing = false, bool syntax = false, bool opening = false, FolderWorkspace? grant = null)
+    private async Task<(string Html, string? Excerpt, int Count, bool RequiresWarning, VisualDocument? Visual, DocumentAppearance Layout)> RenderAsync(string filePath, string text, QuoteRequest? addition = null, bool visualEditing = false, bool syntax = false, bool opening = false, FolderWorkspace? grant = null)
     {
         await using var module = await JS.InvokeAsync<IJSObjectReference>("import", "./js/file-preview.js");
         var source = text.TrimStart('\uFEFF');
@@ -500,8 +500,8 @@ else if (preview is not null)
         var docinfo = scope is null ? null : await document.InvokeAsync<DocinfoOptions?>("docinfoOptions");
         var layout = await DocumentAppearance.CreateAsync(appearance,scope,filePath,docinfo);
         html = layout.Apply(AdmonitionPresentation.Style(html));
-        if (view is not null) view = view with { Html = layout.Apply(AdmonitionPresentation.Style(view.Html)) };
+        if (view is not null) view = view with { Html = layout.Apply(AdmonitionPresentation.Style(view.Html), editable: true) };
         if (syntax && view is not null) view.QuoteReads = new(filePath, providers, [.. entries]);
-        return (html, addition is null ? null : quoteResults[^1], requests.Length, quotes.RequiresExportWarning, view);
+        return (html, addition is null ? null : quoteResults[^1], requests.Length, quotes.RequiresExportWarning, view, layout);
     }
 }

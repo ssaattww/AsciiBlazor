@@ -457,7 +457,23 @@ export function visualMapping(source, live = false, quoteLine = ()=>undefined, u
 }
 
 // This fixed program runs in a separate opaque-origin frame. Its only port returns text edits.
-function frameEditor() {
+function replaceAppearance(layout) {
+    const slots = ["head", "header", "footer"].map(name => ({
+        start:document.querySelector('template[data-ascii-appearance="'+name+'-start"]'),
+        end:document.querySelector('template[data-ascii-appearance="'+name+'-end"]'),
+        html:layout[name]
+    }));
+    if (slots.some(s=>!s.start||!s.end||s.start.parentNode!==s.end.parentNode||
+        !(s.start.compareDocumentPosition(s.end)&Node.DOCUMENT_POSITION_FOLLOWING)||typeof s.html!=="string")) return false;
+    for (const s of slots) {
+        const range=document.createRange();
+        range.setStartAfter(s.start);range.setEndBefore(s.end);
+        const fragment=range.createContextualFragment(s.html);
+        range.deleteContents();range.insertNode(fragment);
+    }
+    return true;
+}
+function frameEditor(replaceAppearance) {
     const controls = [...document.querySelectorAll('[data-edit-line]')];
     let port;
     function dirty() { port?.postMessage(controls.some(e => e.textContent !== e.dataset.original)); }
@@ -485,6 +501,7 @@ function frameEditor() {
         port = e.ports[0];
         port.onmessage = ({ data, ports }) => {
             if (data === 'resume') { document.body.inert = false; return; }
+            if (data?.type==='appearance') { ports[0]?.postMessage(replaceAppearance(data.layout)); return; }
             document.body.inert = true;
             const changed = controls.filter(el => el.textContent !== el.dataset.original);
             ports[0]?.postMessage(changed.map(el => ({ line: Number(el.dataset.editLine), part: Number(el.dataset.editPart), text: el.innerText })));
@@ -504,7 +521,7 @@ export function editableDocument(sourceTree, baseCss, policy, mapping, syntax = 
         '.live-block.editable-table{padding:12px}.live-block td,.live-block th{height:1.5em;min-width:1.5em}.table-boundary{position:absolute;z-index:4;transform:translate(-50%,-50%);padding:0;width:1.35rem;height:1.35rem;border:1px solid ButtonText;border-radius:50%;font:menu;background:ButtonFace;color:ButtonText;line-height:1}.table-cell-menu{position:absolute;z-index:5;display:grid;padding:.22rem;background:Canvas;border:1px solid GrayText}.table-cell-menu button{text-align:start}.live-block [data-span-selection]{background:color-mix(in srgb, Highlight 18%, Canvas);outline:2px solid Highlight;outline-offset:-2px}.live-block [data-table-selected]{outline:2px solid Highlight;outline-offset:-2px}.live-block td:focus-visible,.live-block th:focus-visible{outline:2px solid Highlight}' +
         '.live-block:has(>.code-mirror){display:block}.code-mirror{position:absolute;inset:0;box-sizing:border-box;pointer-events:none;user-select:none;white-space:pre-wrap;overflow-wrap:break-word;overflow:hidden;padding:0;border:0;background:transparent}.live-input.colored-input{position:relative;color:transparent;caret-color:#233347}.live-input.colored-input::selection{color:HighlightText;background:Highlight}@media(forced-colors:active){.code-mirror{display:none}.live-input.colored-input{color:CanvasText;caret-color:CanvasText}}' +
         '[contenteditable]:focus{outline:2px solid #467ab2;outline-offset:2px}</style></head><body>' + clean.innerHTML +
-        '<script nonce="' + nonce + '">(' + (syntax ? syntaxFrame : frameEditor).toString() + ')(' + (syntax ? JSON.stringify(mapping.structure).replaceAll('<','\\u003c')+','+tableGrid.toString()+','+tableSignature.toString() : '') + ')</' + 'script></body></html>';
+        '<script nonce="' + nonce + '">(' + (syntax ? syntaxFrame : frameEditor).toString() + ')(' + (syntax ? JSON.stringify(mapping.structure).replaceAll('<','\\u003c')+','+tableGrid.toString()+','+tableSignature.toString()+',' : '') + replaceAppearance.toString() + ')</' + 'script></body></html>';
     return { html, slots, headerLine: mapping.structure.headerLine, bodyStartLine: mapping.structure.bodyStartLine };
 }
 
@@ -663,6 +680,15 @@ export function mountVisual(frame, html, dotnet, generation) {
         },
         insertElement(kind) { return ready.then(()=>port1.postMessage({type:'insert-element',kind})); },
         focusListItem(focus,redo=null,beforeFrame=null) { return ready.then(()=>port1.postMessage({type:'focus-list-item',focus,redo,beforeFrame})); },
+        applyAppearance(layout) {
+            return new Promise((resolve, reject) => {
+                const query=new MessageChannel();
+                let expired=false;
+                const timer=setTimeout(()=>{expired=true;query.port1.close();reject(Error('appearance frame unavailable'));},5000);
+                query.port1.onmessage=e=>{clearTimeout(timer);query.port1.close();resolve(e.data===true);};
+                ready.then(()=>{if(!expired)port1.postMessage({type:'appearance',layout},[query.port2]);});
+            });
+        },
         resume() { port1.postMessage('resume'); },
         metadataSpace(height,line,token,focus) { return ready.then(()=>port1.postMessage({type:'metadata-space',height,line,token,focus})); },
         metadataScroll(scroll) { return ready.then(()=>port1.postMessage({type:'metadata-scroll',scroll})); },

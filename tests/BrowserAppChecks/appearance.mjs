@@ -72,6 +72,15 @@ export async function verifyDocinfo({page,frame,action,pick,evidence,temp,browse
     assert.equal(await frame().locator("h1").evaluate(e=>getComputedStyle(e).color),"rgb(17, 34, 51)");
     assert.equal(await frame().locator('iframe,script[type="application/json"]').count(),0);
     await page.screenshot({path:join(evidence,"docinfo-before.png")});
+    const paragraph=frame().getByText("A の本文",{exact:true}).first();
+    await paragraph.click();
+    const edit=frame().locator("textarea:focus").first();
+    await edit.press("End");await edit.press("X");await edit.press("Escape");
+    const changed=frame().getByText("A の本文X",{exact:true}).first();
+    await changed.waitFor();
+    await changed.click();await edit.press("Control+z");assert.equal(await edit.inputValue(),"A の本文");
+    await edit.press("Control+y");assert.equal(await edit.inputValue(),"A の本文X");await edit.press("Escape");
+    await changed.waitFor();
     await action("設定","文書の表示設定");
     const css="h1 {color: #993344} p{font-style:italic}";
     await page.getByRole("textbox",{name:"既定の CSS"}).fill(css);
@@ -84,6 +93,16 @@ export async function verifyDocinfo({page,frame,action,pick,evidence,temp,browse
     assert.deepEqual(await frame().locator("header,footer").allTextContents(),["APP-HEADER","SHARED-HEADER","APP-FOOTER","SHARED-FOOTER","PRIVATE-A-FOOTER"]);
     assert.equal(await hostColor(),colorBefore);
     assert.equal(await frame().locator("h1").evaluate(e=>getComputedStyle(e).color),"rgb(17, 34, 51)");
+    await changed.waitFor();
+    assert.equal(await changed.evaluate(e=>getComputedStyle(e).fontStyle),"italic");
+    await changed.click();await edit.press("Control+z");assert.equal(await edit.inputValue(),"A の本文");
+    await edit.press("Control+y");assert.equal(await edit.inputValue(),"A の本文X");await edit.press("Escape");
+    await changed.waitFor();
+    const [copy]=await Promise.all([page.waitForEvent("download"),action("ファイル","編集した文書のコピーをダウンロード")]);
+    const copyPath=join(temp,"appearance-copy.adoc");await copy.saveAs(copyPath);
+    assert.equal(await readFile(copyPath,"utf8"),files["A.adoc"].replace("A の本文","A の本文X"));
+    await page.getByRole("button",{name:"コピーを取得できたことを確認",exact:true}).click();
+    await page.getByRole("button",{name:"コピーを取得できたことを確認",exact:true}).waitFor({state:"hidden"});
     await page.screenshot({path:join(evidence,"docinfo-after.png")});
     await action("表示","文書のプレビュー");
     await frame().getByText("PRIVATE-A-FOOTER",{exact:true}).waitFor();
@@ -98,6 +117,12 @@ export async function verifyDocinfo({page,frame,action,pick,evidence,temp,browse
         assert.equal(await tab.locator("h1").evaluate(e=>getComputedStyle(e).color),"rgb(17, 34, 51)");
     }finally{await offline.close();}
     await show("B");assert.equal(await keywords(),"PRIVATE-B-HEAD");
+    const bodyB=frame().getByText("B の本文",{exact:true}).first();await bodyB.click();
+    await edit.press("End");await edit.press("Y");
+    await edit.press("Control+z");assert.equal(await edit.inputValue(),"B の本文");
+    await edit.press("Control+y");assert.equal(await edit.inputValue(),"B の本文Y");
+    await edit.press("Control+z");assert.equal(await edit.inputValue(),"B の本文");await edit.press("Escape");
+    await bodyB.waitFor();
     assert.deepEqual(await frame().locator("header,footer").allTextContents(),["APP-HEADER","APP-FOOTER"]);
     assert.equal(await frame().locator("h1").evaluate(e=>getComputedStyle(e).color),"rgb(153, 51, 68)");
     for(const name of ["C","D"]){await show(name);assert.equal(await frame().locator('meta[name=keywords]').count(),0);}
@@ -109,6 +134,7 @@ export async function verifyDocinfo({page,frame,action,pick,evidence,temp,browse
     await pick("文書を開く",join(dir,"A.adoc"));
     await frame().getByRole("heading",{name:"文書 A",exact:true}).waitFor();
     assert.equal(await frame().locator('meta[name=keywords]').count(),0);
+    await pick("文書を開く",copyPath);await frame().getByText("A の本文X",{exact:true}).first().waitFor();
     const stored=await page.evaluate(()=>Object.entries(localStorage));
     assert.equal(stored.length,1);assert(!/PRIVATE-|SHARED-|文書 [AB]|A の本文/.test(stored[0][1]));
     await page.reload();

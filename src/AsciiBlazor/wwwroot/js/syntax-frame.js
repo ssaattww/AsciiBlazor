@@ -1,5 +1,5 @@
 // Runs inside the opaque preview frame. Only parser-issued source anchors become editable.
-export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, tableSignature) {
+export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, tableSignature, replaceAppearance) {
     const groups = [], undo = [], redo = [], listRegions = [];
     let localBranchChanged = false;
     let port, active, helper, lastCaret, listRequestFocus, composing = false, pointerTransfer = false, listPending = false, nextId = 0, revision = 0;
@@ -1426,6 +1426,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
         if(e.source!==parent||e.data!=='ascii-visual-connect'||!e.ports[0])return;
         window.removeEventListener('message',connect);port=e.ports[0];
         port.onmessage=({data,ports})=>{
+            if(data?.type==='appearance'){ports[0]?.postMessage(replaceAppearance(data.layout));return;}
             if(data?.type==='colored-code'){
                 const b=groups.flatMap(g=>g.blocks).find(b=>b.id===data.id);
                 if(!b||b.colorRevision!==data.revision||typeof data.html!=='string')return;
