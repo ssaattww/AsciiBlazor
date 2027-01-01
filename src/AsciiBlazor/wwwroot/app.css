@@ -164,6 +164,6 @@ section h2 { margin: 0 0 .25rem; font-size: 1rem; }
 
 .element-metadata-editor {
     position: fixed; z-index: 6; box-sizing: border-box; margin: 0;
-    padding: .35rem; resize: vertical; font: 1rem/1.5 monospace;
+    padding: .35rem; resize: none; font: 1rem/1.5 monospace;
     color: CanvasText; background: Canvas; border: 1px solid Highlight;
 }

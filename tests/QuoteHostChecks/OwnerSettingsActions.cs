@@ -69,6 +69,24 @@ public partial class FilePreview
         finally { File.Delete(file); }
     }
 
+    internal static async Task CheckMetadataCloseAsync()
+    {
+        const string doc = "[discrete]\r\n=== Heading";
+        var page = new FilePreview { CloseGuard = new(), JS = new FixtureJs(), buffer = new(doc) };
+        page.StartLive(new VisualDocument("", [], null, null), doc);
+        page.controller = new FixtureJs();
+        page.metadataEdit = new(doc, new(0, 1, 2, "floating_title"));
+        int prompts = 0;
+        Task<bool> Cancel() { prompts++; return Task.FromResult(false); }
+        if (!await page.CloseGuard.CheckVisualClose!(Cancel) || prompts != 0) throw new Exception("Unchanged metadata requested discard.");
+        page.UpdateMetadataDraft("[discrete]\n=== Pending");
+        if (!page.CloseGuard.IsDirty) throw new Exception("Metadata draft was not marked dirty.");
+        if (await page.CloseGuard.CheckVisualClose!(Cancel) || prompts != 1 || page.metadataEdit.Draft != "[discrete]\n=== Pending" || page.buffer.Current != doc)
+            throw new Exception("Returning to the editor lost or committed the draft.");
+        if (!await page.CloseGuard.CheckVisualClose!(() => Task.FromResult(true))) throw new Exception("Confirmed discard did not permit closing.");
+        Console.WriteLine("PASS: native close callback checks uncommitted metadata, unchanged, cancel and confirmed discard.");
+    }
+
     private static void Require(bool value)
     {
         if (!value) throw new Exception("Owner settings host boundary check failed.");

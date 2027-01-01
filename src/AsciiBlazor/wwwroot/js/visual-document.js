@@ -608,10 +608,18 @@ export function mountVisual(frame, html, dotnet, generation) {
                 }).catch(()=>{ if(e.data.tableExpected)port1.postMessage({type:'table-invalid',id,revision}); });
                 return;
             }
-            if(e.data?.type==='edit-element-metadata'){
+            if(e.data?.type==='metadata-destination'){
+                const {line,part,offset}=e.data;
+                dotnet.invokeMethodAsync('MetadataDestination',generation,line,part,offset).catch(()=>{});return;
+            }
+            if(e.data?.type==='metadata-position'){
                 const v=e.data,box=frame.getBoundingClientRect();
-                dotnet.invokeMethodAsync('OpenElementMetadata',generation,v.line,Math.round(box.left+frame.clientLeft+v.x),
-                    Math.round(Math.min(innerHeight-90,Math.max(0,box.top+frame.clientTop+v.y))),Math.round(v.width)).catch(()=>{});return;
+                dotnet.invokeMethodAsync('PositionElementMetadata',generation,Math.round(box.left+frame.clientLeft+v.x),
+                    Math.round(box.top+frame.clientTop+v.y),Math.round(v.width),Math.round(v.height),
+                    Math.round(box.top+frame.clientTop),Math.round(box.top+frame.clientTop+frame.clientHeight),Math.round(v.scroll)).catch(()=>{});return;
+            }
+            if(e.data?.type==='edit-element-metadata'){
+                dotnet.invokeMethodAsync('OpenElementMetadata',generation,e.data.line,frame.clientHeight).catch(()=>{});return;
             }
             if (e.data === 'save-document') { dotnet.invokeMethodAsync('SaveLiveDocument', generation).catch(() => {}); return; }
             if(e.data?.type==='list-retag'){
@@ -656,6 +664,8 @@ export function mountVisual(frame, html, dotnet, generation) {
         insertElement(kind) { return ready.then(()=>port1.postMessage({type:'insert-element',kind})); },
         focusListItem(focus,redo=null,beforeFrame=null) { return ready.then(()=>port1.postMessage({type:'focus-list-item',focus,redo,beforeFrame})); },
         resume() { port1.postMessage('resume'); },
+        metadataSpace(height) { return ready.then(()=>port1.postMessage({type:'metadata-space',height})); },
+        metadataScroll(scroll) { return ready.then(()=>port1.postMessage({type:'metadata-scroll',scroll})); },
         close() {
             window.removeEventListener('message', connect);
             port1.close();

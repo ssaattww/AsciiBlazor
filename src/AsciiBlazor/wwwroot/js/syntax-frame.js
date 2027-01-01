@@ -1263,14 +1263,51 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
             if(selectedPanel){selectedPanel.open=true;selectedPanel.querySelector('summary').focus();}
         }
     },true);
+    let metadataAnchor, metadataSpace, metadataDisplay, metadataObserver, metadataRaf=0;
+    function notifyMetadataPosition(){
+        if(!metadataSpace || metadataRaf)return;
+        metadataRaf=requestAnimationFrame(()=>{
+            metadataRaf=0;if(!metadataSpace)return;
+            const {x,y,width,height}=metadataSpace.getBoundingClientRect();
+            port?.postMessage({type:'metadata-position',x,y,width,height,scroll:scrollY});
+        });
+    }
+    function releaseMetadataSpace(){
+        metadataObserver?.disconnect();metadataObserver=null;
+        window.removeEventListener('scroll',notifyMetadataPosition);
+        window.removeEventListener('resize',notifyMetadataPosition);
+        if(metadataSpace){metadataSpace.remove();metadataAnchor.style.display=metadataDisplay;metadataSpace=null;}
+    }
+    function reserveMetadataSpace(height){
+        if(!metadataAnchor?.isConnected){port?.postMessage({type:"metadata-position",x:0,y:0,width:0,height:0,scroll:scrollY});return;}
+        releaseMetadataSpace();
+        const rect=metadataAnchor.getBoundingClientRect();
+        metadataDisplay=metadataAnchor.style.display;
+        metadataSpace=document.createElement('div');
+        metadataSpace.style.height=height+'px';
+        metadataSpace.style.width=rect.width+'px';metadataSpace.style.maxWidth='100%';
+        metadataSpace.setAttribute('aria-hidden','true');
+        metadataAnchor.before(metadataSpace);metadataAnchor.style.display='none';
+        metadataObserver=new ResizeObserver(notifyMetadataPosition);metadataObserver.observe(metadataSpace);
+        window.addEventListener('scroll',notifyMetadataPosition,{passive:true});
+        window.addEventListener('resize',notifyMetadataPosition);
+        notifyMetadataPosition();
+    }
+    document.addEventListener('pointerdown',event=>{
+        if(!metadataSpace||event.button!==0)return;
+        const caret=document.caretRangeFromPoint(event.clientX,event.clientY);
+        const destination=caret&&point(caret.startContainer,caret.startOffset);
+        const target=destination?.b??ordered().find(b=>b.el===event.target.closest('[data-live-id]'));
+        if(target)port?.postMessage({type:'metadata-destination',line:target.group.line,part:target.group.part,offset:destination?.pos??null});
+    },true);
     document.addEventListener('click',event=>{
         if(event.button || event.detail>1 || getSelection()?.toString() || event.target.closest('textarea,input,button,summary,details[data-source-drawer],.table-cell-menu'))return;
         const block=event.target.closest('[data-block-origin]');
         const line=block?.dataset.metadataLine;if(line==null)return;
         if(block.dataset.metadataChildren && event.target.closest(block.dataset.metadataChildren))return;
         event.stopPropagation();
-        const rect=block.getBoundingClientRect();
-        port?.postMessage({type:'edit-element-metadata',line:Number(line),x:rect.x,y:rect.y,width:rect.width});
+        if(!metadataSpace)metadataAnchor=block;
+        port?.postMessage({type:'edit-element-metadata',line:Number(line)});
     },true);
     const controls=[...document.querySelectorAll('[data-edit-line]')];
     // Asciidoctor wraps paragraphs and lists in separate anonymous divs. Flatten
@@ -1386,6 +1423,8 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
                 b.el.querySelector('.code-mirror')?.remove();input.before(mirror);input.classList.add('colored-input');
                 return;
             }
+            if(data?.type==='metadata-space'){if(data.height>0)reserveMetadataSpace(data.height);else releaseMetadataSpace();return;}
+            if(data?.type==='metadata-scroll'){window.scrollTo(0,data.scroll);return;}
             if(data?.type==='insert-element'){insertAtCaret(data.kind);return;}
             if(data?.type==='focus-list-item'){
                 if(data.redo)restoreSteps(redo,data.redo);

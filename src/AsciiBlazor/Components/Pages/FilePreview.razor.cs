@@ -186,6 +186,7 @@ public partial class FilePreview : IAsyncDisposable
                     await visualFrame.FocusAsync(preventScroll: true);
                     await mounted.InvokeVoidAsync("focusListItem", focus, redo, beforeFrame);
                 }
+                if(pendingMetadataScroll is int scroll){pendingMetadataScroll=null;await mounted.InvokeVoidAsync("metadataScroll",scroll);}
             }
             else { await mounted.InvokeVoidAsync("close"); await mounted.DisposeAsync(); }
         }
@@ -229,7 +230,7 @@ public partial class FilePreview : IAsyncDisposable
                 try { changed = (await controller.InvokeAsync<VisualTextEdit[]>("read")).Length > 0; }
                 catch (JSException) { }
             }
-            if ((!changed && visualSource == buffer?.Original) || await confirmDiscard()) return true;
+            if ((!changed && metadataEdit?.HasChanges != true && visualSource == buffer?.Original) || await confirmDiscard()) return true;
             await ResumeVisualAsync();
             return false;
         }
@@ -251,7 +252,7 @@ public partial class FilePreview : IAsyncDisposable
     private async Task<bool> ReadVisualAsync(Action<string, VisualTextEdit, int, int, string>? trackReplacement = null)
     {
         if (visual is null) return true;
-        if (busy || buffer is null) return false;
+        if (busy || buffer is null || metadataEdit is not null) return false;
         busy = true;
         try
         {

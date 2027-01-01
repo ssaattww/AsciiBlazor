@@ -1769,6 +1769,22 @@ try {
     if ($ExportEvidencePath){(Capture-GridPreview $area 'metadata-01-reading').Dispose()}
     Select-ElementMetadata '見出し 10 行目' "[discrete]`n=== Local heading"
     if ($ExportEvidencePath){(Capture-GridPreview $area 'metadata-02-selected').Dispose()}
+    Send-OwnedMenuKey '^{END}X'
+    $null=Wait-Until -Description 'Uncommitted metadata draft' -Condition {
+        $editor=Get-PickerItem '属性を含む要素の AsciiDoc 構文' $true
+        $editor -and $editor.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value.EndsWith('Local headingX')
+    }
+    $null=$process.CloseMainWindow()
+    $back=Wait-Until -Description 'Native close sees the uncommitted metadata draft' -Condition {Find-VisibleName '編集に戻る'}
+    Click-VisibleButton $back
+    $retained=Wait-Until -Description 'Draft retained after canceling native close' -Condition {
+        $editor=Get-PickerItem '属性を含む要素の AsciiDoc 構文' $true
+        if ($editor -and $editor.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value.EndsWith('Local headingX')) {$editor}
+    }
+    if ($ExportEvidencePath){(Capture-GridPreview $area 'metadata-05-close-retained').Dispose()}
+    Click-VisibleButton $retained -Pointer
+    Send-OwnedMenuKey '^{END}{BACKSPACE}'
+    Assert-GridBytes $source
     Send-OwnedMenuKey '^{HOME}+{END}+{RIGHT}{BACKSPACE}{ESC}'
     $null=Wait-Until -Description 'Floating title now included in TOC' -Condition {
         $txt=Get-PreviewText -Observe @('Local heading')
@@ -1816,6 +1832,27 @@ try {
     Select-ElementMetadata '見出し 12 行目' ("$m2`n$key2`n== Duplicate".Replace('B,C','D,E'))
     Send-OwnedMenuKey '{ESC}'
     Write-Host 'PASS: duplicate heading, custom quoted attribute, distinct ID, unchanged neighboring bytes and document attribute.'
+
+    $scrollFile=Join-Path $fixtures.FullName 'metadata-scroll.adoc'
+    $scrollSource="= Scroll`n`n[discrete]`n=== Scroll owner`n`n== Next visible`n`n" + ((1..35 | ForEach-Object {"Scroll paragraph $_`n`n"}) -join '')
+    [IO.File]::WriteAllText($scrollFile,$scrollSource,$withBom)
+    Use-FilePicker $scrollFile
+    Select-ElementMetadata '見出し 4 行目' "[discrete]`n=== Scroll owner"
+    Send-OwnedMenuKey '^{END}X'
+    Select-LiveLine '見出し 6 行目' '== Next visible'
+    Send-OwnedMenuKey '{ESC}'
+    Assert-PreviewText @('Scroll ownerX') @()
+    Send-OwnedMenuKey '^z'
+    Select-ElementMetadata '見出し 4 行目' "[discrete]`n=== Scroll owner"
+    $scrollArea=(Find-VisibleName '文書のプレビュー').Current.BoundingRectangle
+    if ($ExportEvidencePath){(Capture-GridPreview $scrollArea 'metadata-06-before-scroll').Dispose()}
+    for($i=0;$i -lt 12 -and (Get-PickerItem '属性を含む要素の AsciiDoc 構文' $true);$i++) {Scroll-OwnedPreview; Start-Sleep -Milliseconds 150}
+    $null=Wait-Until -Description 'Metadata editor disappears when its owner scrolls outside the frame' -Condition {!(Get-PickerItem '属性を含む要素の AsciiDoc 構文' $true)}
+    if ($ExportEvidencePath){(Capture-GridPreview $scrollArea 'metadata-07-after-scroll').Dispose()}
+    Select-LiveLine '見出し 6 行目' '== Next visible'
+    Send-OwnedMenuKey '{ESC}'
+    if([IO.File]::ReadAllText($scrollFile) -cne $scrollSource){throw 'Scrolling modified original source.'}
+    Write-Host 'PASS: scrolling exits the attribute editor and the next heading remains clickable.'
 
     # Inspect the changed excerpt in the live frame before saving or reopening.
     $liveQuoteFile = Join-Path $fixtures.FullName 'live-quote.adoc'
