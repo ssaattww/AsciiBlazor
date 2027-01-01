@@ -6,6 +6,11 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <EmbeddedResource Include="../../src/AsciiBlazor/Resources/Admonitions/*.svg" LogicalName="Admonitions.%(Filename)%(Extension)" />
+    <Compile Include="../../src/AsciiBlazor/Preview/AdmonitionPresentation.cs" />
+    <EmbeddedResource Include="../../src/AsciiBlazor/Resources/Admonitions/LICENSE.txt" LogicalName="Admonitions.LICENSE.txt" />
+  </ItemGroup>
+  <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <ProjectReference Include="../ExampleQuotePlugin/ExampleQuotePlugin.csproj" ReferenceOutputAssembly="false" Private="false" OutputItemType="BundledQuotePlugin" />
     <ProjectReference Include="../../src/AsciiBlazor.SyntaxHighlighting/AsciiBlazor.SyntaxHighlighting.csproj" ReferenceOutputAssembly="false" Private="false" OutputItemType="BundledQuotePlugin" />

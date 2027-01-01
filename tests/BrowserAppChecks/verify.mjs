@@ -1,3 +1,4 @@
+import { verifyAdmonitions } from "./appearance.mjs";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { readFile, writeFile, mkdir, mkdtemp, cp, rm } from "node:fs/promises";
@@ -77,6 +78,8 @@ try {
     await frame().getByText(/public record Reading/).first().scrollIntoViewIfNeeded();
     await page.screenshot({path:join(evidence,"catalog-quote.png")});
     console.log("PASS: published app under /app/, actual catalog with decoded image and tagged local quote");
+
+    await verifyAdmonitions({page, frame, action, evidence, browser});
 
     const source = join(temp,"entry.adoc");
     const original = Buffer.from("\ufeff= 動作確認\r\n\r\n最初の本文\r\n");

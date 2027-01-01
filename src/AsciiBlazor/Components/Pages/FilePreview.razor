@@ -490,6 +490,8 @@ else if (preview is not null)
             }
             view.Metadata = owners;
         }
+        html = AdmonitionPresentation.Style(html);
+        if (view is not null) view = view with { Html = AdmonitionPresentation.Style(view.Html) };
         if (syntax && view is not null) view.QuoteReads = new(filePath, providers, [.. entries]);
         return (html, addition is null ? null : quoteResults[^1], requests.Length, quotes.RequiresExportWarning, view);
     }
