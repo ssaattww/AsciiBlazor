@@ -164,7 +164,7 @@ public partial class FilePreview
             {
                 "import" or "prepareDocument" => this,
                 "quoteTargets" => new ParsedQuoteRequest[] {new(FixtureTarget,new() {["lines"]="1"})},
-                "codeListings" => Array.Empty<CodeColoring.RenderInput>(),
+                "codeListings" => Array.Empty<CodeRenderInput>(),
                 "imageTargets" => Array.Empty<string>(),
                 "metadataNodes" => Array.Empty<ElementMetadata.Node>(),
                 "diagramInputs" => Array.Empty<DiagramRendering.Input>(),

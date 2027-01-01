@@ -470,9 +470,9 @@ else if (preview is not null)
             if (syntax) entries.Add(new(requests[i], excerpt, before - quotes.Remaining, quotes.RequiresExportWarning));
         }
         var quoteResults = excerpts.Select(excerpt => excerpt.Text).ToList();
-        var quoteHints = excerpts.Select(excerpt => excerpt.Succeeded ? excerpt.Extension ?? "" : null).ToArray();
-        var listingColors = (await document.InvokeAsync<CodeColoring.RenderInput[]>("codeListings", quoteResults, quoteHints))
-            .Select(input => input.Paint(Highlighters)).ToArray();
+        var quoteHints = excerpts.Select(excerpt => new QuoteColorHint(excerpt.Succeeded, excerpt.Extension)).ToArray();
+        var listingColors = (await document.InvokeAsync<CodeRenderInput[]>("codeListings", quoteResults))
+            .Select(input => input.Paint(Highlighters, quoteHints)).ToArray();
         var diagrams = DiagramRendering.Render(await document.InvokeAsync<DiagramRendering.Input[]>("diagramInputs"), DiagramRenderers);
         var html = await document.InvokeAsync<string>("render", results, quoteResults, false, listingColors, diagrams,
             syntax && images.SmallEditableFigures.Count != 0 && FigureEditor is not null ? images.SmallEditableFigures : []);

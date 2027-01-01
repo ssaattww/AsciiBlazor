@@ -4,14 +4,31 @@ using System.Text.Encodings.Web;
 
 namespace AsciiBlazor.Preview;
 
+/// <summary>引用元の取得結果のうち、色付けの判断に使う情報です。</summary>
+public sealed record QuoteColorHint(bool Succeeded, string? Extension);
+
+/// <summary>変換器のコード本文、属性と表示ノードに属する引用の位置を表します。</summary>
+public sealed record CodeRenderInput(string Text, string? Language, string? Highlight, string? Start,
+    int[]? QuoteIndices = null, int? SoleQuoteIndex = null)
+{
+    internal string? Paint(IReadOnlyList<ICodeHighlighter> highlighters, QuoteColorHint?[]? hints = null)
+    {
+        var indices = QuoteIndices ?? [];
+        QuoteColorHint? Hint(int index) => hints is not null && index >= 0 && index < hints.Length ? hints[index] : null;
+        // A missing, failed or inconsistent result must never reach a lexical plugin.
+        // Authored line markers, even on a failed quotation, remain available.
+        var failed = indices.Length > 64 || indices.Distinct().Count() != indices.Length ||
+            SoleQuoteIndex is int sole && (indices.Length != 1 || indices[0] != sole) ||
+            indices.Any(index => index is < 0 or >= 64 || Hint(index)?.Succeeded != true);
+        var extension = !failed && SoleQuoteIndex is int only ? Hint(only)?.Extension : null;
+        return CodeColoring.Paint(new(Text, Language, string.IsNullOrEmpty(extension) ? null : extension, Highlight, Start),
+            failed ? [] : highlighters);
+    }
+}
+
 /// <summary>プラグインの範囲を検証し、表示するコードだけから色と行マーカーのHTMLを組み立てます。</summary>
 internal static class CodeColoring
 {
-    internal sealed record RenderInput(string Text, string? Language, string? QuoteExtension, string? Highlight, string? Start, bool HasFailedQuote)
-    {
-        internal string? Paint(IReadOnlyList<ICodeHighlighter> highlighters) =>
-            CodeColoring.Paint(new(Text, Language, QuoteExtension, Highlight, Start), HasFailedQuote ? [] : highlighters);
-    }
 
     internal static string? Paint(CodeListing listing, IReadOnlyList<ICodeHighlighter> highlighters)
     {

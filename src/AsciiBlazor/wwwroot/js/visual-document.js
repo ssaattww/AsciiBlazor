@@ -548,7 +548,7 @@ export function mountVisual(frame, html, dotnet, generation, figures = false) {
             if (e.data?.type === 'color-code') {
                 const {id, revision, listing}=e.data;
                 if (typeof listing?.text === 'string' && listing.text.length <= 1048576)
-                    dotnet.invokeMethodAsync('ColorLiveCode',generation,listing,false)
+                    dotnet.invokeMethodAsync('ColorLiveCode',generation,listing,null)
                         .then(html=>port1.postMessage({type:'colored-code',id,revision,html})).catch(()=>{});
                 return;
             }
@@ -568,9 +568,9 @@ export function mountVisual(frame, html, dotnet, generation, figures = false) {
                     await Promise.all(prepared.map(async (doc,i)=>{
                         const site=sites[i], result=resolved.get(i);
                         if(!Number.isSafeInteger(site.id))return;
-                        const excerpts=result?[result.text]:[], hints=result?[result.succeeded?(result.extension??''):null]:[];
-                        const colors=await Promise.all(doc.codeListings(excerpts,hints).map(listing=>
-                            dotnet.invokeMethodAsync('ColorLiveCode',generation,{...listing,...site.format},listing.hasFailedQuote).catch(()=>null)));
+                        const excerpts=result?[result.text]:[], hints=result?[{succeeded:result.succeeded,extension:result.extension}]:[];
+                        const colors=await Promise.all(doc.codeListings(excerpts).map(listing=>
+                            dotnet.invokeMethodAsync('ColorLiveCode',generation,{...listing,...site.format},hints).catch(()=>null)));
                         const targets=doc.imageTargets();
                         const images=targets.length?await dotnet.invokeMethodAsync('ReadLiveImages',generation,targets):{values:[],smallEditableFigures:[]};
                         const parsed=new DOMParser().parseFromString(await doc.render(images.values,excerpts,true,colors,[],images.smallEditableFigures),'text/html');
@@ -624,9 +624,9 @@ export function mountVisual(frame, html, dotnet, generation, figures = false) {
                     const prepared=await prepareDocument(raw,false,false,typeof e.data.imagesDir==='string'?e.data.imagesDir:'',e.data.tableContext,null,e.data.isTable?{autoCaption:e.data.tableCaption}:null);
                     const targets=prepared.imageTargets();
                     const images=targets.length?await dotnet.invokeMethodAsync('ReadLiveImages',generation,targets):{values:[],smallEditableFigures:[]};
-                    const excerpts=[],hints=[];
-                    const colors=await Promise.all(prepared.codeListings(excerpts,hints).map(listing=>
-                        dotnet.invokeMethodAsync('ColorLiveCode',generation,listing,listing.hasFailedQuote).catch(()=>null)));
+                    const excerpts=[];
+                    const colors=await Promise.all(prepared.codeListings(excerpts).map(listing=>
+                        dotnet.invokeMethodAsync('ColorLiveCode',generation,listing,null).catch(()=>null)));
                     // Diagram images are resolved together from the entire edited document.
                     const parsed=new DOMParser().parseFromString(await prepared.render(images.values,excerpts,true,colors,[],images.smallEditableFigures),'text/html');
                     if(e.data.tableExpected&&!tableMatches(parsed,e.data.tableExpected,e.data.expectedCaption)){

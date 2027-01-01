@@ -40,8 +40,8 @@ public partial class FilePreview : IAsyncDisposable
 
     /// <summary>編集中のコードだけを現在有効なプラグインで色分けします。</summary>
     [JSInvokable]
-    public string? ColorLiveCode(int session, CodeListing listing, bool hasFailedQuote = false) =>
-        session == visualSession && syntaxMode && visual is not null ? CodeColoring.Paint(listing, hasFailedQuote ? [] : Highlighters) : null;
+    public string? ColorLiveCode(int session, CodeRenderInput listing, QuoteColorHint?[]? hints = null) =>
+        session == visualSession && syntaxMode && visual is not null ? listing.Paint(Highlighters, hints) : null;
 
     /// <summary>編集中の文書全体を現在の原文から組み立て、図の順番と画像容量を再計算します。</summary>
     [JSInvokable]
