@@ -42,15 +42,29 @@ try {
     };
     const frame = () => page.frameLocator("iframe");
     const cancelDeparture=async(action)=>{
-        const waiting = page.waitForEvent("dialog",{timeout:10000});
-        const operation = action();
-        const dialog = await waiting;
-        assert.equal(dialog.type(),"beforeunload");
-        await dialog.dismiss();
-        await operation;
-        assert(!page.isClosed());
+        // waitForEvent removes its one-shot listener on delivery. Keep a
+        // subscription until dismissal finishes so Playwright cannot
+        // automatically close the dialog when its last listener is removed.
+        const keepDialogOpen=()=>{};
+        page.on("dialog",keepDialogOpen);
+        try {
+            const waiting = page.waitForEvent("dialog",{timeout:10000});
+            const operation = action();
+            const dialog = await waiting;
+            assert.equal(dialog.type(),"beforeunload");
+            await dialog.dismiss();
+            await operation;
+            assert(!page.isClosed());
+        } finally { page.off("dialog",keepDialogOpen); }
     };
-    const cancelReload=()=>cancelDeparture(()=>page.reload({timeout:2000}).catch(()=>null));
+    // Request reload at the browser protocol level, like the tab-close test below.
+    // Playwright reload has a navigation deadline even while a beforeunload
+    // prompt is open; a slow runner may cancel the operation before dismissal.
+    const cancelReload=async()=>{
+        const cdp=await page.context().newCDPSession(page);
+        try { await cancelDeparture(()=>cdp.send("Page.reload")); }
+        finally { await cdp.detach(); }
+    };
     const reloadWithoutPrompt=async()=>{
         const dialogs=[];
         const watch=d=>{dialogs.push(d.type());return d.accept();};

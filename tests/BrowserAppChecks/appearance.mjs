@@ -51,6 +51,7 @@ export async function verifyDocinfo({page,frame,action,pick,evidence,temp,browse
         "C.adoc":"= 文書 C\n\nC の本文\n",
         "D.adoc":"= 文書 D\n:docinfo: shared\n:docinfodir: ../outside\n\nD の本文\n",
         "E.adoc":"= 文書 E\n:docinfo: shared-header\n:docinfodir: details\n\nE の本文\n",
+        ...Object.fromEntries([["F","."],["G","./details"],["H","details/"],["I","/details"],["J","details/../details"],["K","C:/details"],["L","\\details"]].map(([name,dir])=>[name+".adoc","= 文書 "+name+"\n:docinfo: shared-header\n:docinfodir: "+dir+"\n\n本文\n"])),
         "details/docinfo-header.html":"<header>SUBFOLDER-HEADER</header>",
         "details/docinfo-footer.html":"<footer>UNSELECTED-SUBFOLDER-FOOTER</footer>",
         "docinfo.html":'<meta name="keywords" content="SHARED-HEAD"><style>h1{color:#112233} @import url(https://example.invalid/theme); p{background-image:url(https://example.invalid/pic)}</style><script type="application/json">"unused"</script>',
@@ -100,9 +101,11 @@ export async function verifyDocinfo({page,frame,action,pick,evidence,temp,browse
     assert.deepEqual(await frame().locator("header,footer").allTextContents(),["APP-HEADER","APP-FOOTER"]);
     assert.equal(await frame().locator("h1").evaluate(e=>getComputedStyle(e).color),"rgb(153, 51, 68)");
     for(const name of ["C","D"]){await show(name);assert.equal(await frame().locator('meta[name=keywords]').count(),0);}
-    await show("E");
-    assert.deepEqual(await frame().locator("header,footer").allTextContents(),["APP-HEADER","SUBFOLDER-HEADER","APP-FOOTER"]);
-    assert.equal(await frame().locator("meta[name=keywords]").count(),0);
+    for(const [name, header] of [["E","SUBFOLDER-HEADER"],["F","SHARED-HEADER"],["G","SUBFOLDER-HEADER"],["H","SUBFOLDER-HEADER"],["I",null],["J",null],["K",null],["L",null]]) {
+        await show(name);
+        assert.deepEqual(await frame().locator("header,footer").allTextContents(),["APP-HEADER",...header?[header]:[],"APP-FOOTER"],name);
+        assert.equal(await frame().locator("meta[name=keywords]").count(),0);
+    }
     await pick("文書を開く",join(dir,"A.adoc"));
     await frame().getByRole("heading",{name:"文書 A",exact:true}).waitFor();
     assert.equal(await frame().locator('meta[name=keywords]').count(),0);

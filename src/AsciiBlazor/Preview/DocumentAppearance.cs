@@ -28,15 +28,16 @@ internal sealed record DocumentAppearance(string Head, string Header, string Foo
             var choices = (scope.Length == 0 ? "private" : scope).Split(',',StringSplitOptions.TrimEntries);
             var dir = Path.GetRelativePath(grant.Root,Path.GetDirectoryName(path)!).Replace(Path.DirectorySeparatorChar,'/');
             var sub = options.Directory ?? "";
+            var segments = sub.Split('/', StringSplitOptions.RemoveEmptyEntries).Where(s => s != ".").ToArray();
             // Only descend from this document, inside the user's selected folder.
             if (dir != ".." && !dir.StartsWith("../",StringComparison.Ordinal) && !Path.IsPathRooted(dir) &&
-                (sub.Length == 0 || sub.Split('/').All(s => s is not "." and not ".." && !s.Contains(':') && !s.Contains('\\') && !LocalDocumentPath.InvalidSegment(s))))
+                !sub.StartsWith('/') && segments.All(s => s != ".." && !s.Contains(':') && !s.Contains('\\') && !LocalDocumentPath.InvalidSegment(s)))
             foreach (var (slot, suffix, output) in new[]{("head","",head),("header","-header",header),("footer","-footer",footer)})
             foreach (var mode in new[]{"shared","private"})
             {
                 if (!choices.Contains(mode) && !choices.Contains(mode+"-"+slot)) continue;
                 var file = (mode == "private" ? Path.GetFileNameWithoutExtension(path)+"-" : "")+"docinfo"+suffix+".html";
-                var rel = string.Join("/",new[]{dir == "." ? "" : dir,sub,file}.Where(s=>s.Length>0));
+                var rel = string.Join("/",new[]{dir == "." ? "" : dir,string.Join("/",segments),file}.Where(s=>s.Length>0));
                 try
                 {
                     await using var stream = await LocalDocumentPath.OpenReadAsync(grant.Resolve(rel), 32768);
@@ -69,8 +70,8 @@ internal sealed record DocumentAppearance(string Head, string Header, string Foo
         void Append(INode node, int depth)
         {
             if (depth > 32) return;
-            if (node is IText text) { if (!head) result.Append(WebUtility.HtmlEncode(text.Data)); return; }
-            if (node is not IElement el || el.NamespaceUri != "http://www.w3.org/1999/xhtml") return;
+            if (node is AngleSharp.Dom.IText text) { if (!head) result.Append(WebUtility.HtmlEncode(text.Data)); return; }
+            if (node is not AngleSharp.Dom.IElement el || el.NamespaceUri != "http://www.w3.org/1999/xhtml") return;
             var tag = el.LocalName;
             if (head)
             {
