@@ -725,6 +725,16 @@ try {
     Click-VisibleButton (Find-VisibleName '設定') -Pointer
     Send-OwnedMenuKey '{DOWN}'
     Send-OwnedMenuKey '{TAB}'
+    $null = Wait-Until -Description 'Tab moved to document appearance within settings' -Condition {
+        $item = Find-VisibleName '文書の表示設定'
+        $focused = [System.Windows.Automation.AutomationElement]::FocusedElement
+        $item -and $focused -and [AppSmokeInput]::GetForegroundWindow() -eq $AppHandle -and
+            $focused.Current.Name -ceq $item.Current.Name -and
+            $focused.Current.ProcessId -eq $item.Current.ProcessId -and $focused.Current.HasKeyboardFocus
+    }
+    $appearanceItem = Find-VisibleName '文書の表示設定'
+    if ($appearanceItem.Current.BoundingRectangle.Left -lt $compact.Left -or $appearanceItem.Current.BoundingRectangle.Right -gt $compact.Left + $compact.Width) { throw 'Appearance command clipped horizontally.' }
+    Send-OwnedMenuKey '{TAB}'
     $null = Wait-Until -Description 'Tab left settings and dismissed its commands' -Condition { !(Find-VisibleName '引用元の設定') }
     Send-OwnedMenuKey ' '
     $helpItem = Wait-Until -Description 'Tab reached next heading: Help' -Condition { Find-VisibleName 'AsciiBlazor について' }
@@ -733,7 +743,7 @@ try {
     $null = Assert-PreviewFillsWindow 'compact-menu'
     Send-OwnedMenuKey '{LEFT}'
     $null = Wait-Until -Description 'Left switched directly from Help to Settings' -Condition { Find-VisibleName '引用元の設定' }
-    Send-OwnedMenuKey '{UP}'
+    Send-OwnedMenuKey '{DOWN}'
     Send-OwnedMenuKey '{ENTER}'
     $null = Wait-Until -Description 'Selected settings command opens the registered provider' -Condition { Find-VisibleName 'GitHub 認証設定' }
     Click-VisibleButton (Find-VisibleName 'パネルを閉じる')
