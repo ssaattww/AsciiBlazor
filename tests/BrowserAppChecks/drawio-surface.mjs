@@ -71,5 +71,9 @@ try {
     await page.frameLocator('iframe').getByText('内部の図',{exact:true}).last().click();
     await page.frameLocator('iframe').getByText('PRIVATE-PAGE-8730',{exact:true}).last().waitFor();
     await page.screenshot({path:path.join(outDir,'second-page.png')});
+    await page.close();
+    page=await open('<mxfile><diagram name="ページ 1"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/></root></mxGraphModel></diagram></mxfile>');
+    // A figure inserted from the caret starts blank; saving an untouched canvas must be safe too.
+    const empty=await save(page);assert.ok(empty.includes('&lt;mxfile'));
     assert.deepEqual(outside,[]);console.log('PASS: official edit/save/reopen, cancel, Japanese formatting, two-page local model; external requests=0');
 }finally{await browser.close();}

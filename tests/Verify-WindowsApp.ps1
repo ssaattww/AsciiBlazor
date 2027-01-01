@@ -1,4 +1,4 @@
-﻿param([Parameter(Mandatory)][string]$ExePath, [switch]$CheckGitHubCredential, [string]$ExportEvidencePath, [switch]$PluginUnavailable, [string[]]$StartupArguments, [string[]]$StartupExpected, [switch]$StartupEdit, [string]$StartupWorkingDirectory, [switch]$StartupFailure)
+﻿param([Parameter(Mandatory)][string]$ExePath, [switch]$CheckGitHubCredential, [string]$ExportEvidencePath, [switch]$PluginUnavailable, [string[]]$StartupArguments, [string[]]$StartupExpected, [switch]$StartupEdit, [string]$StartupWorkingDirectory, [switch]$StartupFailure, [ValidateSet("missing","save","new","disabled")][string]$DrawioMode, [string]$DrawioEvidence)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
@@ -100,7 +100,7 @@ function Find-VisibleName {
 }
 
 function Click-VisibleButton {
-    param([System.Windows.Automation.AutomationElement]$Button, [switch]$Pointer)
+    param([System.Windows.Automation.AutomationElement]$Button, [switch]$Pointer, [switch]$DoubleClick, [switch]$RightClick)
     $pattern = $null
     if (-not $Pointer -and $Button.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) {
         Write-Host "Invoking owned UIA button: $($Button.Current.Name)."
@@ -129,8 +129,13 @@ function Click-VisibleButton {
     if ([AppSmokeInput]::GetForegroundWindow() -ne $handle -or $Button.Current.IsOffscreen -or
         !$Button.Current.IsEnabled -or $Button.Current.BoundingRectangle -ne $rect) { throw 'Pointer target changed before clicking.' }
     if (-not [AppSmokeInput]::SetCursorPos($point.X, $point.Y)) { throw 'Cannot move mouse to the actual button.' }
-    [AppSmokeInput]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
-    [AppSmokeInput]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
+    $down=if ($RightClick) {8} else {2}; $up=if ($RightClick) {16} else {4}
+    $count=if ($DoubleClick) {2} else {1}
+    for ($i=0;$i -lt $count;$i++) {
+        if ([AppSmokeInput]::GetForegroundWindow() -ne $handle) { throw "Foreground changed before pointer action." }
+        [AppSmokeInput]::mouse_event($down,0,0,0,[UIntPtr]::Zero)
+        [AppSmokeInput]::mouse_event($up,0,0,0,[UIntPtr]::Zero)
+    }
     Write-Host "Clicked owned native button at $($point.X),$($point.Y)."
 }
 
@@ -204,6 +209,11 @@ try {
     if (Find-VisibleName 'GitHub 認証設定') { throw 'GitHub settings must be inside the menu.' }
     if (Find-VisibleName '文書を開く') { throw 'File command must be inside the menu.' }
     Write-Host 'PASS: five menu headings are visible, commands are contained in the menus.'
+    if ($DrawioMode) {
+        . (Join-Path $PSScriptRoot "DrawioNativeSteps.ps1")
+        Write-Host "PASS: native draw.io workflow ($DrawioMode)."
+        return
+    }
     if ($StartupExpected) {
         foreach ($expected in $StartupExpected) {
             $null = Wait-Until -Description "Startup: $expected" -Condition { Find-VisibleName $expected }

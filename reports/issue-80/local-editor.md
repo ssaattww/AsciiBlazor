@@ -26,3 +26,13 @@ CHROMIUM=/path/to/chromium node drawio-embed.mjs /path/to/drawio-33.0.9/src/main
 ```
 
 試験の2つの専用originに対する要求はPlaywrightがローカルファイルから応答し、それ以外の要求は記録して遮断する。Service Workerも無効にする。この基本編集経路では外部要求0件、公式プロトコルの `init → load → save → export` を観測した。製品での通信遮断やメニュー全般の保証は別途確認する。
+
+## 編集面と共有ファイルの確認
+
+- 本番のブリッジと固定版に対し、Duck 図のラベルをマウスで編集し「図を保存」から再開。書き出しは公式 API の `xmlsvg` を使う（応答の `format` は `svg`）。空の新規図も保存できた。エディターに対する通信制約を有効にし、外部への要求は 0 件。Linux Chromium で WebView2 のネイティブ通知だけを置き換えた。再現スクリプト：`tests/BrowserAppChecks/drawio-surface.mjs`（上記と同じ引数）。
+- 公式エディターで作った [2 ページ図](../../samples/element-catalog/drawio.adoc)を再度開き、2 ページ目の識別文字を確認。文書と図を WASM 版の「フォルダを開く」で読み、「ファイル → HTML をダウンロード」を実行。外部通信を無効にした Chromium で開き、太字の日本語が表示された。画像部分のスクリーンショットは元の SVG の描画と同一。HTML 内の画像を復号し、編集モデル・メタデータ・2 ページ目の識別文字が含まれないことも確認した。
+- ローカルファイルの競合、取消、既存ファイルの上書き拒否は `tests/DocumentImageChecks` で確認。Windows のアプリ内操作は `tests/Verify-DrawioPackage.ps1` で別に判定する。通常の配布 ZIP に公式資産は含めず、ネット接続が必要なのは明示的な初回導入時だけ。
+
+| ローカルで再編集できる 2 ページ目 | オフラインで開いた共有用 HTML |
+| --- | --- |
+| ![ローカルで開いた内部の図](local-second-page.png) | ![共有用HTMLには公開する図だけを表示](offline-html.png) |

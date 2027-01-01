@@ -17,3 +17,5 @@
 変更後は「保存 → ファイルを閉じて開き直す」で同じ表示に戻るか、ソース表示で目的の行だけが変わったかを確認してください。これは検証用の例で、全行の直接編集対応を示す合格表ではありません。[要素別の対応を進めている課題](https://github.com/ssaattww/AsciiBlazor/issues/36)。
 
 対応範囲の照合元：[AsciiDoc の構文リファレンス](https://docs.asciidoctor.org/asciidoc/latest/syntax-quick-reference/)・[言語ドキュメント](https://docs.asciidoctor.org/asciidoc/latest/)・[Asciidoctor.js の変換設定](https://docs.asciidoctor.org/asciidoctor.js/latest/processor/convert-options/)。同じ構文ファミリーには代表例を置きます。プラグイン独自構文と、別の出力形式専用の変換機能はこの文書の対象外です。
+
+[図の編集と共有](drawio.adoc)は 2 ページの Draw.io 図です。Windows 版で図をクリックして両方のページを見比べ、HTML を保存すると本文で見えていたページだけが共有されることを確認できます。

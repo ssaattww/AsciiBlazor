@@ -1,0 +1,6 @@
+= 図の編集と共有
+:imagesdir: assets
+
+編集を試すときは、この文書と assets を一緒にコピーしてください。
+
+image::drawio-pages.drawio.svg[温度の作図例]
