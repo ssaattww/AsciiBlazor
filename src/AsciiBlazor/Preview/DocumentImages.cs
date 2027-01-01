@@ -38,12 +38,14 @@ internal sealed class DocumentImages(string documentPath)
             await stream.ReadExactlyAsync(bytes);
             remaining -= bytes.Length;
             if (!MatchesFormat(mime, bytes)) return "画像の内容が拡張子と一致しません。";
+            if (EditableDiagramSvg.Supports(path)) bytes = EditableDiagramSvg.Presentation(bytes);
             return $"data:{mime};base64,{Convert.ToBase64String(bytes)}";
         }
         catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
         {
             return "画像ファイルが見つかりません。";
         }
+        catch (Exception ex) when (ex is XmlException or System.Text.DecoderFallbackException) { return "編集可能SVGの形式を確認してください。"; }
         catch (InvalidDataException ex) { return ex.Message; }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or FormatException)
         {

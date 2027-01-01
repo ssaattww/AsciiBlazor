@@ -6,6 +6,8 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../src/AsciiBlazor/Preview/EditableDiagramSvg.cs" />
+    <Compile Include="../../src/AsciiBlazor/Preview/DocumentEditBuffer.cs" />
     <Compile Include="../../src/AsciiBlazor/Preview/DocumentImages.cs" Link="DocumentImages.cs" />
     <Compile Include="../../src/AsciiBlazor/Preview/LocalDocumentPath.cs" />
     <Compile Include="../../src/AsciiBlazor/Preview/FolderWorkspace.cs" />
