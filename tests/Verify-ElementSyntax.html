@@ -318,18 +318,11 @@ try {
         x.ctrl.close();x.f.remove();
     }
     const insertions=[['table','表',null],['image','画像','image::image.png[画像の説明]'],['heading','見出し','== 見出し'],['ulist','箇条書き','* 項目'],['olist','番号付きリスト','. 項目'],['code','コードブロック','[source]\n----\nコード\n----'],['quote','引用','____\n引用文\n____']];
-    for(const route of ['menu','context'])for(const [kind,label,raw] of insertions){
+    for(const [kind,label,raw] of insertions){
         const x=await fixture('= T\n\n.Caption\nimage::a.svg[Photo]\n\nFollowing');
         const panel=x.d.querySelector('[data-source-panel]');
         x.focus(3);x.input().setSelectionRange(x.input().value.length,x.input().value.length);
-        if(route==='context'){
-            const calls=x.calls.length;
-            x.key('ContextMenu');
-            const select=x.d.querySelector('select'), options=[...select.querySelectorAll('optgroup option')];
-            check(JSON.stringify(options.map(o=>[o.value,o.textContent]))===JSON.stringify(insertions.map(([k,l])=>['insert:'+k,l+'を挿入'])),'wrong context insertions');
-            check(x.calls.length===calls,'opening context insertion made a host request');
-            select.value='insert:'+kind;select.dispatchEvent(new Event('change'));
-        }else await x.ctrl.insertElement(kind);
+        await x.ctrl.insertElement(kind);
         if(kind==='table'){
             await until(()=>x.d.querySelector('fieldset.insert-table'),'insert table options');
             x.d.querySelector('fieldset.insert-table button').click();
@@ -347,6 +340,26 @@ try {
         check(panel.open,'original image lost its caption: '+kind);
         x.at(2).focus();x.key('Enter');
         check(x.d.activeElement.value==='.Caption','image caption range incorrect: '+kind);
+        x.ctrl.close();x.f.remove();
+    }
+    for(const [kind,label,raw] of insertions){
+        const x=await fixture('= Title\n\nLeftRight\n\nNeighbor');
+        x.focus(2);x.input().setSelectionRange(4,4);
+        const calls=x.calls.length;
+        x.key('ContextMenu');
+        const select=x.d.querySelector('select'), options=[...select.querySelectorAll('optgroup option')];
+        check(JSON.stringify(options.map(o=>[o.value,o.textContent]))===JSON.stringify(insertions.map(([k,l])=>['insert:'+k,l+'を挿入'])),'wrong context insertions');
+        check(x.calls.length===calls,'opening context insertion made a host request');
+        select.value='insert:'+kind;select.dispatchEvent(new Event('change'));
+        if(kind==='table'){
+            await until(()=>x.d.querySelector('fieldset.insert-table'),'insert table options');
+            x.d.querySelector('fieldset.insert-table button').click();
+        }
+        await until(()=>x.at(2,1),'context insertion missing '+label);
+        const expected=raw??'[cols="1,1"]\n|===\n|セル1・1 |セル1・2\n|セル2・1 |セル2・2\n|===';
+        check((await x.read())[0]?.text==='Left\n\n'+expected+'\n\nRight','context changed source: '+kind);
+        x.key('z',{ctrlKey:true});check((await x.read()).length===0,'context Undo '+kind);
+        x.key('y',{ctrlKey:true});check((await x.read())[0]?.text==='Left\n\n'+expected+'\n\nRight','context Redo '+kind);
         x.ctrl.close();x.f.remove();
     }
     {
