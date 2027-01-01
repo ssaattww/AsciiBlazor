@@ -1,0 +1,28 @@
+# Draw.ioの図をローカルで編集する：先行検証
+
+## 結果
+
+LinuxのChromiumで、実際のDraw.ioをローカル資産から開き、[Duckの公開図](https://github.com/ibis-ssl/Duck/blob/d9eb5add62d65a595132c93dcdefc41763b541e8/Tracker/Design/Testing/aspire-apphost-communication.dio.svg)の「ブラウザー」をダブルクリックし「動作確認ブラウザー」へ変更した。Ctrl+Sで公式の編集可能SVGを書き出し、エディターを開き直して編集済みラベルが図として復元された。元のDuckファイルには書き戻していない。
+
+![編集して保存した図を公式エディターで開き直した画面](reopened.png)
+
+これは公式エディターの動作実証。AsciiBlazorのプラグイン・WindowsのWebView・WASM製品版の合格判定とは別に扱う。
+
+## 対象と配布上の判断
+
+- [Draw.io v33.0.9](https://github.com/jgraph/drawio/tree/v33.0.9)、tagのcommitは `2d3afea00f8ebb725f041f00d84f2a00575c0a30`。[公式アーカイブ](https://codeload.github.com/jgraph/drawio/tar.gz/refs/tags/v33.0.9)は56,470,641バイト、SHA-256 `21e68f4e4d480c6913541ca11021229d6647d9eb64cd18fb19e8e88b48e33b53`。
+- webapp全体は3,304ファイル・134,709,743バイト。今回の日本語編集で取得した14ファイルは計23,503,929バイト。これを全機能の最小構成とはみなさない。固定資産をビルド時に別途取得・検証し、アプリ実行時はネットワークから取得しない方式を評価する。
+- [同版のREADME](https://github.com/jgraph/drawio/blob/v33.0.9/README.md#license)と[LICENSE](https://github.com/jgraph/drawio/blob/v33.0.9/LICENSE)：コードはApache-2.0。アイコン・ステンシル・テンプレートには別条件があり、Atlassian製品／マーケットプレイス向けの組込み等は書面許諾の対象。配布時は上流のライセンス・通知を同梱し、商標を自製品のブランドに使わない。上流はこのソースを評価版と位置付けている。
+- [公式embed仕様](https://www.drawio.com/docs/reference/embed-mode/)のサポート対象は公式hostedサービス。本検証は同梱資産と公式JSONメッセージを使った独自ホストでの動作確認であり、上流によるサポートを示さない。
+
+## 再現
+
+Nodeとリポジトリの `tests/BrowserAppChecks` に固定したPlaywrightを使用する。上記アーカイブを取得しSHA-256を照合して展開する。上記のDuck図を別途取得して原本のSHA-256 `408778dc72739833e1d0913e59a5cfdae9aaaa17b518dd88c44a5f18b8f39088` を確認する。
+
+```sh
+cd tests/BrowserAppChecks
+npm ci
+CHROMIUM=/path/to/chromium node drawio-embed.mjs /path/to/drawio-33.0.9/src/main/webapp /path/to/aspire-apphost-communication.dio.svg /tmp/issue-80-output
+```
+
+試験の2つの専用originに対する要求はPlaywrightがローカルファイルから応答し、それ以外の要求は記録して遮断する。Service Workerも無効にする。この基本編集経路では外部要求0件、公式プロトコルの `init → load → save → export` を観測した。製品での通信遮断やメニュー全般の保証は別途確認する。
