@@ -1593,6 +1593,38 @@ try {
     }
     Write-Host 'PASS: TSV, DSV and rich table native boundary insert, save and reopen.'
 
+    # Use a physical right click. The commands are rendered outside the document
+    # frame by Razor; the final byte comparison also checks the source after both edits.
+    function Open-SelectedCellMenu([string]$Value) {
+        $cell=Get-GridCell $Value
+        $r=$cell.Current.BoundingRectangle
+        $p=[AppSmokeInput+POINT]::new()
+        $p.X=[int]($r.Left+$r.Width/2)
+        $p.Y=[int]($r.Top+$r.Height/2)
+        $area=(Find-VisibleName '文書のプレビュー').Current.BoundingRectangle
+        $pids=@($process.Id)+@(Get-CimInstance Win32_Process -Filter "Name = 'msedgewebview2.exe'" | Where-Object { $_.CommandLine -like "*$userData*" } | ForEach-Object { $_.ProcessId })
+        Move-GridPointer $p $area $pids
+        [AppSmokeInput]::mouse_event(8,0,0,0,[UIntPtr]::Zero)
+        [AppSmokeInput]::mouse_event(16,0,0,0,[UIntPtr]::Zero)
+    }
+    $gridPath=Join-Path $fixtures.FullName 'format-delete.adoc'
+    $source="= Delete`r`n`r`n.Survey`n[format=csv,options=header]`n|===`nName,Value`nLeft,Right`nNorth,South`n|===`n`nNeighbor`r`n"
+    [IO.File]::WriteAllText($gridPath,$source,$withBom)
+    Use-FilePicker $gridPath
+    Open-SelectedCellMenu 'Right'
+    $item=Wait-Until -Description 'CSV selected column deletion exposed' -Condition { Find-VisibleName '2 列目を削除' }
+    Click-VisibleButton $item -Pointer
+    Assert-PreviewText @('Survey','Left','North','Neighbor') @('Right','South')
+    Open-SelectedCellMenu 'North'
+    $item=Wait-Until -Description 'CSV selected row deletion exposed' -Condition { Find-VisibleName '3 行目を削除' }
+    Click-VisibleButton $item -Pointer
+    Assert-PreviewText @('Survey','Left','Neighbor') @('North','Right','South')
+    Open-MenuCommand 'ファイル' '文書を保存'
+    Assert-GridBytes ($source.Replace('Name,Value','Name').Replace('Left,Right','Left').Replace("North,South`n",''))
+    Use-FilePicker $gridPath
+    $null=Get-GridCell 'Left'
+    Write-Host 'PASS: native CSV selection, row/column deletion and byte-exact save/reopen.'
+
     # The special table is second in the document. While the preceding
     # paragraph owns focus, a native hover and click must commit it without
     # resetting the parser's document-wide caption numbering.

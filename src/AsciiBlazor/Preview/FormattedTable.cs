@@ -2,7 +2,7 @@ using System.Text.RegularExpressions;
 
 namespace AsciiBlazor.Preview;
 
-/// <summary>表示されたセルの構造に対応する原文内の境界だけに、空行・空列を挿入する。</summary>
+/// <summary>表示されたセル構造を原文に対応付け、行・列の挿入と削除を行います。</summary>
 internal static partial class FormattedTable
 {
     internal sealed record Edit(string Raw, int[] LineMap, int[] Physical, int Width);
@@ -164,10 +164,18 @@ internal static partial class FormattedTable
         }
 
         var map = Enumerable.Range(0, lines.Count).ToList();
+        // An invisible directive between PSV rows may belong to the document rather than the removed cell.
+        // Reject only when the range to be erased contains a line whose ownership is uncertain.
+        bool HasDirective(int first, int end) => format == "psv" &&
+            lines.Skip(first).Take(end - first).Any(l => l.StartsWith("//", StringComparison.Ordinal) ||
+                l.StartsWith('[') || l.StartsWith(':') || l.StartsWith("include::", StringComparison.Ordinal) ||
+                l.StartsWith("ifdef::", StringComparison.Ordinal) || l.StartsWith("ifndef::", StringComparison.Ordinal) ||
+                l.StartsWith("ifeval::", StringComparison.Ordinal) || l.StartsWith("endif::", StringComparison.Ordinal));
         void Drop(int first, int count) { lines.RemoveRange(first, count); map.RemoveRange(first, count); }
         var expected = view.ToArray();
         if (!column)
         {
+            if (HasDirective(rows[at].First.Line, rows[at].End.Line + 1)) return No(ambiguous);
             Drop(rows[at].First.Line, rows[at].End.Line - rows[at].First.Line + 1);
             expected = expected.Where((_, r) => r != at).ToArray();
         }
@@ -191,7 +199,7 @@ internal static partial class FormattedTable
                 var row = rows[r]; var start = row.Cells[c]; var hasNext = c + 1 < row.Cells.Count;
                 var end = hasNext ? row.Cells[c + 1] : row.End;
                 if (!hasNext && format != "psv") start = start with { Offset = start.Offset - 1 };
-                if (start.Offset < 0) return No(ambiguous);
+                if (start.Offset < 0 || HasDirective(start.Line, end.Line + (hasNext ? 0 : 1))) return No(ambiguous);
                 if (format == "psv" && start.Offset == 0 && (!hasNext || end.Offset == 0))
                     Drop(start.Line, end.Line - start.Line + (hasNext ? 0 : 1));
                 else

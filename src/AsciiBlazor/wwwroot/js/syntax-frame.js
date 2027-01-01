@@ -443,7 +443,8 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
         if(!table||table!==localTable(b))return;
         const ri=cell?.parentElement.rowIndex,ci=cell?.cellIndex;
         finish(active?.block===b);off();clearBoundary();
-        if(cell&&b.group.tableRange&&!tableGrid(b.raw,table)?.layout){
+        const grid=tableGrid(b.raw,table);
+        if(cell&&b.group.tableRange&&!grid?.layout){
             clearTableSelection();
             const id=++formatId,rect=cell.getBoundingClientRect(),caption=table.caption?.textContent??'';
             selectedTableCell={id,b,cell,raw:b.raw,caption};
@@ -455,7 +456,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
         // Keep the selected table visible while the menu owns focus.
         const menu=document.createElement('div');menu.className='table-cell-menu';menu.setAttribute('role','group');
         menu.setAttribute('aria-label','表の操作');helper=menu;
-        const grid=tableGrid(b.raw,table), anchor=cell||table;
+        const anchor=cell||table;
         const box=b.el.getBoundingClientRect(), rect=anchor.getBoundingClientRect();
         menu.style.left=Math.max(0,rect.left-box.left)+'px';menu.style.top=(rect.bottom-box.top)+'px';
         const action=(name,run,enabled=true)=>{
