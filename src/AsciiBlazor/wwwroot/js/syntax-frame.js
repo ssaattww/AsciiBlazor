@@ -430,14 +430,33 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
         button.addEventListener('click',event=>{event.stopPropagation();apply();});
         b.el.append(button);boundary={block:b,button,cell,axis,at};
     }
+    let selectedTableCell;
+    function clearTableSelection(){
+        if(!selectedTableCell)return;
+        selectedTableCell.cell.removeAttribute('data-table-selected');
+        selectedTableCell=null;
+        port.postMessage({type:'dismiss-table-selection'});
+    }
+    document.addEventListener('pointerdown',clearTableSelection,true);
+    document.addEventListener('keydown',e=>{if(e.key==='Escape')clearTableSelection();},true);
     function tableMenu(b,cell,table=cell?.closest('table')){
         if(!table||table!==localTable(b))return;
         const ri=cell?.parentElement.rowIndex,ci=cell?.cellIndex;
         finish(active?.block===b);off();clearBoundary();
+        const grid=tableGrid(b.raw,table);
+        if(cell&&b.group.tableRange&&!grid?.layout){
+            clearTableSelection();
+            const id=++formatId,rect=cell.getBoundingClientRect(),caption=table.caption?.textContent??'';
+            selectedTableCell={id,b,cell,raw:b.raw,caption};
+            cell.setAttribute('data-table-selected','');
+            port.postMessage({type:'table-selection',id,raw:b.raw,signature:tableSignature(table),row:ri,column:logicalColumn(table,cell),
+                x:rect.left,y:rect.bottom,context:b.group.tableContext,tableCaption:b.group.tableCaption,caption});
+            return;
+        }
         // Keep the selected table visible while the menu owns focus.
         const menu=document.createElement('div');menu.className='table-cell-menu';menu.setAttribute('role','group');
         menu.setAttribute('aria-label','表の操作');helper=menu;
-        const grid=tableGrid(b.raw,table), anchor=cell||table;
+        const anchor=cell||table;
         const box=b.el.getBoundingClientRect(), rect=anchor.getBoundingClientRect();
         menu.style.left=Math.max(0,rect.left-box.left)+'px';menu.style.top=(rect.bottom-box.top)+'px';
         const action=(name,run,enabled=true)=>{
@@ -1348,6 +1367,17 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
                     if(f.selectAll)active.input.setSelectionRange(prefix,active.input.value.length);
                     else if(f.end!=null&&!active.input.readOnly)active.input.setSelectionRange(f.offset,f.end);
                 }
+                return;
+            }
+            if(data?.type==='table-selection'){
+                const selected=selectedTableCell;
+                if(!selected||selected.id!==data.id)return;
+                const {b,cell,raw,caption}=selected,result=data.result;
+                cell.removeAttribute('data-table-selected');selectedTableCell=null;
+                if(!cell.isConnected||b.raw!==raw||active?.block===b||composing)return;
+                if(result?.action==='source')edit(b,0);
+                else if(result?.edit)applyTableChange(b,result.edit,result.expected,caption);
+                else cell.focus({preventScroll:true});
                 return;
             }
             if(data?.type==='formatted-boundary'){

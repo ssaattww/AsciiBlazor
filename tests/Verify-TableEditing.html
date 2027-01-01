@@ -271,11 +271,15 @@ try{
     x=await fixture('= T\n:project: <\/script>\n\n'+bodyTable);
     check(tables(x.d).length===1,'attribute value damaged the editing frame');x.close();
     const span='.結合\n[cols="1,1"]\n|===\n2+|Across\n|L |R\n|===';
-    x=await fixture(prefix+span+tail);t=first(x.d);
+    let selectedSpan=false;
+    x=await fixture(prefix+span+tail,async(method,_,raw,_view,row,column)=>{
+        if(method==='SelectTableOperation'&&raw===span&&row===0&&column===0){selectedSpan=true;return {action:'source'};}
+    });t=first(x.d);
     hover(t.rows[1].cells[0],'right');
     await until(()=>t.rows[1].cells[0].title.includes('原文'),'span fallback hint missing');
     check(!x.d.querySelector('.table-boundary'),'offered a column that splits a colspan');
-    items=menu(t.rows[0].cells[0]);check(items.length===1,'ambiguous row/col offered');items[0].click();check(x.d.activeElement.value===span,'complex raw target wrong');
+    items=menu(t.rows[0].cells[0]);check(items.length===0,'duplicate sandbox menu');
+    await until(()=>selectedSpan&&x.d.activeElement.value===span,'complex raw target wrong');
     check(tables(x.d).length===1,'changing complex table affected independent table');
     const rawSpan=x.d.activeElement;rawSpan.value=span.replace('2+|Across','|Split|Across');rawSpan.dispatchEvent(new InputEvent('input',{bubbles:true}));rawSpan.blur();
     await until(()=>tables(x.d).length===2&&first(x.d).rows[0].cells.length===2,'intentional local raw structure change blocked');

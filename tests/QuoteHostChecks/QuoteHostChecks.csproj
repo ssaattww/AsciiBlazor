@@ -13,6 +13,7 @@
     <RazorComponent Include="../../src/AsciiBlazor/Components/Pages/QuotePluginOutlet.razor" Link="QuotePluginOutlet.razor" />
     <RazorComponent Include="../../src/AsciiBlazor/Components/Pages/HtmlExport.razor" Link="HtmlExport.razor" />
     <RazorComponent Include="../../src/AsciiBlazor/Components/Pages/FilePreview.razor" Link="FilePreview.razor" />
+    <RazorComponent Include="../../src/AsciiBlazor/Components/Pages/TableSelectionMenu.razor" Link="TableSelectionMenu.razor" />
     <Compile Include="../../src/AsciiBlazor/Components/Pages/FilePreview*.cs" />
     <ProjectReference Include="../../src/AsciiBlazor.Diagrams/AsciiBlazor.Diagrams.csproj" ReferenceOutputAssembly="false" Private="false" OutputItemType="BundledQuotePlugin" />
     <Compile Include="../../src/AsciiBlazor/Preview/DiagramRendering.cs" />
