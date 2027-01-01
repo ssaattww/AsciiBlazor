@@ -15,24 +15,39 @@ const mime={html:'text/html',js:'application/javascript',css:'text/css',txt:'tex
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM,args:['--disable-dev-shm-usage']});
 try {
     const context=await browser.newContext({viewport:{width:1280,height:950},serviceWorkers:'block'});
+    let gate;
     await context.route('**/*',async route=>{
         const url=new URL(route.request().url()),root=origins.get(url.origin);
         if(!root){outside.push(url.href);return route.abort();}
         const file=path.resolve(root,'.'+decodeURIComponent(url.pathname));
         if(!file.startsWith(path.resolve(root)+path.sep))return route.abort();
         const headers=path.basename(file)==='index.html'&&root===editorDir ? {'Content-Security-Policy':(await readFile(path.join(bridgeDir,'editor.csp'),'utf8')).trim()} : {};
+        if(root===editorDir){
+            if(url.pathname==='/index.html'){
+                gate.requested();
+                await gate.released;
+                gate.policyServed=true;
+            }else gate.editorResourceObserved=true;
+        }
         await route.fulfill({path:file,headers,contentType:mime[path.extname(file).slice(1)]??'application/octet-stream'});
     });
     async function open(source) {
         const page=await context.newPage();
+        let requested,release;
+        const arrived=new Promise(r=>requested=r),released=new Promise(r=>release=r);
+        gate={requested,released,policyServed:false,editorResourceObserved:false};
+        await page.exposeBinding('verifyEditorBoundary',()=>gate.policyServed&&gate.editorResourceObserved);
         await page.addInitScript(source=>{
             if(window!==window.top)return;
-            const callbacks=[];
+            const callbacks=[];window.readyMessages=0;
             window.chrome??={};
             window.chrome.webview={
                 addEventListener:(name,callback)=>callbacks.push(callback),
-                postMessage(message){
+                async postMessage(message){
                     if(message.event==='ready'){
+                        window.readyMessages++;
+                        // The same order-dependent fail-closed gate as native WebView2.
+                        if(!await window.verifyEditorBoundary()){window.guardRefused=true;return;}
                         const xml=new DOMParser().parseFromString(source,'text/xml').documentElement;
                         const model=xml.localName==='mxfile'?source:xml.getAttribute('content');
                         callbacks.forEach(cb=>cb({data:{event:'open',model}}));
@@ -41,8 +56,25 @@ try {
                 }
             };
         },source);
-        await page.goto(host+'/index.html');
+        await page.goto(host+'/index.html',{waitUntil:'domcontentloaded'});
+        try{
+            await arrived;
+            // Do not release the genuine iframe index until ready is still absent.
+            // Wrong-origin and wrong-window init messages may not open the gate either.
+            await page.evaluate(()=>{
+                const frame=document.querySelector('iframe');
+                for(const [origin,source] of [['https://editor.asciiblazor.localhost',window],['https://wrong.invalid',frame.contentWindow]])
+                    window.dispatchEvent(new MessageEvent('message',{origin,source,data:'{"event":"init"}'}));
+            });
+            assert.equal(await page.evaluate(()=>window.readyMessages),0,'Native ready was emitted before the official iframe initialized.');
+        }finally{release();}
         await page.waitForFunction(()=>!document.getElementById('save').disabled);
+        await page.evaluate(()=>{
+            const frame=document.querySelector('iframe');
+            window.dispatchEvent(new MessageEvent('message',{origin:'https://editor.asciiblazor.localhost',source:frame.contentWindow,data:'{"event":"init"}'}));
+        });
+        assert.equal(await page.evaluate(()=>window.readyMessages),1,'Duplicate init emitted another ready.');
+        assert.equal(await page.evaluate(()=>!!window.guardRefused),false,'Native guard refused normal editor startup.');
         return page;
     }
     async function save(page){
@@ -75,5 +107,5 @@ try {
     page=await open('<mxfile><diagram name="ページ 1"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/></root></mxGraphModel></diagram></mxfile>');
     // A figure inserted from the caret starts blank; saving an untouched canvas must be safe too.
     const empty=await save(page);assert.ok(empty.includes('&lt;mxfile'));
-    assert.deepEqual(outside,[]);console.log('PASS: official edit/save/reopen, cancel, Japanese formatting, two-page local model; external requests=0');
+    assert.deepEqual(outside,[]);console.log('PASS: delayed official iframe initialization authorizes native only after policy/local resource observation; wrong source/origin and duplicate init rejected; official edit/save/reopen, cancel, Japanese formatting, two-page local model; external requests=0');
 }finally{await browser.close();}
