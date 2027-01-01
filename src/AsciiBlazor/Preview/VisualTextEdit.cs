@@ -7,9 +7,9 @@ namespace AsciiBlazor.Preview;
 internal sealed record VisualSlot(int Line, string Prefix, string Original, int Part = 0, int Offset = 0, string Kind = "paragraph", int Count = 1, bool TableRange = false, Dictionary<string,string>? TableContext = null,
     string? ListPrefix = null, string? ListMarker = null, int? ListRootLine = null, int? ListParentLine = null, bool ListHasContinuation = false, int? ListAttachedThrough = null, int? ListOwnerLine = null, string? TermDelimiter = null);
 internal sealed record VisualTextEdit(int Line, string Text, int Part = 0, string? Operation = null, int[]? LineMap = null, TableCheck[]? TableChecks = null);
-internal sealed record TableCheck(string Raw, JsonElement Expected, Dictionary<string,string>? Context = null, int RelativeLine = 0);
+internal sealed record TableCheck(string Raw, JsonElement Expected, Dictionary<string,string>? Context = null, int RelativeLine = 0, string? Caption = null);
 internal sealed record PlacedTableCheck(int Line, TableCheck Check);
-internal sealed record ExpectedTableAt(int Line, string Raw, JsonElement Expected);
+internal sealed record ExpectedTableAt(int Line, string Raw, JsonElement Expected, string? Caption = null);
 internal sealed record TableFragment(string Raw, Dictionary<string,string>? Context)
 {
     public int[][] Units => SourceRegions.Partition(Raw);
@@ -29,7 +29,7 @@ internal sealed record TableVerification(string? Candidate, ExpectedTableAt[] Pl
                 ranges.Add(new(edit.Text, table.TableContext));
         return ranges.Count == 0 && placed.Count == 0 ? null : new(
             placed.Count == 0 ? null : candidate,
-            placed.Select(p => new ExpectedTableAt(p.Line, p.Check.Raw, p.Check.Expected)).ToArray(), ranges.ToArray());
+            placed.Select(p => new ExpectedTableAt(p.Line, p.Check.Raw, p.Check.Expected, p.Check.Caption)).ToArray(), ranges.ToArray());
     }
 }
 internal sealed record VisualDocument(string Html, VisualSlot[] Slots, int? HeaderLine, int? BodyStartLine)

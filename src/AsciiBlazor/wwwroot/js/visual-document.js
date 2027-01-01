@@ -306,7 +306,7 @@ export function visualMapping(source, live = false, quoteLine = ()=>undefined, u
                 let from=open;
                 while(from>0&&(/^(?:\[[^\r\n]+\]|\.[^\s.].*)$/.test(lines[from-1])))from--;
                 const original=lines.slice(from,last+1).join('\n');
-                table.setAttribute(key,register({line:from,count:last-from+1,part:0,offset:0,prefix:'',original,kind:'range',tableRange:true,tableContext:context,imagesDir:context?.imagesdir||''}));
+                table.setAttribute(key,register({line:from,count:last-from+1,part:0,offset:0,prefix:'',original,kind:'range',tableRange:true,tableContext:context,tableCaption:n.numeral!=null?n.caption:undefined,imagesDir:context?.imagesdir||''}));
                 return template.innerHTML;
             }
             const ranges=tableSlots(n,lines,allowed);
@@ -414,7 +414,7 @@ export function visualMapping(source, live = false, quoteLine = ()=>undefined, u
             }
             for (const [node, slot] of editableNodes) {
                 if (duplicate.has(slot.line + ':' + slot.part)) continue;
-                if(live) {if(slot.quoteDirective)node.dataset.quoteDirective='true';if(slot.definition)node.dataset.definition='true';node.dataset.liveRaw=slot.prefix+slot.original;if(slot.tableRange)node.dataset.tableRange='true';if(slot.paragraphRange)node.dataset.paragraphRange='true';if(slot.tableContext)node.dataset.tableContext=JSON.stringify(slot.tableContext);if(slot.imagesDir)node.dataset.imagesDir=slot.imagesDir;if(slot.beforeMetadata)node.dataset.beforeMetadata='true';}
+                if(live) {if(slot.quoteDirective)node.dataset.quoteDirective='true';if(slot.definition)node.dataset.definition='true';node.dataset.liveRaw=slot.prefix+slot.original;if(slot.tableRange){node.dataset.tableRange='true';if(slot.tableCaption!==undefined)node.dataset.tableCaption=slot.tableCaption;}if(slot.paragraphRange)node.dataset.paragraphRange='true';if(slot.tableContext)node.dataset.tableContext=JSON.stringify(slot.tableContext);if(slot.imagesDir)node.dataset.imagesDir=slot.imagesDir;if(slot.beforeMetadata)node.dataset.beforeMetadata='true';}
                 node.dataset.editPart = String(slot.part);
                 node.dataset.editKind = slot.kind;
                 node.dataset.syntaxPrefix = slot.prefix;
@@ -496,7 +496,7 @@ export function mountVisual(frame, html, dotnet, generation) {
     if (existing?.generation === generation) return existing.controller;
     existing?.controller.close();
     const { port1, port2 } = new MessageChannel();
-    let latestQuoteRevision=0,latestDiagramRevision=0;
+    let latestQuoteRevision=0,latestDiagramRevision=0,latestBoundary=0;
     const ready = new Promise((resolve) => {
         port1.onmessage = e => {
             if (e.data?.type === 'color-code') {
@@ -542,11 +542,30 @@ export function mountVisual(frame, html, dotnet, generation) {
                 }).catch(()=>{if(revision===latestDiagramRevision)port1.postMessage({type:'diagram-images',revision,drawn:[]});});
                 return;
             }
+            if(e.data?.type==='formatted-boundary'){
+                const {id,raw,axis,at,head,signature,context,tableCaption,expectedCaption}=e.data;
+                latestBoundary=id;
+                (async()=>{
+                    const spans=signature.map(row=>row.cells.map(c=>[c.colSpan,c.rowSpan]));
+                    const edit=await dotnet.invokeMethodAsync('InsertFormattedTable',generation,raw,spans,axis,at,head);
+                    if(!edit||latestBoundary!==id)return null;
+                    const expected=structuredClone(signature);
+                    const blank=tag=>({tag,colSpan:1,rowSpan:1,text:'',shape:''});
+                    if(axis==='row')expected.splice(at,0,{section:'TBODY',cells:Array.from({length:edit.width},()=>blank('TD'))});
+                    else expected.forEach((row,i)=>row.cells.splice(edit.physical[i],0,blank(row.cells[0].tag)));
+                    // Verify before offering +. The same signature is checked again at save in the complete document.
+                    const {prepareDocument,tableMatches}=await import('./file-preview.js');
+                    const plan=await prepareDocument(edit.raw,false,false,'',context,null,{autoCaption:tableCaption});
+                    const doc=new DOMParser().parseFromString(await plan.render([],[],true),'text/html');
+                    return tableMatches(doc,expected,expectedCaption)?{edit,expected}:null;
+                })().then(result=>{if(latestBoundary===id)port1.postMessage({type:'formatted-boundary',id,...result});},
+                    ()=>port1.postMessage({type:'formatted-boundary',id}));return;
+            }
             if (e.data?.type === 'render-block') {
                 const {id,revision,raw}=e.data;
                 if (typeof raw!=='string' || !Number.isSafeInteger(id) || !Number.isSafeInteger(revision)) return;
                 import('./file-preview.js').then(async ({prepareDocument,tableMatches})=>{
-                    const prepared=await prepareDocument(raw,false,false,typeof e.data.imagesDir==='string'?e.data.imagesDir:'',e.data.tableContext);
+                    const prepared=await prepareDocument(raw,false,false,typeof e.data.imagesDir==='string'?e.data.imagesDir:'',e.data.tableContext,null,e.data.isTable?{autoCaption:e.data.tableCaption}:null);
                     const targets=prepared.imageTargets();
                     const images=targets.length?await dotnet.invokeMethodAsync('ReadLiveImages',generation,targets):[];
                     const excerpts=[],hints=[];
@@ -554,7 +573,7 @@ export function mountVisual(frame, html, dotnet, generation) {
                         dotnet.invokeMethodAsync('ColorLiveCode',generation,listing,listing.hasFailedQuote).catch(()=>null)));
                     // Diagram images are resolved together from the entire edited document.
                     const parsed=new DOMParser().parseFromString(await prepared.render(images,excerpts,true,colors),'text/html');
-                    if(e.data.tableExpected&&!tableMatches(parsed,e.data.tableExpected)){
+                    if(e.data.tableExpected&&!tableMatches(parsed,e.data.tableExpected,e.data.expectedCaption)){
                         port1.postMessage({type:'table-invalid',id,revision});return;
                     }
                     port1.postMessage({type:'block-html',id,revision,html:parsed.body.innerHTML});

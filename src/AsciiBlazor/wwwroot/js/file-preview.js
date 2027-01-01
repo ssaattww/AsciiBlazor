@@ -134,13 +134,22 @@ function fragmentAttributes(source,context){
     }
     return attrs;
 }
-export async function prepareDocument(source, visual = false, live = false, imagesDir = '', context=null, units=null) {
+export async function prepareDocument(source, visual = false, live = false, imagesDir = '', context=null, units=null, tableFragment=null) {
     const quoteSlots = createQuoteSlots();
     const mapping = visual ? visualMapping(source, live, quoteSlots.localLine, units) : null;
     // Keep parser metadata separate from document markup. Only the active converter can issue a key.
     const key='data-src-'+crypto.randomUUID(), formats=[], diagramKey=key+'-diagram', inputs=[];
     const lines=source.replaceAll('\r\n','\n').replaceAll('\r','\n').split('\n');
     class ListingMetadata extends (mapping?.converter ?? Html5Converter) {
+        async convert_table(node) {
+            // Reparse the body in the original table's document context. A
+            // fragment has its own counter, but the original parser already
+            // assigned the numbered caption prefix in the enclosing document.
+            // An explicit caption in the source still takes precedence.
+            if(tableFragment?.autoCaption!==undefined && node.numeral!=null && !node.document.isNested() && node.parent?.context==='document')
+                node.caption=tableFragment.autoCaption;
+            return super.convert_table(node);
+        }
         async convert_listing(node) {
             const html=await super.convert_listing(node);
             if(node.style==='mermaid'){
@@ -164,7 +173,11 @@ export async function prepareDocument(source, visual = false, live = false, imag
             return html.replace(/<pre\b([^>]*)><code\b/,m=>m+' '+key+'="'+id+'"');
         }
     }
-    const html = await convert(source, { converter: ListingMetadata, sourcemap: true, extension_registry: quoteSlots.registry, safe: 'secure', standalone: false, attributes: { ...fragmentAttributes(source,context), showtitle: '', ...(imagesDir && {imagesdir:imagesDir}) } });
+    const inheritedCaption=tableFragment&&context?{
+        ...(Object.hasOwn(context,'table-caption')?{'table-caption':context['table-caption']}:{'table-caption!':''}),
+        ...(Object.hasOwn(context,'caption')?{caption:context.caption}:{})
+    }:{};
+    const html = await convert(source, { converter: ListingMetadata, sourcemap: true, extension_registry: quoteSlots.registry, safe: 'secure', standalone: false, attributes: { ...fragmentAttributes(source,context), ...inheritedCaption, showtitle: '', ...(imagesDir && {imagesdir:imagesDir}) } });
     // template は非活性。取得したノードをライブ文書へ移さず、許可した要素を新規作成する。
     const input = document.createElement('template');
     input.innerHTML = html;
@@ -277,9 +290,9 @@ export async function listTagSites(source,changed){
 
 // The local syntax editor owns one table, not a pair of loose delimiters that
 // could swallow the next table or paragraph. Parse without resolving any assets.
-export function tableMatches(document,expected){
+export function tableMatches(document,expected,caption=null){
     const tables=document.querySelectorAll('table');
-    return tables.length===1&&JSON.stringify(tableSignature(tables[0]))===JSON.stringify(expected);
+    return tables.length===1&&(caption==null||(tables[0].caption?.textContent??'')===caption)&&JSON.stringify(tableSignature(tables[0]))===JSON.stringify(expected);
 }
 
 export async function verifyTableRanges({candidate,placements,ranges,units}){
@@ -288,10 +301,10 @@ export async function verifyTableRanges({candidate,placements,ranges,units}){
         try{
             const prepared=await prepareDocument(candidate.replace(/^\uFEFF/,''),true,true,'',null,units);
             const view=prepared.editable(true),doc=new DOMParser().parseFromString(view.html,'text/html');
-            for(const {line,raw,expected} of placements){
+            for(const {line,raw,expected,caption} of placements){
                 const owned=view.slots.filter(s=>s.tableRange&&s.line===line&&s.original===raw);
                 const tables=doc.querySelectorAll('table[data-edit-line="'+line+'"]');
-                if(owned.length!==1||tables.length!==1||JSON.stringify(tableSignature(tables[0]))!==JSON.stringify(expected))return false;
+                if(owned.length!==1||tables.length!==1||(caption!=null&&(tables[0].caption?.textContent??'')!==caption)||JSON.stringify(tableSignature(tables[0]))!==JSON.stringify(expected))return false;
             }
         }catch{return false;}
     }
