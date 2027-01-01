@@ -327,8 +327,12 @@ export function showTableMenu(dialog) { dialog.showModal(); }
 
 // Return only physical positions from the bundled parser; never fetch includes from a probe.
 export async function metadataNodes(source, key) {
-    const doc=await load(source,{safe:'secure',sourcemap:true,extension_registry:createQuoteSlots().registry});
-    return doc.findBy({}).filter(n=>n.sourceLocation&&!n.sourceLocation.file&&!n.document.isNested())
-        .map(n=>({line:n.sourceLocation.lineno-1,context:n.context,lines:n.lines?.length??0,
-            marker:key&&Object.hasOwn(n.attributes??{},key)?Number(n.attributes[key]):null}));
+    const slots=createQuoteSlots();
+    const doc=await load(source,{safe:'secure',sourcemap:true,extension_registry:slots.registry});
+    const nodes=doc.findBy({}).filter(n=>n.sourceLocation&&!n.document.isNested());
+    const indexes=new Map(nodes.map((n,i)=>[n,i]));
+    return nodes.map(n=>({line:n.sourceLocation.file?-1:n.sourceLocation.lineno-1,context:n.context,
+        parent:indexes.get(n.parent)??-1,lines:n.lines?.length??0,
+        citation:n.lines?.length===1?slots.localLine(n.lines[0])??null:null,
+        marker:key&&Object.hasOwn(n.attributes??{},key)?Number(n.attributes[key]):null}));
 }

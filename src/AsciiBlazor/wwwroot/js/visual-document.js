@@ -123,10 +123,11 @@ export function visualMapping(source, live = false, quoteLine = ()=>undefined, u
     class MappedHtml extends Html5Converter {
         convert(node,transform=null,options=null) {
             const html=super.convert(node,transform,options);
-            if(!live||transform && transform!==node.nodeName||node.document.isNested()||node.sourceLocation?.file||!node.sourceLocation
+            const directive=node.context==='listing'&&node.lines?.length===1?quoteLine(node.lines[0]):undefined;
+            if(!live||transform && transform!==node.nodeName||node.document.isNested()||node.sourceLocation?.file&&directive===undefined||!node.sourceLocation
                 ||!['admonition','audio','colist','dlist','example','floating_title','image','listing','literal','stem','toc','olist','open','paragraph','pass','quote','sidebar','table','thematic_break','ulist','verse','video','page_break'].includes(node.context))return html;
             const id=anchors.size;
-            anchors.set(id,{line:node.sourceLocation.lineno-1,context:node.context});
+            anchors.set(id,{line:node.sourceLocation.lineno-1,context:node.context,directive});
             return Promise.resolve(html).then(value=>mapLiteralBody(value,node)?.replace(/^<[a-z][a-z0-9]*\b/i,m=>m+' '+anchorKey+'="'+id+'"'));
         }
         async convert_embedded(n) {
@@ -401,12 +402,13 @@ export function visualMapping(source, live = false, quoteLine = ()=>undefined, u
             // Add an editor only to the live clone; exported markup and native <dt>/<em>
             // retain their original structure, and a checkbox stays outside the input.
             const ownerAt=new Map(owners.map(o=>[o.body,o]));
+            const citationAt=new Map(owners.filter(o=>o.citation!=null).map(o=>[o.citation,o]));
             for(const [node,mark] of editableAnchors) {
                 // A nearer parsed child is a boundary even when it has no attributes.
                 node.dataset.blockOrigin=String(mark.line);
-                const owner=ownerAt.get(mark.line);
+                const owner=mark.directive==null?ownerAt.get(mark.line):citationAt.get(mark.directive);
                 if(owner?.context===mark.context){
-                    node.dataset.metadataLine=String(mark.line);
+                    node.dataset.metadataLine=String(owner.body);
                     if(owner.childControls)node.dataset.metadataChildren=owner.childControls;
                 }
             }

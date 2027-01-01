@@ -519,6 +519,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
         const el=document.createElement(g.literal&&g.kind!=='range'?'span':'div');
         el.className='live-block'; el.tabIndex=0;
         el.dataset.liveLine=String(g.line);
+        if(g.quoteDirective)el.dataset.quoteDirective='true';
         const b={group:g,el,raw,id:++nextId,lineMap:g.tableRange&&g.original===raw?raw.split('\n').map((_,i)=>i):null,...state};
         el.dataset.liveId=String(b.id);
         el.setAttribute('role','group');el.setAttribute('aria-label',label(b));
