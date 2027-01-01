@@ -5,6 +5,24 @@ internal static partial class FormattedTable
     private sealed record Slot(int Row, int Index, int Column, CellView Cell);
     private sealed record Patch(int Offset, int Count, string Value);
 
+    private static bool SpanColumnsKeepFormatting(string columns)
+    {
+        if (ColumnSpec().IsMatch(columns)) return true;
+        if (columns.EndsWith('*') && int.TryParse(columns.AsSpan(0, columns.Length-1), out var count) && count > 0) return true;
+        // Column widths may differ. Identical explicit alignment on all columns
+        // is also invariant under remapping from physical to logical columns.
+        string? alignment = null;
+        foreach (var specification in columns.Split(','))
+        {
+            var value = specification.Trim();
+            var prefix = value.TrimEnd("0123456789".ToCharArray());
+            if (prefix is not ("<" or ">" or "^" or ".<" or ".>" or ".^") ||
+                alignment is not null && prefix != alignment) return false;
+            alignment = prefix;
+        }
+        return alignment is not null;
+    }
+
     // All coordinates are logical. Only existing AsciiDoc PSV span syntax is emitted.
     internal static Choice ChangeSpan(string raw, RowView[] view, int row, int col, int endRow, int endCol, bool split)
     {
@@ -14,6 +32,12 @@ internal static partial class FormattedTable
         var spans = view.Select(r => r.Cells.Select(c => new[] { c.ColSpan, c.RowSpan }).ToArray()).ToArray();
         if (Read(raw, spans) is not { } source) return new(unsafeText);
         if (source.Format != "psv") return new("この表の区切り形式では結合セルを表現できません。");
+        // Asciidoctor can reassign a later physical cell to another column's
+        // alignment/style after a span changes, even when its text is identical.
+        if (source.Columns is { Value: var columns } && !SpanColumnsKeepFormatting(columns))
+            return new("列ごとの配置・書式を保持するため、表の原文から編集してください。");
+        if (source.Rows.Any(rr => rr.Cells.Any(p => p.Offset > 0 && "+<>^".Contains(source.Lines[p.Line][p.Offset - 1]))))
+            return new("セルの配置・書式を保持するため、表の原文から編集してください。");
         var width = spans[0].Sum(c => c[0]);
         if (width is < 1 or > 256 || Math.Min(row, endRow) < 0 || Math.Max(row, endRow) >= view.Length ||
             Math.Min(col, endCol) < 0 || Math.Max(col, endCol) >= width) return new(unsafeText);

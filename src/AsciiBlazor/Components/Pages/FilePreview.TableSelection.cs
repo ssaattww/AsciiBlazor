@@ -19,7 +19,7 @@ public partial class FilePreview
         previous?.Answer.TrySetResult(answer);
     }
 
-    /// <summary>表示中のセルに対応する原文の削除候補を確認し、利用者が選んだ操作を返します。</summary>
+    /// <summary>表示中のセルに対応する原文の表操作候補を確認し、利用者が選んだ操作を返します。</summary>
     [JSInvokable]
     public async Task<object?> SelectTableOperation(int session, string raw, JsonElement signature, int row, int column,
         int x, int y, JsonElement context, string? tableCaption, string expectedCaption, int endRow, int endColumn, bool spanCell)
@@ -37,10 +37,11 @@ public partial class FilePreview
                 return new("削除すると他のセルの表示が変わるため、表の原文から編集してください。");
             return choice;
         }
-        var rowChoice = await Check(false);
-        var colChoice = await Check(true);
+        bool range = row != endRow || column != endColumn;
+        var rowChoice = range ? new FormattedTable.Choice("") : await Check(false);
+        var colChoice = range ? new FormattedTable.Choice("") : await Check(true);
         if (revision != menuGeneration || session != visualSession) return null;
-        var span = FormattedTable.ChangeSpan(raw, view, row, column, endRow, endColumn, spanCell);
+        var span = range || spanCell ? FormattedTable.ChangeSpan(raw, view, row, column, endRow, endColumn, spanCell) : new FormattedTable.Choice("");
         if (span.Candidate is { } spanEdit && !await js.InvokeAsync<bool>("verifyRenderedTable", spanEdit.Edit.Raw, spanEdit.Expected, context, tableCaption, expectedCaption))
             span = new("操作後のセルと原文の対応を確認できないため、表の原文から編集してください。");
         if (revision != menuGeneration || session != visualSession) return null;

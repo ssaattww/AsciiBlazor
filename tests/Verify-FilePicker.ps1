@@ -1654,10 +1654,10 @@ try {
 
     # Drag from a cell centre to another centre in the app's own WebView.
     $gridPath=Join-Path $fixtures.FullName 'span-edit.adoc'
-    $source="= Span`r`n`r`n.Observations`n[cols=`"1,1,1`",role=custom]`r`n|===`n|Tokyo |AM |One`r`n|Osaka |PM |Two`n|Kyoto |Night |Three`r`n|===`n`nNeighbor`r`n"
+    $source="= Span`r`n`r`n.Observations`n[cols=`"1,1,1`",role=custom]`r`n|===`n|Tokyo / East |AM |One`r`n|Osaka |PM |Two`n|Kyoto |Night |Three`r`n|===`n`nNeighbor`r`n"
     [IO.File]::WriteAllText($gridPath,$source,$withBom)
     Use-FilePicker $gridPath
-    $from=(Get-GridCell 'Tokyo').Current.BoundingRectangle
+    $from=(Get-GridCell 'Tokyo / East').Current.BoundingRectangle
     $to=(Get-GridCell 'PM').Current.BoundingRectangle
     $area=(Find-VisibleName '文書のプレビュー').Current.BoundingRectangle
     $owned=@($process.Id)+@(Get-CimInstance Win32_Process -Filter "Name = 'msedgewebview2.exe'" | Where-Object { $_.CommandLine -like "*$userData*" } | ForEach-Object { $_.ProcessId })
@@ -1672,11 +1672,11 @@ try {
     $item=Wait-Until -Description 'Selected rectangle exposes merge' -Condition { Find-VisibleName 'セルを結合' }
     if ($ExportEvidencePath) { (Capture-GridPreview $area 'span-03-menu').Dispose() }
     Click-VisibleButton $item -Pointer
-    $joined='Tokyo / AM / Osaka / PM'
+    $joined='Tokyo / East / AM / Osaka / PM'
     $null=Get-GridCell $joined
     if ($ExportEvidencePath) { (Capture-GridPreview $area 'span-04-merged').Dispose() }
     Open-MenuCommand 'ファイル' '文書を保存'
-    $merged=$source.Replace('|Tokyo |AM |One',"2.2+|$joined |One").Replace('|Osaka |PM |Two','|Two')
+    $merged=$source.Replace('|Tokyo / East |AM |One',"2.2+|$joined |One").Replace('|Osaka |PM |Two','|Two')
     Assert-GridBytes $merged
     Use-FilePicker $gridPath
     Open-SelectedCellMenu $joined
