@@ -28,6 +28,9 @@ internal sealed class DiagramSurface : ILocalDiagramSurface
         Exception? failure = null;
         bool closed = false, coreReady = false, filterRegistered = false, editorReady = false, policyServed = false, editorResourceObserved = false;
         var navigation = "未完了";
+        var initializationStage = "画面準備";
+        var initializationEvent = "未通知";
+        var dataFolderOverride = "未確認";
         var profileName = "AsciiBlazorDrawio-" + Guid.NewGuid().ToString("N");
         CoreWebView2Profile? ownedProfile = null;
         var sameProfile = "未確認";
@@ -41,34 +44,58 @@ internal sealed class DiagramSurface : ILocalDiagramSurface
         string DiagnosticText() => $"profile={sameProfile}; browser={sameBrowser}; top={navigation}; iframe={frameNavigation}; dom={frameDom}; " +
             $"200={successful}; 403={blocked}; 404={missing}; other={others}; boot/pre/app/main/post={string.Join("/", scripts)}; " +
             $"CSP={policyServed}; assets={editorResourceObserved}; init={editorReady}; script={scriptState}";
+        view.CoreWebView2Initialized += (_, e) =>
+        {
+            var error = e.Exception;
+            initializationEvent = error is null || error.HResult == 0 ? "成功" : $"{error.GetType().Name}/0x{error.HResult:X8}";
+        };
         dialog.Opened += async (_, _) =>
         {
             try
             {
-                var environment = await CoreWebView2Environment.CreateAsync();
+                initializationStage = "環境作成";
+                var environment = await CoreWebView2Environment.CreateAsync()
+                    ?? throw new InvalidDataException("WebView2環境が取得できません。");
                 if (closed) return;
-                var options = environment.CreateCoreWebView2ControllerOptions();
+                initializationStage = "環境指定確認";
+                var configuredFolder = System.Environment.GetEnvironmentVariable("WEBVIEW2_USER_DATA_FOLDER");
+                dataFolderOverride = string.IsNullOrEmpty(configuredFolder) ? "未指定" :
+                    string.Equals(environment.UserDataFolder, configuredFolder, StringComparison.OrdinalIgnoreCase) ? "一致" : "不一致";
+                initializationStage = "プロファイルオプション作成";
+                var options = environment.CreateCoreWebView2ControllerOptions()
+                    ?? throw new InvalidDataException("作図専用のコントローラー設定を取得できません。");
                 options.ProfileName = profileName;
                 options.IsInPrivateModeEnabled = true;
+                initializationStage = "コントローラー初期化";
                 await view.EnsureCoreWebView2Async(environment, options);
                 if (closed) return;
-                var core = view.CoreWebView2;
+                initializationStage = "Core取得";
+                var core = view.CoreWebView2 ?? throw new InvalidDataException("WebView2のCoreが取得できません。");
                 coreReady = true;
-                var profile = core.Profile;
+                initializationStage = "プロファイル取得";
+                var profile = core.Profile ?? throw new InvalidDataException("作図専用のプロファイルが取得できません。");
+                initializationStage = "プロファイル照合";
                 if (!profile.IsInPrivateModeEnabled || !string.Equals(profile.ProfileName, profileName, StringComparison.OrdinalIgnoreCase))
                     throw new InvalidDataException("作図専用の一時プロファイルを確認できません。");
                 ownedProfile = profile;
+                initializationStage = "ブラウザー識別";
                 sameProfile = lastProfileName is null ? "初回" : lastProfileName == profile.ProfileName ? "同一" : "別";
                 sameBrowser = lastBrowser is null ? "初回" : lastBrowser == core.BrowserProcessId ? "同一" : "別";
                 lastProfileName = profile.ProfileName;
                 lastBrowser = core.BrowserProcessId;
-                core.Settings.AreDevToolsEnabled = false;
-                core.Settings.AreDefaultContextMenusEnabled = false;
-                core.Settings.AreHostObjectsAllowed = false;
-                core.Settings.IsWebMessageEnabled = true;
+                initializationStage = "ブラウザー設定取得";
+                var settings = core.Settings ?? throw new InvalidDataException("WebView2の設定を取得できません。");
+                initializationStage = "ブラウザー設定適用";
+                settings.AreDevToolsEnabled = false;
+                settings.AreDefaultContextMenusEnabled = false;
+                settings.AreHostObjectsAllowed = false;
+                settings.IsWebMessageEnabled = true;
+                initializationStage = "応答環境取得";
+                var responseEnvironment = core.Environment ?? throw new InvalidDataException("作図資源の応答環境を取得できません。");
                 // Virtual-host mapping and WebResourceRequested cannot be combined reliably.
                 // Reply explicitly for every request, including both local HTTPS origins.
                 var assets = new DiagramAssets(bridgeDirectory, editorDirectory);
+                initializationStage = "監視登録";
                 core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All, CoreWebView2WebResourceRequestSourceKinds.All);
                 filterRegistered = true;
                 core.NavigationCompleted += (_, e) =>
@@ -106,7 +133,7 @@ internal sealed class DiagramSurface : ILocalDiagramSurface
                         // The response is read asynchronously. A bounded read-only memory
                         // stream leaves no pinned file handle when the editor closes.
                         var content = asset.Bytes is null ? null : new MemoryStream(asset.Bytes, writable: false).AsRandomAccessStream();
-                        request.Response = core.Environment.CreateWebResourceResponse(content, asset.Status, reason, asset.Headers(policy));
+                        request.Response = responseEnvironment.CreateWebResourceResponse(content, asset.Status, reason, asset.Headers(policy));
                         switch (asset.Status)
                         {
                             case 200: successful++; break;
@@ -130,7 +157,7 @@ internal sealed class DiagramSurface : ILocalDiagramSurface
                     {
                         failure = ex;
                         // An unexpected host error must not leave the request to normal network handling.
-                        try { request.Response = core.Environment.CreateWebResourceResponse(null, 500, "Blocked", ""); }
+                        try { request.Response = responseEnvironment.CreateWebResourceResponse(null, 500, "Blocked", ""); }
                         finally { if (!closed) dialog.Hide(); }
                     }
                 };
@@ -167,6 +194,7 @@ internal sealed class DiagramSurface : ILocalDiagramSurface
                     catch (Exception ex) when (ex is JsonException or InvalidDataException or InvalidOperationException or KeyNotFoundException)
                     { failure = ex; dialog.Hide(); }
                 };
+                initializationStage = "ナビゲーション";
                 core.Navigate(BridgeUrl);
                 // Before model delivery, report only fixed upstream startup flags.
                 // This does not retry navigation, change the model, or expose its contents.
@@ -225,7 +253,7 @@ internal sealed class DiagramSurface : ILocalDiagramSurface
         {
             static string State(bool value) => value ? "確認済み" : "未確認";
             throw new InvalidDataException(
-                $"ローカルの作図エディターを安全に開けませんでした（例外: {failure.GetType().Name}、画面: {State(coreReady)}、監視登録: {State(filterRegistered)}、ナビゲーション: {navigation}、編集画面: {State(editorReady)}、CSP: {State(policyServed)}、資源: {State(editorResourceObserved)}）。");
+                $"ローカルの作図エディターを安全に開けませんでした（例外: {failure.GetType().Name}/0x{failure.HResult:X8}、段階: {initializationStage}、初期化通知: {initializationEvent}、環境指定: {dataFolderOverride}、画面: {State(coreReady)}、監視登録: {State(filterRegistered)}、ナビゲーション: {navigation}、編集画面: {State(editorReady)}、CSP: {State(policyServed)}、資源: {State(editorResourceObserved)}）。");
         }
         return result;
     }
