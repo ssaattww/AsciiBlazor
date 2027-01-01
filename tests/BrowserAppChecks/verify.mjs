@@ -1,3 +1,4 @@
+import { verifyQuoteRanges } from "./quote-ranges.mjs";
 import { verifyDrawioShare } from "./drawio-share.mjs";
 import { verifyAdmonitions, verifyDocinfo } from "./appearance.mjs";
 import assert from "node:assert/strict";
@@ -96,6 +97,7 @@ try {
     console.log("PASS: published app under /app/, actual catalog with decoded image and tagged local quote");
 
     await verifyAdmonitions({page, frame, action, evidence, browser});
+    await verifyQuoteRanges({page,frame,action,pick,evidence,temp});
 
     const source = join(temp,"entry.adoc");
     const original = Buffer.from("\ufeff= 動作確認\r\n\r\n最初の本文\r\n");

@@ -34,6 +34,12 @@ endif::[]`);
     const target = "https://raw.githubusercontent.com/org/repo/" + "a".repeat(40) + "/src/Main.cs";
     const pinned = await prepareDocument("= Saved\n\n[source]\n----\ninclude::" + target + "[lines=7]\n----");
     if (JSON.stringify(pinned.quoteTargets()) !== JSON.stringify([{target,attributes:{lines:"7"}}])) throw Error("固定URLの行指定が失われました");
+    const source = ['lines=7','tag=sample','tags=first;second','lines=7,tag=sample','tag=sample,tags=','lines=','', 'lines=7,opts=optional'].map(attrs =>
+        '[source]\n----\ninclude::local.cs['+attrs+']\n----').join('\n\n');
+    const parsedRanges = (await prepareDocument(source)).quoteTargets();
+    const expectedRanges = [{lines:'7'},{tag:'sample'},{tags:'first;second'},{lines:'7',tag:'sample'},{tag:'sample',tags:''},{lines:''},{},{lines:'7'}];
+    if (JSON.stringify(parsedRanges.map(r=>r.attributes))!==JSON.stringify(expectedRanges))
+        throw Error('引用属性の有無・空値・競合: '+JSON.stringify(parsedRanges));
     const literal = "public MainPage() // <summary> & *literal*";
     const shown = new DOMParser().parseFromString(await pinned.render([], [literal]), "text/html");
     if (shown.querySelector("pre code")?.textContent !== literal) throw Error("固定URLのコードが変化しました");
