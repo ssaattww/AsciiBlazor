@@ -69,6 +69,21 @@ static class DiagramAssetChecks
             { Console.WriteLine("SKIP: Windows account lacks symbolic-link creation rights."); }
             if (Directory.Exists(linked) && assets.Read(origin+"/linked/outside.js","GET").Status != 403)
                 throw new Exception("Linked resource opened.");
+            // Even a link whose destination is missing is a forbidden request, not a
+            // missing asset: the resolver must check the link before probing the target.
+            var dangling = Path.Combine(editor.FullName,"dangling.js");
+            var danglingDirectory = Path.Combine(editor.FullName,"dangling-dir");
+            bool linksAvailable = true;
+            try
+            {
+                File.CreateSymbolicLink(dangling,Path.Combine(parent.FullName,"missing.js"));
+                Directory.CreateSymbolicLink(danglingDirectory,Path.Combine(parent.FullName,"missing-dir"));
+            }
+            catch (Exception ex) when (OperatingSystem.IsWindows() && (ex is UnauthorizedAccessException || (ex.HResult & 0xffff) == 1314))
+            { linksAvailable = false; Console.WriteLine("SKIP: Windows account lacks symbolic-link creation rights."); }
+            if (linksAvailable && (assets.Read(origin+"/dangling.js","GET").Status != 403 ||
+                assets.Read(origin+"/dangling-dir/missing.js","GET").Status != 403))
+                throw new Exception("Target was probed before rejecting its link.");
             Console.WriteLine("PASS: independent local origins, explicit MIME and file bytes, external/method/traversal/link/configuration/size refusal.");
         }
         finally { parent.Delete(true); }

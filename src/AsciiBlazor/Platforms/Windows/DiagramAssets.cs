@@ -62,7 +62,7 @@ internal sealed class DiagramAssets(string bridgeDirectory, string editorDirecto
             var checkedRelative = Path.GetRelativePath(root, full);
             if (checkedRelative == ".." || checkedRelative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal) ||
                 Path.IsPathRooted(checkedRelative)) return new(403);
-            if (!File.Exists(full)) return new(404);
+            // Check ancestors before opening the leaf. An existence probe could follow a link.
             if (LocalDocumentPath.HasLink(full)) return new(403);
             using var input = File.OpenRead(full);
             if (input.Length > AssetLimit) return new(413);
