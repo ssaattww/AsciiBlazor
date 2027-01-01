@@ -112,6 +112,7 @@ public partial class FilePreview : IAsyncDisposable
     public Task SaveLiveDocument(int session) => InvokeAsync(async () =>
     {
         if (session != visualSession || confirmOpen) return;
+        if (metadataMountPending) { metadataSavePending = true; return; }
         await SaveDocumentAsync();
         StateHasChanged();
     });
@@ -188,10 +189,21 @@ public partial class FilePreview : IAsyncDisposable
                     pendingTextRedo = null;
                     var beforeFrame = pendingBeforeFrame;
                     pendingBeforeFrame = null;
-                    await visualFrame.FocusAsync(preventScroll: true);
+                    if (!metadataMountPending) await visualFrame.FocusAsync(preventScroll: true);
                     await mounted.InvokeVoidAsync("focusListItem", focus, redo, beforeFrame);
+                    // The metadata keyboard target remains focused until the new frame can receive keys.
+                    if (metadataMountPending) await visualFrame.FocusAsync(preventScroll: true);
                 }
                 if(pendingMetadataScroll is int scroll){pendingMetadataScroll=null;await mounted.InvokeVoidAsync("metadataScroll",scroll);}
+                if (metadataMountPending)
+                {
+                    metadataMountPending = false;
+                    if (metadataSavePending && metadataEdit is null)
+                    {
+                        await CompleteMetadataSaveAsync();
+                        StateHasChanged();
+                    }
+                }
             }
             else { await mounted.InvokeVoidAsync("close"); await mounted.DisposeAsync(); }
         }
@@ -310,6 +322,7 @@ public partial class FilePreview : IAsyncDisposable
     {
         if (!preserveListHistory)
         {
+            metadataMountPending = metadataSavePending = false;
             listUndo.Clear();
             listRedo.Clear();
             pendingListFocus = null;

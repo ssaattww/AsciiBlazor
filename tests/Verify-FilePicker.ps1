@@ -1870,12 +1870,35 @@ try {
     Select-ElementMetadata '見出し 12 行目' ($physical.Replace("`r`n","`n"))
     if ($ExportEvidencePath){(Capture-GridPreview (Find-VisibleName '文書のプレビュー').Current.BoundingRectangle 'metadata-09-physical').Dispose()}
     Send-OwnedMenuKey '^{END}X{ESC}'
-    Send-OwnedMenuKey '^s'
-    Assert-GridBytes ($source.Replace('== Alpha','== AlphaX'))
+    Send-OwnedMenuKey '^s^s'
+    try {
+        Assert-GridBytes ($source.Replace('== Alpha','== AlphaX'))
+    } finally {
+        if ($ExportEvidencePath) {
+            $dir=[IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($ExportEvidencePath))
+            Copy-Item -LiteralPath $gridPath -Destination (Join-Path $dir 'metadata-physical-key-result.adoc')
+            try {(Capture-GridPreview (Find-VisibleName '文書のプレビュー').Current.BoundingRectangle 'metadata-physical-key-result').Dispose()}
+            catch {Write-Warning "Could not capture the owned physical metadata fixture: $_"}
+        }
+    }
     Use-FilePicker $gridPath
     Select-ElementMetadata '見出し 12 行目' ($physical.Replace("`r`n","`n").Replace('== Alpha','== AlphaX'))
     Send-OwnedMenuKey '{ESC}'
     Write-Host 'PASS: native attribute trailing spaces, whitespace-only line, line and block comments, ID, custom attribute and exact mixed line endings.'
+
+    $gridPath=Join-Path $fixtures.FullName 'metadata-short-open.adoc'
+    $physical="[.chosen]`n////`ncomment`n////`n[custom=`"one`"]`nUnique"
+    $source="= Context`r`n`n[source]`n--`r`n////`n--`r`n`n$physical`r`n`nNeighbor"
+    [IO.File]::WriteAllText($gridPath,$source,$withBom)
+    Use-FilePicker $gridPath
+    Select-ElementMetadata '段落 13 行目' $physical
+    if ($ExportEvidencePath){(Capture-GridPreview (Find-VisibleName '文書のプレビュー').Current.BoundingRectangle 'metadata-10-short-opaque').Dispose()}
+    Send-OwnedMenuKey '^{END}X^s'
+    Assert-GridBytes ($source.Replace('Unique','UniqueX'))
+    Use-FilePicker $gridPath
+    Select-ElementMetadata '段落 13 行目' ($physical.Replace('Unique','UniqueX'))
+    Send-OwnedMenuKey '{ESC}'
+    Write-Host 'PASS: native short source block, next owner comment and both attributes, direct Ctrl+S, exact bytes and reopen.'
 
     $scrollFile=Join-Path $fixtures.FullName 'metadata-scroll.adoc'
     $scrollSource="= Scroll`n`n[discrete]`n=== Scroll owner`n`n== Next visible`n`n" + ((1..35 | ForEach-Object {"Scroll paragraph $_`n`n"}) -join '')

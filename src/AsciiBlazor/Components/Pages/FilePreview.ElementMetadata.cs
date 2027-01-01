@@ -1,5 +1,6 @@
 using AsciiBlazor.Preview;
 using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.Components.Web;
 using Microsoft.JSInterop;
 
 namespace AsciiBlazor.Components.Pages;
@@ -52,6 +53,26 @@ public partial class FilePreview
     private MetadataEdit? metadataEdit;
     private int metadataToken;
     private int? pendingMetadataScroll;
+    private ElementReference metadataKeyboardTarget;
+    private bool metadataMountPending, metadataSavePending;
+
+    private async Task MetadataKeyAsync(KeyboardEventArgs key)
+    {
+        if (!(key.CtrlKey || key.MetaKey) || !key.Key.Equals("s", StringComparison.OrdinalIgnoreCase)) return;
+        if (metadataEdit is { } active)
+        {
+            metadataSavePending = true;
+            if (!busy) await CommitMetadataAsync(active, ElementMetadataEditor.Exit.Save);
+        }
+        else if (metadataMountPending) metadataSavePending = true;
+    }
+
+    private async Task CompleteMetadataSaveAsync()
+    {
+        if (!metadataSavePending) return;
+        metadataSavePending = false;
+        await SaveDocumentAsync();
+    }
 
     private static async Task<Dictionary<int, ElementMetadata.Range>> MetadataAsync(IJSObjectReference module, string source)
     {
@@ -169,6 +190,10 @@ public partial class FilePreview
             var back = new ListFocus(active.Range.Body, null, DisplayOnly: true);
             if (changed)
             {
+                metadataMountPending = true;
+                // Keep keyboard input in the Razor component while the old frame is replaced.
+                if (exit is ElementMetadataEditor.Exit.Escape or ElementMetadataEditor.Exit.Save or ElementMetadataEditor.Exit.Scroll)
+                    await metadataKeyboardTarget.FocusAsync(preventScroll: true);
                 var after = new ListFocus(active.Range.Start, null, DisplayOnly: true);
                 pendingMetadataScroll = scroll;
                 await RemountListAsync(next, after);
@@ -205,8 +230,12 @@ public partial class FilePreview
             }
             CloseGuard.IsDirty = Dirty;
         }
-        catch (Exception) { notice = "この要素を再表示できませんでした。編集内容を確認してください。"; }
+        catch (Exception)
+        {
+            metadataMountPending = metadataSavePending = false;
+            notice = "この要素を再表示できませんでした。編集内容を確認してください。";
+        }
         finally { busy = false; }
-        if (exit == ElementMetadataEditor.Exit.Save && metadataEdit is null) await SaveDocumentAsync();
+        if (!metadataMountPending && metadataEdit is null) await CompleteMetadataSaveAsync();
     }
 }

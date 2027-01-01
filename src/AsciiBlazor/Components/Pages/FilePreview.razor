@@ -140,7 +140,7 @@ else if (editing && buffer is not null)
 }
 else if (visual is not null)
 {
-    <article class="document-panel" aria-label="選択した文書" inert="@(panel == Panel.Settings)">
+    <article class="document-panel" aria-label="選択した文書" inert="@(panel == Panel.Settings)" tabindex="-1" @ref="metadataKeyboardTarget" @onkeydown="MetadataKeyAsync">
         @if (metadataEdit is { Position: not null } meta)
         {
             <ElementMetadataEditor @key="meta" Text="@meta.Draft" TextChanged="text => UpdateMetadataDraft(meta, text)" PositionStyle="@meta.Position.Style" Commit="exit => CommitMetadataAsync(meta, exit)" />

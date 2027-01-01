@@ -23,8 +23,7 @@
     }
     protected override async Task OnAfterRenderAsync(bool first) { if(first) await editor.FocusAsync(preventScroll:true); }
     private Task Finish() => Close(Exit.Blur);
-    private Task Key(KeyboardEventArgs e) => e.Key == "Escape" ? Close(Exit.Escape) :
-        e.CtrlKey && e.Key.Equals("s",StringComparison.OrdinalIgnoreCase) ? Close(Exit.Save) : Task.CompletedTask;
+    private Task Key(KeyboardEventArgs e) => e.Key == "Escape" ? Close(Exit.Escape) : Task.CompletedTask;
     private async Task Close(Exit exit) {
         if(closing) return;
         closing=true;
