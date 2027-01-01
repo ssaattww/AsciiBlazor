@@ -44,6 +44,26 @@ internal static class FormattedTableChecks
         if (FormattedTable.Delete(commented, commentView, false, 0).Candidate is not null)
             throw new Exception("A hidden directive could be discarded with its neighboring row.");
         Equal(commented, commentView, false, 1, commented.Replace("|C |D\n", ""), 0, 1, 2, 4);
+        const string attributeBody = "\n|===\nName,Value\nA,B\nC,D\n|===";
+        const string remaining = "\n|===\nValue\nB\nD\n|===";
+        string[] attributes = [
+            """[format=csv,options=header,description='literal,cols="1,1",end']""",
+            """[description="literal,format=psv,separator=';',cols='1,1',end",format=csv,options=header]""",
+            """[description='escaped\' quote,cols="1,1",end',format=csv,options=header]""",
+            """["literal,cols=1,1,format=psv",format=csv,options=header]"""
+        ];
+        foreach (var attribute in attributes)
+        {
+            Equal(attribute + attributeBody, basicView, true, 0, attribute + remaining, 0, 1, 2, 3, 4, 5);
+            var expected = attribute + attributeBody.Replace("Name,", "Name,\"\",").Replace("A,", "A,\"\",").Replace("C,", "C,\"\",");
+            if (FormattedTable.Insert(attribute + attributeBody, regular, "column", 1, 1)?.Raw != expected)
+                throw new Exception("Unrelated attribute changed during insertion.");
+        }
+        const string withOuter = """[format=csv,options=header,cols = "1,1",description='literal,cols="1,1",end']""";
+        Equal(withOuter + attributeBody, basicView, true, 0,
+            withOuter.Replace("cols = \"1,1\"", "cols = \"1\"") + remaining, 0, 1, 2, 3, 4, 5);
+        if (FormattedTable.Delete("""[format=csv,cols="1,1",cols="2,2"]""" + attributeBody, basicView, true, 0).Candidate is not null)
+            throw new Exception("Duplicate column attribute was edited.");
         var spanView = View(widths);
         Equal(span, spanView, false, 1, "[cols=\"1,1\"]\n|===\n2+|Both\n|===", 0, 1, 2, 6);
         if (FormattedTable.Delete(span, spanView, true, 0).Candidate is not null ||

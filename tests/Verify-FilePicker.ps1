@@ -1608,11 +1608,25 @@ try {
         [AppSmokeInput]::mouse_event(16,0,0,0,[UIntPtr]::Zero)
     }
     $gridPath=Join-Path $fixtures.FullName 'format-delete.adoc'
-    $source="= Delete`r`n`r`n.Survey`n[format=csv,options=header]`n|===`nName,Value`nLeft,Right`nNorth,South`n|===`n`nNeighbor`r`n"
+    $source="= Delete`r`n`r`n.Survey`n[format=csv,options=header,description='literal,cols=`"1,1`",end']`n|===`nName,Value`nLeft,Right`nNorth,South`n|===`n`nNeighbor`r`n"
     [IO.File]::WriteAllText($gridPath,$source,$withBom)
     Use-FilePicker $gridPath
     Open-SelectedCellMenu 'Right'
     $item=Wait-Until -Description 'CSV selected column deletion exposed' -Condition { Find-VisibleName '2 列目を削除' }
+    # Modal table commands must never move focus to the background preview.
+    foreach($key in @('{TAB}','+{TAB}')) {
+        for($step=0; $step -lt 6; $step++) {
+            Send-OwnedMenuKey $key
+            $focus=[System.Windows.Automation.AutomationElement]::FocusedElement
+            if ($focus -and $focus.Current.Name -in @('Delete','Neighbor','Survey','North','South','Name','Value','Left','Right','文書のプレビュー')) {
+                throw "Table dialog moved focus to its background: $($focus.Current.Name)"
+            }
+        }
+    }
+    Send-OwnedMenuKey '{ESC}'
+    $null=Wait-Until -Description 'CSV menu closes on Escape' -Condition { -not (Find-VisibleName '2 列目を削除') }
+    Open-SelectedCellMenu 'Right'
+    $item=Wait-Until -Description 'CSV menu reopened' -Condition { Find-VisibleName '2 列目を削除' }
     Click-VisibleButton $item -Pointer
     Assert-PreviewText @('Survey','Left','North','Neighbor') @('Right','South')
     Open-SelectedCellMenu 'North'

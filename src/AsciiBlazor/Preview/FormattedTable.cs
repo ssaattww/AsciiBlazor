@@ -9,16 +9,74 @@ internal static partial class FormattedTable
     private readonly record struct Position(int Line, int Offset);
     private sealed record Row(Position First, Position End, List<Position> Cells);
 
-    [GeneratedRegex("""(?:^|[\[,])\s*format\s*=\s*"?(csv|tsv|dsv|psv)"?\s*(?=[,\]])""")]
-    private static partial Regex Format();
-    [GeneratedRegex("""(?:^|[\[,])\s*separator\s*=\s*(?:"([^"]+)"|([^,\]]+))\s*(?=[,\]])""")]
-    private static partial Regex Separator();
-    [GeneratedRegex("""(?:^|[\[,])\s*cols\s*=\s*"(?<cols>[1-9]\d*(?:,[1-9]\d*)*)"(?=\s*[,\]])""")]
+    [GeneratedRegex(@"\G[\p{L}\p{N}\p{Pc}][\p{L}\p{N}\p{Pc}\p{M}-]*")]
+    private static partial Regex AttributeName();
+    [GeneratedRegex(@"\A[1-9]\d*(?:,[1-9]\d*)*\z")]
     private static partial Regex ColumnSpec();
     [GeneratedRegex("""(?:(?<!\S)(?:[1-9]\d*(?:\.[1-9]\d*)?\+|\.[1-9]\d*\+)?[adehlmsv]?)?(?<!\\)\|""")]
     private static partial Regex PipeMarkers();
 
-    private sealed record Source(List<string> Lines, int Open, string Format, string Delimiter, List<Row> Rows);
+    private sealed record AttributeValue(int Line, int Offset, string Value);
+    private sealed record Source(List<string> Lines, int Open, string Format, string Delimiter, List<Row> Rows, AttributeValue? Columns);
+
+    // Locate only top-level named attribute values. Quoted values, including
+    // unknown attributes, are opaque and their bytes are never regenerated.
+    private static Dictionary<string, AttributeValue>? ReadAttributes(List<string> lines, int open)
+    {
+        var result = new Dictionary<string, AttributeValue>(StringComparer.Ordinal);
+        for (var line = 0; line < open; line++)
+        {
+            var text = lines[line];
+            if (!text.StartsWith('[')) continue;
+            if (text.StartsWith("[[", StringComparison.Ordinal))
+            {
+                if (!text.EndsWith("]]", StringComparison.Ordinal)) return null;
+                continue;
+            }
+            if (!text.EndsWith(']')) return null;
+            var end = text.Length - 1;
+            var i = 1;
+            void Blank() { while (i < end && text[i] is ' ' or '\t') i++; }
+            while (i < end)
+            {
+                Blank();
+                var token = i;
+                var name = AttributeName().Match(text, i);
+                if (name.Success)
+                {
+                    i += name.Length;
+                    Blank();
+                }
+                var named = name.Success && i < end && text[i] == '=';
+                if (named) { i++; Blank(); } else i = token;
+                var first = i;
+                var last = i;
+                if (i < end && text[i] is '\'' or '"')
+                {
+                    var quote = text[i++];
+                    first = i;
+                    // The bundled renderer recognizes an immediately escaped
+                    // closing quote as literal; the remaining value is opaque.
+                    while (i < end && (text[i] != quote || i > first && text[i - 1] == '\\')) i++;
+                    if (i == end) return null;
+                    last = i++;
+                    Blank();
+                    if (i < end && text[i] != ',') return null;
+                }
+                else
+                {
+                    while (i < end && text[i] != ',') i++;
+                    last = i;
+                    while (last > first && text[last - 1] is ' ' or '\t') last--;
+                    if (!named && text.AsSpan(first, last - first).Contains('=')) return null;
+                }
+                if (named && (name.Value is "format" or "separator" or "cols") &&
+                    !result.TryAdd(name.Value, new(line, first, text[first..last]))) return null;
+                if (i < end) i++;
+            }
+        }
+        return result;
+    }
 
     private static Source? Read(string raw, int[][][] spans)
     {
@@ -28,19 +86,19 @@ internal static partial class FormattedTable
         var lines = raw.Split('\n').ToList();
         var open = lines.FindIndex(l => l.Length >= 4 && "|,:".Contains(l[0]) && l.AsSpan(1).IndexOfAnyExcept('=') < 0);
         if (open < 0 || lines[^1] != lines[open] || open + 1 >= lines.Count - 1) return null;
-        var attrs = string.Join("\n", lines.Take(open).Where(l => l.StartsWith('[')));
-        var format = Format().Match(attrs) is { Success: true } f ? f.Groups[1].Value :
-            lines[open][0] switch { ',' => "csv", ':' => "dsv", _ => "psv" };
-        var sep = Separator().Match(attrs);
-        var delim = sep.Success ? (sep.Groups[1].Success ? sep.Groups[1] : sep.Groups[2]).Value.TrimEnd() :
-            format switch { "csv" => ",", "tsv" => "\t", "dsv" => ":", _ => "|" };
+        if (ReadAttributes(lines, open) is not { } attrs) return null;
+        var format = attrs.GetValueOrDefault("format")?.Value ??
+            (lines[open][0] switch { ',' => "csv", ':' => "dsv", _ => "psv" });
+        if (format is not ("csv" or "tsv" or "dsv" or "psv")) return null;
+        var delim = attrs.GetValueOrDefault("separator")?.Value ??
+            (format switch { "csv" => ",", "tsv" => "\t", "dsv" => ":", _ => "|" });
         if (delim == "\\t") delim = "\t";
         if (delim.Length != 1 || delim[0] is '"' or '\r' or '\n' || format == "psv" && delim != "|") return null;
 
         var rows = format == "psv" ? PipeRows(lines, open, spans) : DelimitedRows(lines, open, delim[0], format == "dsv");
         if (rows is null || rows.Count != spans.Length || rows.Where((row, i) => row.Cells.Count != spans[i].Length).Any()) return null;
 
-        return new(lines, open, format, delim, rows);
+        return new(lines, open, format, delim, rows, attrs.GetValueOrDefault("cols"));
     }
 
     // Geometry comes from Asciidoctor's rendered rows, never from matching visible text.
@@ -48,7 +106,7 @@ internal static partial class FormattedTable
     internal static Edit? Insert(string raw, int[][][] spans, string axis, int at, int head)
     {
         if (axis is not ("row" or "column") || at < 0 || head is < 0 or > 1 || Read(raw, spans) is not { } source) return null;
-        var (lines, open, format, delim, rows) = source;
+        var (lines, open, format, delim, rows, columns) = source;
         var width = spans[0].Sum(cell => cell[0]);
         if (width is < 1 or > 256 || at > (axis == "row" ? spans.Length : width) || axis == "row" && at < head) return null;
         var physical = new int[spans.Length];
@@ -87,14 +145,12 @@ internal static partial class FormattedTable
         {
             // Numeric cols=, if present, specifies the count as well as width.
             // Keep every original spec. Unequal weights need an explicit new-column width.
-            for (var i = 0; i < open; i++)
+            if (columns is { } v)
             {
-                if (!lines[i].StartsWith('[') || !Regex.IsMatch(lines[i], @"(?:^|[\[,])\s*cols\s*=")) continue;
-                var match = ColumnSpec().Match(lines[i]);
-                if (!match.Success) return null;
-                var v = match.Groups["cols"]; var weights = v.Value.Split(',');
+                if (!ColumnSpec().IsMatch(v.Value)) return null;
+                var weights = v.Value.Split(',');
                 if (weights.Length != width || weights.Any(w => w != weights[0])) return null;
-                lines[i] = lines[i].Insert(v.Index + v.Length, "," + weights[0]);
+                lines[v.Line] = lines[v.Line].Insert(v.Offset + v.Value.Length, "," + weights[0]);
             }
             for (var r = rows.Count - 1; r >= 0; r--)
             {
@@ -129,7 +185,7 @@ internal static partial class FormattedTable
                 r.Section is not ("THEAD" or "TBODY"))) return No(ambiguous);
         var spans = view.Select(r => r.Cells.Select(c => new[] { c.ColSpan, c.RowSpan }).ToArray()).ToArray();
         if (Read(raw, spans) is not { } source) return No(ambiguous);
-        var (lines, open, format, _, rows) = source;
+        var (lines, open, format, _, rows, columns) = source;
         var width = spans[0].Sum(c => c[0]);
         if (width is < 1 or > 256 || at >= (column ? width : view.Length)) return No(ambiguous);
         if (!column && view[at].Section == "THEAD") return No("見出し行を保持します。");
@@ -181,16 +237,14 @@ internal static partial class FormattedTable
         }
         else
         {
-            for (var i = 0; i < open; i++)
+            if (columns is { } v)
             {
-                if (!lines[i].StartsWith('[') || !Regex.IsMatch(lines[i], @"(?:^|[\[,])\s*cols\s*=")) continue;
-                var m = ColumnSpec().Match(lines[i]);
-                if (!m.Success) return No(ambiguous);
-                var v = m.Groups["cols"]; var weights = v.Value.Split(',');
+                if (!ColumnSpec().IsMatch(v.Value)) return No(ambiguous);
+                var weights = v.Value.Split(',');
                 if (weights.Length != width) return No(ambiguous);
                 // A lone numeric cols value denotes a column count in AsciiDoc.
                 var spec = width == 2 ? "1" : string.Join(',', weights.Where((_, c) => c != at));
-                lines[i] = lines[i].Remove(v.Index, v.Length).Insert(v.Index, spec);
+                lines[v.Line] = lines[v.Line].Remove(v.Offset, v.Value.Length).Insert(v.Offset, spec);
             }
             for (var r = rows.Count - 1; r >= 0; r--)
             {

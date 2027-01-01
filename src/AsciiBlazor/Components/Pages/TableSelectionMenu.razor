@@ -1,17 +1,22 @@
 @namespace AsciiBlazor.Components.Pages
 @using Microsoft.AspNetCore.Components.Web
-<div class="table-menu-backdrop" @onclick="Cancel" @oncontextmenu="Cancel" @oncontextmenu:preventDefault></div>
-<section class="table-selection-menu" role="group" aria-label="表の操作" tabindex="-1" @ref="menu"
+@using Microsoft.JSInterop
+@inject IJSRuntime JS
+<dialog class="table-selection-menu" aria-label="表の操作" @ref="menu"
+        @onclick="Cancel" @oncontextmenu="Cancel" @oncontextmenu:preventDefault
+        @oncancel="Cancel" @oncancel:preventDefault
          style="@($"left:clamp(0px,{X}px,calc(100vw - min(20rem,100vw)));top:clamp(0px,{Y}px,calc(100vh - 14rem))")"
-         @onkeydown="Key">
-    <strong>@(Row + 1) 行目・@(Column + 1) 列目</strong>
-    <button type="button" disabled="@(RowReason.Length != 0)" @onclick='() => Choose.InvokeAsync("row")'>@(Row + 1) 行目を削除</button>
-    @if (RowReason.Length != 0) { <small>@RowReason</small> }
-    <button type="button" disabled="@(ColumnReason.Length != 0)" @onclick='() => Choose.InvokeAsync("column")'>@(Column + 1) 列目を削除</button>
-    @if (ColumnReason.Length != 0 && RowReason != ColumnReason) { <small>@ColumnReason</small> }
-    <button type="button" @onclick='() => Choose.InvokeAsync("source")'>AsciiDoc構文を編集</button>
-    <button type="button" @onclick="Cancel">閉じる</button>
-</section>
+        >
+    <div class="table-selection-content" @onclick:stopPropagation @oncontextmenu:stopPropagation>
+        <strong>@(Row + 1) 行目・@(Column + 1) 列目</strong>
+        <button type="button" disabled="@(RowReason.Length != 0)" @onclick='() => Choose.InvokeAsync("row")'>@(Row + 1) 行目を削除</button>
+        @if (RowReason.Length != 0) { <small>@RowReason</small> }
+        <button type="button" disabled="@(ColumnReason.Length != 0)" @onclick='() => Choose.InvokeAsync("column")'>@(Column + 1) 列目を削除</button>
+        @if (ColumnReason.Length != 0 && RowReason != ColumnReason) { <small>@ColumnReason</small> }
+        <button type="button" @onclick='() => Choose.InvokeAsync("source")'>AsciiDoc構文を編集</button>
+        <button type="button" @onclick="Cancel">閉じる</button>
+    </div>
+</dialog>
 
 @code {
     [Parameter] public int Row { get; set; }
@@ -22,7 +27,11 @@
     [Parameter] public string ColumnReason { get; set; } = "";
     [Parameter] public EventCallback<string> Choose { get; set; }
     private ElementReference menu;
-    protected override async Task OnAfterRenderAsync(bool first) { if (first) await menu.FocusAsync(true); }
+    protected override async Task OnAfterRenderAsync(bool first)
+    {
+        if (!first) return;
+        await using var js = await JS.InvokeAsync<IJSObjectReference>("import", "./js/file-preview.js");
+        await js.InvokeVoidAsync("showTableMenu", menu);
+    }
     private Task Cancel() => Choose.InvokeAsync("cancel");
-    private Task Key(KeyboardEventArgs key) => key.Key == "Escape" ? Cancel() : Task.CompletedTask;
 }

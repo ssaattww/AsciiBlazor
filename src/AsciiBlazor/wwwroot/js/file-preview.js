@@ -322,3 +322,5 @@ export async function verifyTableRanges({candidate,placements,ranges,units}){
     }
     return true;
 }
+
+export function showTableMenu(dialog) { dialog.showModal(); }
