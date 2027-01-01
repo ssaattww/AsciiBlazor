@@ -18,12 +18,12 @@ internal static partial class FormattedTable
     [GeneratedRegex("""(?:(?<!\S)(?:[1-9]\d*(?:\.[1-9]\d*)?\+|\.[1-9]\d*\+)?[adehlmsv]?)?(?<!\\)\|""")]
     private static partial Regex PipeMarkers();
 
-    // Geometry comes from Asciidoctor's rendered rows, never from matching visible text.
-    // A field marker is located in the original bytes; existing field values are never reserialized.
-    internal static Edit? Insert(string raw, int[][][] spans, string axis, int at, int head)
+    private sealed record Source(List<string> Lines, int Open, string Format, string Delimiter, List<Row> Rows);
+
+    private static Source? Read(string raw, int[][][] spans)
     {
-        if (raw is null || raw.Length > 1_048_576 || spans is null || spans.Length is 0 or > 4096 || axis is not ("row" or "column") ||
-            at < 0 || head is < 0 or > 1 || spans.Any(row => row is null || row.Length is 0 or > 256 ||
+        if (raw is null || raw.Length > 1_048_576 || spans is null || spans.Length is 0 or > 4096 ||
+            spans.Any(row => row is null || row.Length is 0 or > 256 ||
                 row.Any(span => span is null || span.Length != 2 || span[0] is < 1 or > 256 || span[1] < 1))) return null;
         var lines = raw.Split('\n').ToList();
         var open = lines.FindIndex(l => l.Length >= 4 && "|,:".Contains(l[0]) && l.AsSpan(1).IndexOfAnyExcept('=') < 0);
@@ -37,6 +37,18 @@ internal static partial class FormattedTable
         if (delim == "\\t") delim = "\t";
         if (delim.Length != 1 || delim[0] is '"' or '\r' or '\n' || format == "psv" && delim != "|") return null;
 
+        var rows = format == "psv" ? PipeRows(lines, open, spans) : DelimitedRows(lines, open, delim[0], format == "dsv");
+        if (rows is null || rows.Count != spans.Length || rows.Where((row, i) => row.Cells.Count != spans[i].Length).Any()) return null;
+
+        return new(lines, open, format, delim, rows);
+    }
+
+    // Geometry comes from Asciidoctor's rendered rows, never from matching visible text.
+    // A field marker is located in the original bytes; existing field values are never reserialized.
+    internal static Edit? Insert(string raw, int[][][] spans, string axis, int at, int head)
+    {
+        if (axis is not ("row" or "column") || at < 0 || head is < 0 or > 1 || Read(raw, spans) is not { } source) return null;
+        var (lines, open, format, delim, rows) = source;
         var width = spans[0].Sum(cell => cell[0]);
         if (width is < 1 or > 256 || at > (axis == "row" ? spans.Length : width) || axis == "row" && at < head) return null;
         var physical = new int[spans.Length];
@@ -62,9 +74,6 @@ internal static partial class FormattedTable
             if (coveredUntil.Any(n => n <= r)) return null;
             physical[r] = insertBefore;
         }
-        var rows = format == "psv" ? PipeRows(lines, open, spans) : DelimitedRows(lines, open, delim[0], format == "dsv");
-        if (rows is null || rows.Count != spans.Length || rows.Where((row, i) => row.Cells.Count != spans[i].Length).Any()) return null;
-
         var lineMap = Enumerable.Range(0, lines.Count).ToList();
         void InsertLine(int index, string value) { lines.Insert(index, value); lineMap.Insert(index, -1); }
         if (axis == "row")
@@ -102,6 +111,100 @@ internal static partial class FormattedTable
             }
         }
         return new(string.Join('\n', lines), [.. lineMap], physical, width);
+    }
+
+    internal sealed record CellView(string Tag, int ColSpan, int RowSpan, string Text, string Shape);
+    internal sealed record RowView(string Section, CellView[] Cells);
+    internal sealed record Removal(Edit Edit, RowView[] Expected);
+    internal sealed record Choice(string Reason, Removal? Candidate = null);
+
+    // Use the renderer's logical grid, not a DOM cell ordinal: rowspans can shift
+    // a physical cell to the right. Removing a complete spanned cell is allowed.
+    internal static Choice Delete(string raw, RowView[] view, bool column, int at)
+    {
+        const string ambiguous = "原文と表示の対応を確認できないため、表の原文から編集してください。";
+        static Choice No(string reason) => new(reason);
+        if (at < 0 || view is not { Length: > 0 and <= 4096 } ||
+            view.Any(r => r?.Cells is not { Length: > 0 and <= 256 } || r.Cells.Any(c => c is null) ||
+                r.Section is not ("THEAD" or "TBODY"))) return No(ambiguous);
+        var spans = view.Select(r => r.Cells.Select(c => new[] { c.ColSpan, c.RowSpan }).ToArray()).ToArray();
+        if (Read(raw, spans) is not { } source) return No(ambiguous);
+        var (lines, open, format, _, rows) = source;
+        var width = spans[0].Sum(c => c[0]);
+        if (width is < 1 or > 256 || at >= (column ? width : view.Length)) return No(ambiguous);
+        if (!column && view[at].Section == "THEAD") return No("見出し行を保持します。");
+        if (column ? width == 1 : view.Count(r => r.Section == "TBODY") == 1)
+            return No(column ? "最後の列を保持します。" : "最後の本文行を保持します。");
+
+        var covered = new int[width];
+        var physical = Enumerable.Repeat(-1, view.Length).ToArray();
+        for (var r = 0; r < view.Length; r++)
+        {
+            var col = 0;
+            for (var c = 0; c < spans[r].Length; c++)
+            {
+                while (col < width && covered[col] > r) col++;
+                var end = col + spans[r][c][0];
+                var bottom = (long)r + spans[r][c][1];
+                if (end > width || bottom > view.Length) return No(ambiguous);
+                if (column && col <= at && at < end)
+                {
+                    if (end - col != 1) return No("複数の列にまたがる結合セルを保持します。");
+                    physical[r] = c;
+                }
+                if (!column && r <= at && at < bottom && bottom - r != 1)
+                    return No("複数の行にまたがる結合セルを保持します。");
+                for (; col < end; col++)
+                {
+                    if (covered[col] > r) return No(ambiguous);
+                    covered[col] = (int)bottom;
+                }
+            }
+            if (covered.Any(last => last <= r)) return No(ambiguous);
+        }
+
+        var map = Enumerable.Range(0, lines.Count).ToList();
+        void Drop(int first, int count) { lines.RemoveRange(first, count); map.RemoveRange(first, count); }
+        var expected = view.ToArray();
+        if (!column)
+        {
+            Drop(rows[at].First.Line, rows[at].End.Line - rows[at].First.Line + 1);
+            expected = expected.Where((_, r) => r != at).ToArray();
+        }
+        else
+        {
+            for (var i = 0; i < open; i++)
+            {
+                if (!lines[i].StartsWith('[') || !Regex.IsMatch(lines[i], @"(?:^|[\[,])\s*cols\s*=")) continue;
+                var m = ColumnSpec().Match(lines[i]);
+                if (!m.Success) return No(ambiguous);
+                var v = m.Groups["cols"]; var weights = v.Value.Split(',');
+                if (weights.Length != width) return No(ambiguous);
+                // A lone numeric cols value denotes a column count in AsciiDoc.
+                var spec = width == 2 ? "1" : string.Join(',', weights.Where((_, c) => c != at));
+                lines[i] = lines[i].Remove(v.Index, v.Length).Insert(v.Index, spec);
+            }
+            for (var r = rows.Count - 1; r >= 0; r--)
+            {
+                var c = physical[r];
+                if (c < 0) continue; // Cell content belongs to the row where its rowspan starts.
+                var row = rows[r]; var start = row.Cells[c]; var hasNext = c + 1 < row.Cells.Count;
+                var end = hasNext ? row.Cells[c + 1] : row.End;
+                if (!hasNext && format != "psv") start = start with { Offset = start.Offset - 1 };
+                if (start.Offset < 0) return No(ambiguous);
+                if (format == "psv" && start.Offset == 0 && (!hasNext || end.Offset == 0))
+                    Drop(start.Line, end.Line - start.Line + (hasNext ? 0 : 1));
+                else
+                {
+                    var joined = lines[start.Line][..start.Offset] + lines[end.Line][end.Offset..];
+                    var startIndex = start.Line;
+                    Drop(startIndex, end.Line - startIndex);
+                    lines[startIndex] = joined;
+                }
+                expected[r] = view[r] with { Cells = view[r].Cells.Where((_, n) => n != c).ToArray() };
+            }
+        }
+        return new("", new(new(string.Join('\n', lines), [.. map], physical, width), expected));
     }
 
     private static List<Row>? PipeRows(List<string> lines, int open, int[][][] spans)
