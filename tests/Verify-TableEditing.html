@@ -272,7 +272,9 @@ try{
     check(tables(x.d).length===1,'attribute value damaged the editing frame');x.close();
     const span='.結合\n[cols="1,1"]\n|===\n2+|Across\n|L |R\n|===';
     x=await fixture(prefix+span+tail);t=first(x.d);
-    check(!hover(t.rows[0].cells[0],'bottom'),'span exposed grid controls');
+    hover(t.rows[1].cells[0],'right');
+    await until(()=>t.rows[1].cells[0].title.includes('原文'),'span fallback hint missing');
+    check(!x.d.querySelector('.table-boundary'),'offered a column that splits a colspan');
     items=menu(t.rows[0].cells[0]);check(items.length===1,'ambiguous row/col offered');items[0].click();check(x.d.activeElement.value===span,'complex raw target wrong');
     check(tables(x.d).length===1,'changing complex table affected independent table');
     const rawSpan=x.d.activeElement;rawSpan.value=span.replace('2+|Across','|Split|Across');rawSpan.dispatchEvent(new InputEvent('input',{bubbles:true}));rawSpan.blur();
