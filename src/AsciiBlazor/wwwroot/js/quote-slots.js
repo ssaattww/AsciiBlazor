@@ -43,11 +43,11 @@ export function createQuoteSlots() {
                 node.replaceWith(fragment);
             }
             return {
-                codeHint(node, hints) {
-                    const parts = slots.map(([text], i) => ({text, hint:hints[i]})).filter(part=>node.contains(part.text));
-                    const part = parts.length===1 ? parts[0] : null;
-                    const sole = part && [...node.childNodes].every(n => n === part.text || (n.nodeType === Node.TEXT_NODE && !n.data));
-                    return {quoteExtension:sole && part.hint ? part.hint : null, hasFailedQuote:parts.some(p=>p.hint==null)};
+                codePlacement(node) {
+                    const quoteIndices=slots.flatMap(([text],i)=>node.contains(text)?[i]:[]);
+                    const text=quoteIndices.length===1?slots[quoteIndices[0]][0]:null;
+                    const sole=text&&[...node.childNodes].every(n=>n===text||(n.nodeType===Node.TEXT_NODE&&!n.data));
+                    return {quoteIndices,soleQuoteIndex:sole?quoteIndices[0]:null};
                 },
                 lines: slots.map(([, index]) => localLines.get(prefix+index+'Z') ?? null),
                 requests: slots.map(([, index]) => requests[index]),

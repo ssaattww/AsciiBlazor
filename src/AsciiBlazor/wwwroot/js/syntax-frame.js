@@ -82,7 +82,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
         b.el.querySelector('.code-mirror')?.remove();
         if (input && composing) return;
         b.colorRevision=++revision;
-        port.postMessage({type:'color-code',id:b.id,revision:b.colorRevision,listing:{...b.group.codeFormat,text:b.raw,quoteExtension:null}});
+        port.postMessage({type:'color-code',id:b.id,revision:b.colorRevision,listing:{...b.group.codeFormat,text:b.raw}});
     }
     // Commit citation states at the display boundary (including Undo/Redo).
     // The host recomputes the shared quota in document order, not edit order.

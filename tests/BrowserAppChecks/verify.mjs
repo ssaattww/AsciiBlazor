@@ -1,3 +1,4 @@
+import { verifyQuoteColor } from "./quote-color.mjs";
 import { verifyInsertions, verifyDelayedInsertions } from "./insertions.mjs";
 import { verifyQuoteRanges } from "./quote-ranges.mjs";
 import { verifyDrawioShare } from "./drawio-share.mjs";
@@ -99,6 +100,7 @@ try {
 
     await verifyAdmonitions({page, frame, action, evidence, browser});
     await verifyQuoteRanges({page,frame,action,pick,evidence,temp});
+    await verifyQuoteColor({page,frame,action,pick,evidence,temp});
     await verifyInsertions({page,frame,action,pick,evidence,temp});
     await verifyDelayedInsertions({page,frame,action,pick,evidence,temp});
 

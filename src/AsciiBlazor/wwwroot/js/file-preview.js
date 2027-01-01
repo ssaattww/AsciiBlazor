@@ -216,9 +216,9 @@ export async function prepareDocument(source, visual = false, live = false, imag
         imageTargets: () => images.map(image => image.target),
         quoteTargets: () => quotes.requests,
         diagramInputs: () => [...diagrams.values()],
-        codeListings(quoteResults, quoteHints=[]) {
+        codeListings(quoteResults) {
             quotes.fill(quoteResults);
-            return Array.from(code, ([node, format]) => ({ text:node.textContent, ...format, ...quotes.codeHint(node, quoteHints) }));
+            return Array.from(code, ([node, format]) => ({ text:node.textContent, ...format, ...quotes.codePlacement(node) }));
         },
         async render(results, quoteResults = [], editFragment = false, colored = [], drawn = [], smallFigures = []) {
             quotes.fill(quoteResults);

@@ -30,10 +30,14 @@ internal static class CodeColorChecks
             CodeColoring.Paint(new(source, null, null), loaded) != null) throw new Exception("Unknown language or ambiguous source was guessed.");
         var targets = new[] { ".cs", ".csx" };
         foreach (var target in targets) if (!Show(new("return 42;", null, target)).Contains("tok-keyword")) throw new Exception("Plain source quote: " + target);
-        var rejected = new CodeColoring.RenderInput("［外部引用: 取得失敗］", "csharp", null, "1", null, true);
+        var rejected = new CodeRenderInput("［外部引用: 取得失敗］", "csharp", "1", null, [0], 0);
         var mustNotRun = new CountingHighlighter();
-        if (rejected.Paint([mustNotRun]) is not { } diagnostic || mustNotRun.Calls!=0 || diagnostic.Contains("tok-") ||
+        if (rejected.Paint([mustNotRun], [new(false, null)]) is not { } diagnostic || mustNotRun.Calls!=0 || diagnostic.Contains("tok-") ||
             !diagnostic.Contains("code-mark")) throw new Exception("Failed quote reached lexical plugin.");
+        CheckQuotePlacement();
+        var failedMixed = new CodeRenderInput("return 42;\n［取得失敗］", "csharp", null, null, [0, 1]);
+        var mixedDiagnostic = failedMixed.Paint(loaded, [new(true, ".cs"), new(false, null)]);
+        if (mixedDiagnostic is not null) throw new Exception("A mixed failed quote reached the actual lexical module.");
         var py = Show(new("def greet(name):\n    return \"hello\" # note", "python", null));
         var json = Show(new("{\"value\":42}", null, ".json"));
         if(!py.Contains("tok-keyword")||!py.Contains("tok-string")||!py.Contains("tok-comment")||
@@ -101,11 +105,11 @@ internal static class CodeColorChecks
         {
             Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(fixturePath))!);
             File.WriteAllText(fixturePath, JsonSerializer.Serialize(new { source, changed, a, b,
-                local = Show(new("public record Reading;", null, targets[0], "1")),
-                git = Show(new("return 42;", null, targets[1])), plainMark,
+                local = new CodeRenderInput("public record Reading;", null, "1", null, [0], 0).Paint(loaded, [new(true,targets[0])]),
+                git = new CodeRenderInput("return 42;", null, null, null, [0], 0).Paint(loaded, [new(true,targets[1])]), plainMark,
                 calloutText="return 12;\nreturn 42; // (1)",
                 callout=Show(new("return 12;\nreturn 42; // (1)","csharp",null,"1")),
-                diagnostic }));
+                diagnostic, mixedDiagnostic }));
         }
         File.WriteAllText(manifest, "");
         Console.WriteLine("PASS: enabled/disabled DLL, explicit language and extension fallback, literal HTML, UTF-16, empty line, start/invalid/large ranges and multiline token boundaries.");
@@ -127,6 +131,48 @@ internal static class CodeColorChecks
         }
     }
 
+    private static void CheckQuotePlacement()
+    {
+        var cs = new QuoteColorHint(true, ".cs");
+        var unknown = new QuoteColorHint(true, "");
+        var failed = new QuoteColorHint(false, null);
+        (string Name, int[]? Indices, int? Sole, QuoteColorHint?[]? Hints, string? Extension, bool Failed)[] cases =
+        [
+            ("no quote", null, null, null, null, false),
+            ("sole extension", [0], 0, [cs], ".cs", false),
+            ("sole unknown", [0], 0, [unknown], null, false),
+            ("sole success without extension", [0], 0, [new(true, null)], null, false),
+            ("sole failed", [0], 0, [failed], null, true),
+            ("sole missing", [0], 0, [], null, true),
+            ("mixed authored", [0], null, [cs], null, false),
+            ("multiple success", [0,1], null, [cs,new(true,".rs")], null, false),
+            ("multiple failed", [0,1], null, [cs,failed], null, true),
+            ("multiple missing", [2,4], null, [cs,unknown,cs], null, true),
+            ("non-first slot", [7], 7, [cs,cs,cs,cs,cs,cs,cs,new(true,".csx")], ".csx", false),
+            ("slot 64", [63], 63, Enumerable.Repeat<QuoteColorHint?>(cs,64).ToArray(), ".cs", false),
+            ("empty text sibling", [0], 0, [cs], ".cs", false),
+            ("element child", [0], null, [cs], null, false),
+            ("missing result", [0], 0, [null], null, true),
+            ("negative index", [-1], -1, [cs], null, true),
+            ("out of range", [64], 64, Enumerable.Repeat<QuoteColorHint?>(cs,65).ToArray(), null, true),
+            ("invalid sole", [1], 0, [cs,cs], null, true),
+            ("sole but no positions", [], 0, [cs], null, true),
+            ("duplicate positions", [0,0], null, [cs], null, true),
+            ("failed but extension present", [0], 0, [new(false,".cs")], null, true)
+        ];
+        foreach (var c in cases)
+        {
+            var plugin = new CountingHighlighter();
+            var input = new CodeRenderInput("return 42;", "csharp", "1", null, c.Indices, c.Sole);
+            var html = input.Paint([plugin], c.Hints);
+            if (plugin.Calls != (c.Failed ? 0 : 1) || plugin.Last?.QuoteExtension != c.Extension ||
+                plugin.Last is { Language: not "csharp" } || html is null || !html.Contains("code-mark") ||
+                WebUtility.HtmlDecode(Regex.Replace(html, "<[^>]+>", "")) != input.Text)
+                throw new Exception("Quote color placement: " + c.Name);
+        }
+        Console.WriteLine($"PASS: {cases.Length} quote color placement cases, explicit language, failed/missing reference and line markers.");
+    }
+
     private sealed class FixtureSource : IQuoteSource
     {
         public bool Handles(Uri target) => target.Host=="example.test";
@@ -136,7 +182,8 @@ internal static class CodeColorChecks
     private sealed class CountingHighlighter : ICodeHighlighter
     {
         internal int Calls;
-        public IReadOnlyList<CodeToken>? Highlight(CodeListing listing) { Calls++; return []; }
+        internal CodeListing? Last;
+        public IReadOnlyList<CodeToken>? Highlight(CodeListing listing) { Calls++; Last=listing; return []; }
     }
 
     private sealed class BadRanges : ICodeHighlighter
