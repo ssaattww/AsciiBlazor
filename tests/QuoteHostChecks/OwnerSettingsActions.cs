@@ -75,16 +75,31 @@ public partial class FilePreview
         var page = new FilePreview { CloseGuard = new(), JS = new FixtureJs(), buffer = new(doc) };
         page.StartLive(new VisualDocument("", [], null, null), doc);
         page.controller = new FixtureJs();
-        page.metadataEdit = new(doc, new(0, 1, 2, "floating_title"));
+        page.metadataEdit = new(doc, new(0, 1, 2, "floating_title"), 1, 600, 1, new Dictionary<int, ElementMetadata.Range>(), []);
         int prompts = 0;
         Task<bool> Cancel() { prompts++; return Task.FromResult(false); }
         if (!await page.CloseGuard.CheckVisualClose!(Cancel) || prompts != 0) throw new Exception("Unchanged metadata requested discard.");
-        page.UpdateMetadataDraft("[discrete]\n=== Pending");
+        page.UpdateMetadataDraft(page.metadataEdit, "[discrete]\n=== Pending");
         if (!page.CloseGuard.IsDirty) throw new Exception("Metadata draft was not marked dirty.");
         if (await page.CloseGuard.CheckVisualClose!(Cancel) || prompts != 1 || page.metadataEdit.Draft != "[discrete]\n=== Pending" || page.buffer.Current != doc)
             throw new Exception("Returning to the editor lost or committed the draft.");
         if (!await page.CloseGuard.CheckVisualClose!(() => Task.FromResult(true))) throw new Exception("Confirmed discard did not permit closing.");
         Console.WriteLine("PASS: native close callback checks uncommitted metadata, unchanged, cancel and confirmed discard.");
+        const string two = "[[one]]\n[discrete]\n== Same\n\n[[two]]\n[discrete]\n== Same";
+        var first = new ElementMetadata.Range(0, 2, 3, "floating_title");
+        var second = new ElementMetadata.Range(4, 6, 7, "floating_title");
+        var previous = new VisualDocument("", [], null, null) { Metadata = new Dictionary<int, ElementMetadata.Range>() { [2] = first, [6] = second } };
+        var active = new MetadataEdit(two, first, 2, 600, 1, previous.Metadata, []);
+        var click = new MetadataClick(6, 6, 0, 0, null, null, 600);
+        var opened = page.NextMetadata(active, click, false, two);
+        if (opened?.Draft != "[[two]]\n[discrete]\n== Same" || opened.FrameLine != 6) throw new Exception("Distinct owner not preserved.");
+        active.Draft = "[[one]]\n== Same";
+        var changedSource = ElementMetadata.Replace(two, first, active.Draft);
+        page.visual = new VisualDocument("", [], null, null) { Metadata = new Dictionary<int, ElementMetadata.Range>() { [5] = second with { Start = 3, Body = 5, End = 6 } } };
+        opened = page.NextMetadata(active, click, true, changedSource);
+        if (opened?.Draft != "[[two]]\n[discrete]\n== Same" || opened.FrameLine != 5 || !opened.PendingMount) throw new Exception("Owner line shifted incorrectly.");
+        if (page.NextMetadata(active, click, true, changedSource.Replace("[[two]]", "[[bad]]")) is not null) throw new Exception("Changed identity was accepted.");
+        Console.WriteLine("PASS: next metadata owner: same heading, exact ID, physical line removed, new view re-identification and refusal.");
     }
 
     private static void Require(bool value)

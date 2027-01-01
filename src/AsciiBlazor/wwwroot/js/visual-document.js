@@ -609,12 +609,12 @@ export function mountVisual(frame, html, dotnet, generation) {
                 return;
             }
             if(e.data?.type==='metadata-destination'){
-                const {line,part,offset}=e.data;
-                dotnet.invokeMethodAsync('MetadataDestination',generation,line,part,offset).catch(()=>{});return;
+                const {token,ownerLine,line,part,offset,row,column}=e.data;
+                dotnet.invokeMethodAsync('MetadataDestination',generation,token,ownerLine,line,part,offset,row,column,frame.clientHeight).catch(()=>{});return;
             }
             if(e.data?.type==='metadata-position'){
                 const v=e.data,box=frame.getBoundingClientRect();
-                dotnet.invokeMethodAsync('PositionElementMetadata',generation,Math.round(box.left+frame.clientLeft+v.x),
+                dotnet.invokeMethodAsync('PositionElementMetadata',generation,v.token,Math.round(box.left+frame.clientLeft+v.x),
                     Math.round(box.top+frame.clientTop+v.y),Math.round(v.width),Math.round(v.height),
                     Math.round(box.top+frame.clientTop),Math.round(box.top+frame.clientTop+frame.clientHeight),Math.round(v.scroll)).catch(()=>{});return;
             }
@@ -664,7 +664,7 @@ export function mountVisual(frame, html, dotnet, generation) {
         insertElement(kind) { return ready.then(()=>port1.postMessage({type:'insert-element',kind})); },
         focusListItem(focus,redo=null,beforeFrame=null) { return ready.then(()=>port1.postMessage({type:'focus-list-item',focus,redo,beforeFrame})); },
         resume() { port1.postMessage('resume'); },
-        metadataSpace(height) { return ready.then(()=>port1.postMessage({type:'metadata-space',height})); },
+        metadataSpace(height,line,token,focus) { return ready.then(()=>port1.postMessage({type:'metadata-space',height,line,token,focus})); },
         metadataScroll(scroll) { return ready.then(()=>port1.postMessage({type:'metadata-scroll',scroll})); },
         close() {
             window.removeEventListener('message', connect);

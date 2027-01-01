@@ -176,6 +176,11 @@ public partial class FilePreview : IAsyncDisposable
             if (session == visualSession)
             {
                 controller = mounted;
+                if (metadataEdit is { PendingMount: true } element)
+                {
+                    element.PendingMount = false;
+                    await ReserveMetadataAsync(element);
+                }
                 if (pendingListFocus is { } focus)
                 {
                     pendingListFocus = null;

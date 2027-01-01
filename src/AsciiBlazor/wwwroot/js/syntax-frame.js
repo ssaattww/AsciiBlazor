@@ -1263,13 +1263,13 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
             if(selectedPanel){selectedPanel.open=true;selectedPanel.querySelector('summary').focus();}
         }
     },true);
-    let metadataAnchor, metadataSpace, metadataDisplay, metadataObserver, metadataRaf=0;
+    let metadataAnchor, metadataSpace, metadataDisplay, metadataObserver, metadataRaf=0, metadataToken=0;
     function notifyMetadataPosition(){
         if(!metadataSpace || metadataRaf)return;
         metadataRaf=requestAnimationFrame(()=>{
             metadataRaf=0;if(!metadataSpace)return;
             const {x,y,width,height}=metadataSpace.getBoundingClientRect();
-            port?.postMessage({type:'metadata-position',x,y,width,height,scroll:scrollY});
+            port?.postMessage({type:'metadata-position',token:metadataToken,x,y,width,height,scroll:scrollY});
         });
     }
     function releaseMetadataSpace(){
@@ -1278,9 +1278,11 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
         window.removeEventListener('resize',notifyMetadataPosition);
         if(metadataSpace){metadataSpace.remove();metadataAnchor.style.display=metadataDisplay;metadataSpace=null;}
     }
-    function reserveMetadataSpace(height){
-        if(!metadataAnchor?.isConnected){port?.postMessage({type:"metadata-position",x:0,y:0,width:0,height:0,scroll:scrollY});return;}
-        releaseMetadataSpace();
+    function reserveMetadataSpace(height,line,token){
+        releaseMetadataSpace();metadataToken=token;
+        if(!metadataAnchor?.isConnected||Number(metadataAnchor.dataset.metadataLine)!==line)
+            metadataAnchor=document.querySelector('[data-metadata-line="'+line+'"]');
+        if(!metadataAnchor){port?.postMessage({type:'metadata-position',token,x:0,y:0,width:0,height:0,scroll:scrollY});return;}
         const rect=metadataAnchor.getBoundingClientRect();
         metadataDisplay=metadataAnchor.style.display;
         metadataSpace=document.createElement('div');
@@ -1288,23 +1290,35 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
         metadataSpace.style.width=rect.width+'px';metadataSpace.style.maxWidth='100%';
         metadataSpace.setAttribute('aria-hidden','true');
         metadataAnchor.before(metadataSpace);metadataAnchor.style.display='none';
+        metadataSpace.scrollIntoView({block:"nearest"});
         metadataObserver=new ResizeObserver(notifyMetadataPosition);metadataObserver.observe(metadataSpace);
         window.addEventListener('scroll',notifyMetadataPosition,{passive:true});
         window.addEventListener('resize',notifyMetadataPosition);
         notifyMetadataPosition();
+    }
+    function metadataOwner(target){
+        if(target.closest('textarea,input,button,summary,details[data-source-drawer],.table-cell-menu'))return null;
+        const block=target.closest('[data-block-origin]');
+        return block?.dataset.metadataLine!=null&&!(block.dataset.metadataChildren&&target.closest(block.dataset.metadataChildren))?block:null;
     }
     document.addEventListener('pointerdown',event=>{
         if(!metadataSpace||event.button!==0)return;
         const caret=document.caretRangeFromPoint(event.clientX,event.clientY);
         const destination=caret&&point(caret.startContainer,caret.startOffset);
         const target=destination?.b??ordered().find(b=>b.el===event.target.closest('[data-live-id]'));
-        if(target)port?.postMessage({type:'metadata-destination',line:target.group.line,part:target.group.part,offset:destination?.pos??null});
+        const owner=metadataOwner(event.target);
+        const ownerLine=owner?Number(owner.dataset.metadataLine):null;
+        const cell=event.target.closest('td,th');
+        let offset=destination?.pos??null;
+        if(cell){offset=null;if(caret&&cell.contains(caret.startContainer)){
+            const range=document.createRange();range.selectNodeContents(cell);range.setEnd(caret.startContainer,caret.startOffset);offset=range.toString().length;
+        }}
+        port?.postMessage({type:'metadata-destination',token:metadataToken,ownerLine,line:target?.group.line??-1,part:target?.group.part??0,offset,row:cell?.parentElement.rowIndex??null,column:cell?.cellIndex??null});
     },true);
     document.addEventListener('click',event=>{
-        if(event.button || event.detail>1 || getSelection()?.toString() || event.target.closest('textarea,input,button,summary,details[data-source-drawer],.table-cell-menu'))return;
-        const block=event.target.closest('[data-block-origin]');
-        const line=block?.dataset.metadataLine;if(line==null)return;
-        if(block.dataset.metadataChildren && event.target.closest(block.dataset.metadataChildren))return;
+        if(event.button || event.detail>1 || getSelection()?.toString())return;
+        const block=metadataOwner(event.target);if(!block)return;
+        const line=block.dataset.metadataLine;
         event.stopPropagation();
         if(!metadataSpace)metadataAnchor=block;
         port?.postMessage({type:'edit-element-metadata',line:Number(line)});
@@ -1423,7 +1437,11 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
                 b.el.querySelector('.code-mirror')?.remove();input.before(mirror);input.classList.add('colored-input');
                 return;
             }
-            if(data?.type==='metadata-space'){if(data.height>0)reserveMetadataSpace(data.height);else releaseMetadataSpace();return;}
+            if(data?.type==='metadata-space'){
+                if(data.height>0)reserveMetadataSpace(data.height,data.line,data.token);
+                else {releaseMetadataSpace();if(data.focus)(metadataAnchor?.closest('[data-live-id]')??metadataAnchor)?.focus({preventScroll:true});}
+                return;
+            }
             if(data?.type==='metadata-scroll'){window.scrollTo(0,data.scroll);return;}
             if(data?.type==='insert-element'){insertAtCaret(data.kind);return;}
             if(data?.type==='focus-list-item'){
@@ -1439,9 +1457,16 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
                 }
                 const f=data.focus;
                 const g=groups.find(g=>g.line===f.line&&(f.rawOffset||f.displayOnly?g.part===f.part:g.listPrefix||g.kind==='paragraph'&&g.original==='{empty}'));
-                const b=g?.blocks[0];if(!b)return;
+                const b=g?.blocks[0];if(!b){
+                    if(f.displayOnly){const owner=document.querySelector('[data-metadata-line="'+f.line+'"]');(owner?.closest('[data-live-id]')??owner)?.focus({preventScroll:true});}
+                    return;
+                }
                 b.el.scrollIntoView({block:'nearest'});
                 if(f.displayOnly){b.el.focus({preventScroll:true});return;}
+                if(f.cellRow!=null&&f.cellColumn!=null){
+                    const cell=localTable(b)?.rows[f.cellRow]?.cells[f.cellColumn];
+                    if(cell&&editInsertedCell(b,cell,f.offset))return;
+                }
                 const prefix=g.listPrefix?.length??0;
                 edit(b,f.rawOffset?f.offset:prefix+f.offset);
                 if(active?.block===b){

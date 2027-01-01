@@ -1753,8 +1753,18 @@ try {
     Send-OwnedMenuKey '^{HOME}{END}{LEFT}{BACKSPACE 6}java{ESC}'
     Open-MenuCommand 'ファイル' '文書を保存'
     $attributeExpected=$attributeOriginal.Replace("[source,csharp]`n----`n","[source,java]`n----`n")
-    $null=Wait-Until -Description 'Only the second attribute changed; original BOM and EOL' -Condition {
-        [Convert]::ToBase64String([IO.File]::ReadAllBytes($attributeFile)) -ceq [Convert]::ToBase64String([byte[]]($withBom.GetPreamble()+$withBom.GetBytes($attributeExpected)))
+    try {
+        $null=Wait-Until -Description 'Only the second attribute changed; original BOM and EOL' -Condition {
+            [Convert]::ToBase64String([IO.File]::ReadAllBytes($attributeFile)) -ceq [Convert]::ToBase64String([byte[]]($withBom.GetPreamble()+$withBom.GetBytes($attributeExpected)))
+        }
+    } finally {
+        if ($ExportEvidencePath) {
+            $dir=[IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($ExportEvidencePath))
+            $null=[IO.Directory]::CreateDirectory($dir)
+            Copy-Item -LiteralPath $attributeFile -Destination (Join-Path $dir 'metadata-native-key-result.adoc')
+            try {(Capture-GridPreview (Find-VisibleName '文書のプレビュー').Current.BoundingRectangle 'metadata-native-key-result').Dispose()}
+            catch {Write-Warning "Could not capture the owned metadata fixture preview: $_"}
+        }
     }
     Use-FilePicker $attributeFile
     Select-ElementMetadata 'コード 12 行目' ($block.Replace('csharp','java'))
@@ -1832,6 +1842,25 @@ try {
     Select-ElementMetadata '見出し 12 行目' ("$m2`n$key2`n== Duplicate".Replace('B,C','D,E'))
     Send-OwnedMenuKey '{ESC}'
     Write-Host 'PASS: duplicate heading, custom quoted attribute, distinct ID, unchanged neighboring bytes and document attribute.'
+
+    $gridPath=Join-Path $fixtures.FullName 'metadata-transition.adoc'
+    $source="= Transition`r`n`n[[one]]`n[discrete]`r`n== Duplicate`n`n[[two]]`r`n[discrete]`n== Duplicate`r`n`nNeighbor"
+    [IO.File]::WriteAllText($gridPath,$source,$withBom)
+    Use-FilePicker $gridPath
+    Select-ElementMetadata '見出し 5 行目' "[[one]]`n[discrete]`n== Duplicate"
+    Select-ElementMetadata '見出し 9 行目' "[[two]]`n[discrete]`n== Duplicate"
+    Send-OwnedMenuKey '{ESC}'
+    Select-ElementMetadata '見出し 5 行目' "[[one]]`n[discrete]`n== Duplicate"
+    Send-OwnedMenuKey '^{HOME}{DOWN}{HOME}+{END}+{RIGHT}{BACKSPACE}'
+    Select-ElementMetadata '見出し 9 行目' "[[two]]`n[discrete]`n== Duplicate"
+    if ($ExportEvidencePath){(Capture-GridPreview (Find-VisibleName '文書のプレビュー').Current.BoundingRectangle 'metadata-08-next-owner').Dispose()}
+    Send-OwnedMenuKey '{ESC}'
+    Send-OwnedMenuKey '^s'
+    Assert-GridBytes ($source.Replace("[discrete]`r`n",''))
+    Use-FilePicker $gridPath
+    Select-ElementMetadata '見出し 8 行目' "[[two]]`n[discrete]`n== Duplicate"
+    Send-OwnedMenuKey '{ESC}'
+    Write-Host 'PASS: native consecutive attributed headings, distinct IDs, removed metadata line rebased, Escape and keyboard save exact bytes.'
 
     $scrollFile=Join-Path $fixtures.FullName 'metadata-scroll.adoc'
     $scrollSource="= Scroll`n`n[discrete]`n=== Scroll owner`n`n== Next visible`n`n" + ((1..35 | ForEach-Object {"Scroll paragraph $_`n`n"}) -join '')
