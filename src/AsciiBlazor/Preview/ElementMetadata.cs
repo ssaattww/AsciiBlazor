@@ -144,7 +144,7 @@ internal static class ElementMetadata
             var opener = lines[node.Line].TrimEnd(' ', '\t');
             var end = Math.Min(lines.Length, node.Line + Math.Max(1, node.Lines));
             if (opener.Length >= 4 && (opener.All(c => c == opener[0]) && "-._+".Contains(opener[0]) ||
-                "|!,:".Contains(opener[0]) && opener.AsSpan(1).IndexOfAnyExcept('=') < 0))
+                "|!,:".Contains(opener[0]) && opener.AsSpan(1).IndexOfAnyExcept('=') < 0) || opener == "--")
             {
                 for (int i = node.Line + 1; i < lines.Length; i++)
                     if (lines[i].TrimEnd(' ', '\t') == opener) { end = i + 1; break; }

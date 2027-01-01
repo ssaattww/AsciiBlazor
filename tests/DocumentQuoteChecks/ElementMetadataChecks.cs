@@ -40,12 +40,24 @@ internal static class ElementMetadataChecks
             Require(ElementMetadata.Replace(source, range!, edited) == source.Replace(local, local + "X"), "Untouched original bytes changed: " + metadata);
         }
 
-        const string codeThenMetadata = "[source]\n----\n////\n[.fake]\n----\n\n[custom=\"x\"]\n////\ncomment\n////\nUnique";
-        ElementMetadata.Node[] codeParsed = [new(1, "listing", null, 2), new(10, "paragraph", null, 1)];
-        var codeProbe = ElementMetadata.Prepare(codeThenMetadata, codeParsed);
-        Require(codeProbe.Starts.SequenceEqual([0, 6]), "Code resembling comments or attributes swallowed the next block.");
-        var codeRange = ElementMetadata.Resolve(codeThenMetadata, codeProbe, codeParsed, [new(Array.IndexOf(codeProbe.Map, 10), "paragraph", 6, 1)]);
-        Require(codeRange[10].Start == 6 && codeRange[10].End == 11, "The next owner absorbed the preceding code.");
+        foreach (var (style, delimiter, context) in new (string, string, string)[]
+        {
+            ("source", "----", "listing"),
+            ("source", "--", "listing"),
+            ("listing", "--  ", "listing"),
+            ("literal", "--", "literal"),
+            ("verse", "--", "verse"),
+        })
+        {
+            var codeThenMetadata = $"[{style}]\n{delimiter}\n////\n[.fake]\n{delimiter}\n\n[.chosen]\n////\ncomment\n////\n[custom=\"one\"]\nUnique";
+            ElementMetadata.Node[] codeParsed = [new(1, context, null, 2), new(11, "paragraph", null, 1)];
+            var codeProbe = ElementMetadata.Prepare(codeThenMetadata, codeParsed);
+            Require(codeProbe.Starts.SequenceEqual([0, 6]), "Code resembling comments or attributes swallowed the next block: " + style + delimiter);
+            var codeRange = ElementMetadata.Resolve(codeThenMetadata, codeProbe, codeParsed, [new(Array.IndexOf(codeProbe.Map, 11), "paragraph", 6, 1)]);
+            Require(codeRange[11].Start == 6 && codeRange[11].End == 12 &&
+                ElementMetadata.Read(codeThenMetadata, codeRange[11]) == "[.chosen]\n////\ncomment\n////\n[custom=\"one\"]\nUnique",
+                "The next owner absorbed the preceding code or dropped its own metadata: " + style + delimiter);
+        }
 
         const string setting = "[.before]\n:station: North\n[custom=\"x\"]\nUnique";
         ElementMetadata.Node[] settingParsed = [new(3, "paragraph", null, 1)];
