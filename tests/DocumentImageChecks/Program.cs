@@ -39,6 +39,7 @@ foreach (var (target, reason) in new[]
 Console.WriteLine("PASS: four ordinary images unchanged; editable SVG retains visible geometry only; six unavailable references explained.");
 
 await EditableDiagramChecks.RunAsync();
+DiagramAssetChecks.Run(args);
 
 var workspace = new FolderWorkspace(Path.Combine(AppContext.BaseDirectory, "fixtures"));
 foreach (var (parent, width, height) in new[] { ("first", 24, 12), ("second", 10, 25) })

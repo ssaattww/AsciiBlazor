@@ -36,3 +36,11 @@ CHROMIUM=/path/to/chromium node drawio-embed.mjs /path/to/drawio-33.0.9/src/main
 | ローカルで再編集できる 2 ページ目 | オフラインで開いた共有用 HTML |
 | --- | --- |
 | ![ローカルで開いた内部の図](local-second-page.png) | ![共有用HTMLには公開する図だけを表示](offline-html.png) |
+
+## Windows の資源配送の切り分け
+
+Windows CI [53130324654](https://github.com/ssaattww/AsciiBlazor/actions/runs/53130324654) の診断では、WebView2・監視登録・ナビゲーション・公式エディターの初期化は成功し、CSP 応答とローカル資源の監視だけが未確認だった。図モデルを渡す前に停止した。
+
+[Microsoft の公式文書](https://learn.microsoft.com/en-us/microsoft-edge/webview2/how-to/webresourcerequested)で、仮想ホスト名の URL に対する WebResourceRequested がサポート対象外と説明されている。そこで[公式の WebResourceRequested によるローカル応答方式](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/working-with-local-content#loading-local-content-by-handling-the-webresourcerequested-event)に変更し、別々の HTTPS オリジンを維持した。許可したファイルを C# から正しい形式・CSP・キャッシュ無効の応答で渡す。外部・非許可の要求にはエラー応答を返す。CSP と公式 iframe のローカル資源捕捉を確認してからモデルを渡す。
+
+Cloud で実公式エディターの編集、保存、再開、取消を操作して得た 14 種類の公開資源 URL に対し、新しい C# 資源解決で取得した 23,503,929 バイトが固定版の元ファイルと一致した。通信外部要求 0 件。相対・絶対・リンクの境界、外部オリジン、MIME、容量とヘッダー注入拒否の実ファイル試験も合格した。ネイティブ Windows の同じ操作は新しい候補の CI で確認する。

@@ -8,8 +8,7 @@ namespace AsciiBlazor;
 /// <summary>アプリのBlazor画面・資格情報から独立したWebViewで、ローカルの図だけを編集する。</summary>
 internal sealed class DiagramSurface : ILocalDiagramSurface
 {
-    private const string Host = "bridge.asciiblazor.localhost", Editor = "editor.asciiblazor.localhost";
-    private const string BridgeUrl = "https://" + Host + "/index.html";
+    private const string BridgeUrl = DiagramAssets.BridgeUrl;
 
     public Task<string?> OpenAsync(string bridgeDirectory, string editorDirectory, string model) =>
         MainThread.InvokeOnMainThreadAsync(() => ShowAsync(bridgeDirectory, editorDirectory, model));
@@ -39,34 +38,40 @@ internal sealed class DiagramSurface : ILocalDiagramSurface
                 core.Settings.AreDefaultContextMenusEnabled = false;
                 core.Settings.AreHostObjectsAllowed = false;
                 core.Settings.IsWebMessageEnabled = true;
-                core.SetVirtualHostNameToFolderMapping(Host, bridgeDirectory, CoreWebView2HostResourceAccessKind.Deny);
-                core.SetVirtualHostNameToFolderMapping(Editor, editorDirectory, CoreWebView2HostResourceAccessKind.DenyCors);
+                // Virtual-host mapping and WebResourceRequested cannot be combined reliably.
+                // Reply explicitly for every request, including both local HTTPS origins.
+                var assets = new DiagramAssets(bridgeDirectory, editorDirectory);
                 core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All, CoreWebView2WebResourceRequestSourceKinds.All);
                 filterRegistered = true;
                 core.NavigationCompleted += (_, e) => navigation = e.IsSuccess ? "成功" : e.WebErrorStatus.ToString();
                 var policy = File.ReadAllText(Path.Combine(bridgeDirectory, "editor.csp")).Trim();
                 core.WebResourceRequested += (_, request) =>
                 {
-                    var allowed = Uri.TryCreate(request.Request.Uri, UriKind.Absolute, out var url) &&
-                        url.Scheme == Uri.UriSchemeHttps && url.IsDefaultPort && url.Host is Host or Editor;
-                    if (!allowed || request.Request.Method != "GET")
-                        request.Response = core.Environment.CreateWebResourceResponse(null, 403, "Blocked", "");
-                    else if (url!.Host == Editor)
+                    try
                     {
-                        if (url.AbsolutePath == "/index.html")
-                        {
-                            request.Response = core.Environment.CreateWebResourceResponse(File.OpenRead(Path.Combine(editorDirectory, "index.html")).AsRandomAccessStream(),
-                                200, "OK", "Content-Type: text/html; charset=utf-8\r\nContent-Security-Policy: " + policy);
-                            policyServed = true;
-                        }
+                        var asset = assets.Read(request.Request.Uri, request.Request.Method);
+                        var reason = asset.Status switch { 200 => "OK", 404 => "Not Found", 413 => "Too Large", _ => "Blocked" };
+                        // The response is read asynchronously. A bounded read-only memory
+                        // stream leaves no pinned file handle when the editor closes.
+                        var content = asset.Bytes is null ? null : new MemoryStream(asset.Bytes, writable: false).AsRandomAccessStream();
+                        request.Response = core.Environment.CreateWebResourceResponse(content, asset.Status, reason, asset.Headers(policy));
+                        if (!asset.Success || !asset.Editor) return;
+                        if (asset.Index) policyServed = true;
                         else editorResourceObserved = true;
+                    }
+                    catch (Exception ex) when (ex is not (OutOfMemoryException or AccessViolationException))
+                    {
+                        failure = ex;
+                        // An unexpected host error must not leave the request to normal network handling.
+                        try { request.Response = core.Environment.CreateWebResourceResponse(null, 500, "Blocked", ""); }
+                        finally { if (!closed) dialog.Hide(); }
                     }
                 };
                 core.NavigationStarting += (_, e) => e.Cancel = e.Uri != BridgeUrl;
                 core.FrameNavigationStarting += (_, e) =>
                 {
-                    var url = new Uri(e.Uri);
-                    e.Cancel = !(url.Scheme == Uri.UriSchemeHttps && url.IsDefaultPort && url.Host == Editor && url.AbsolutePath == "/index.html");
+                    e.Cancel = !(Uri.TryCreate(e.Uri, UriKind.Absolute, out var url) && url.Scheme == Uri.UriSchemeHttps &&
+                        url.IsDefaultPort && url.UserInfo.Length == 0 && url.Host == DiagramAssets.EditorHost && url.AbsolutePath == "/index.html");
                 };
                 core.NewWindowRequested += (_, e) => e.Handled = true;
                 core.DownloadStarting += (_, e) => e.Cancel = true;
