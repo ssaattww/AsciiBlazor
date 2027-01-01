@@ -1676,7 +1676,10 @@ try {
     $excerpt=Wait-Until -Description 'Selected quotation excerpt' -Condition { Find-RevealedName '引用内容（読み取り専用）' ([System.Windows.Automation.ControlType]::Group) $true }
     Click-VisibleButton $excerpt -Pointer
     Send-OwnedMenuKey '{ESC}'
-    Assert-PreviewText @('READ-THREE') @('引用元と範囲','READ-FOUR','READ-FIVE')
+    $null=Wait-Until -Description 'Selected quote closes after repeating the pointer click and Escape' -Condition {
+        $shown=Get-PreviewText -Observe @('READ-THREE')
+        !$shown.Contains('引用元と範囲') -and $shown.Contains('READ-THREE') -and !$shown.Contains('READ-FOUR') -and !$shown.Contains('READ-FIVE') -and $null -eq (Read-ListEditor '原文 6 行目')
+    }
     $null=Assert-PreviewFillsWindow 'live-quote-reclick-escape' '文書のプレビュー'
     Select-LiveLine '原文 6 行目' $directive
     Send-OwnedMenuKey '{END}{LEFT}{BACKSPACE}5'
@@ -1708,8 +1711,8 @@ try {
     [IO.File]::WriteAllText($budgetPath,$budgetText,$withBom)
     Use-FilePicker $budgetPath
     function Assert-LiveQuota([bool]$Removed) {
-        $wanted=if($Removed){@('ordinary source','QUOTA-FILE-4')}else{@('QUOTA-FILE-0','合計4 MiB')}
-        $unwanted=if($Removed){@('QUOTA-FILE-0','合計4 MiB')}else{@('QUOTA-FILE-4')}
+        $wanted=@('QUOTA-FILE-1','QUOTA-FILE-2','QUOTA-FILE-3') + $(if($Removed){@('ordinary source','QUOTA-FILE-4')}else{@('QUOTA-FILE-0','合計4 MiB')})
+        $unwanted=@('引用を取得中') + $(if($Removed){@('QUOTA-FILE-0','合計4 MiB')}else{@('QUOTA-FILE-4')})
         $null=Wait-Until -Description 'Current live quote quota and matching text' -Condition {
             $actual=Get-PreviewText -Observe $wanted
             if (@($wanted|Where-Object{!$actual.Contains($_)}).Count -or @($unwanted|Where-Object{$actual.Contains($_)}).Count) {return}
@@ -1722,14 +1725,20 @@ try {
     Send-OwnedMenuKey '^a'
     [Windows.Forms.Clipboard]::SetText('ordinary source')
     Send-OwnedMenuKey '^v'
-    Select-LiveLine '段落 28 行目' 'Neighbor'
+    Select-LiveLine '段落 28 行目' 'Neighbor' -RenderedText
     Assert-LiveQuota $true
     Send-OwnedMenuKey '^z'
-    Select-LiveLine '段落 28 行目' 'Neighbor'
+    # Wait for all five citations to settle before measuring the next pointer target.
+    # Restoring the quote changes its height as asynchronous results replace waiting text.
     Assert-LiveQuota $false
+    Select-LiveLine '段落 28 行目' 'Neighbor' -RenderedText
+    Assert-LiveQuota $false
+    $null=Assert-PreviewFillsWindow 'live-budget-undo' '文書のプレビュー'
     Send-OwnedMenuKey '^y'
-    Select-LiveLine '段落 28 行目' 'Neighbor'
     Assert-LiveQuota $true
+    Select-LiveLine '段落 28 行目' 'Neighbor' -RenderedText
+    Assert-LiveQuota $true
+    $null=Assert-PreviewFillsWindow 'live-budget-redo' '文書のプレビュー'
     if ([IO.File]::ReadAllText($budgetPath) -cne $budgetText) {throw 'Editing a live quote wrote the document.'}
     Open-MenuCommand 'ファイル' '文書を保存'
     $budgetExpected=$budgetText.Replace($firstDirective,'ordinary source')
