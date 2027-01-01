@@ -48,7 +48,7 @@ internal sealed class DiagramSurface : ILocalDiagramSurface
                     if (!allowed || request.Request.Method != "GET")
                         request.Response = core.Environment.CreateWebResourceResponse(null, 403, "Blocked", "");
                     else if (url.Host == Editor && url.AbsolutePath == "/index.html")
-                        request.Response = core.Environment.CreateWebResourceResponse(File.OpenRead(Path.Combine(editorDirectory, "index.html")),
+                        request.Response = core.Environment.CreateWebResourceResponse(File.OpenRead(Path.Combine(editorDirectory, "index.html")).AsRandomAccessStream(),
                             200, "OK", "Content-Type: text/html; charset=utf-8\r\nContent-Security-Policy: " + policy);
                 };
                 core.NavigationStarting += (_, e) => e.Cancel = e.Uri != BridgeUrl;
