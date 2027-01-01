@@ -1016,12 +1016,13 @@ try {
         if ($glyph.Top -lt $area.Top) { Scroll-OwnedPreview -Up; return }
         if (!$textNode.Current.IsOffscreen -and $area.Contains($glyph)) { return $textNode }
     }
-    function Read-ListEditor([string]$Label) {
+    function Read-ListEditor([string]$Label,[switch]$RequireKeyboardFocus) {
         foreach ($root in @(Get-PreviewRoots)) {
             $g=Find-DialogControl $root ([System.Windows.Automation.AutomationElement]::NameProperty) $Label
             if (!$g) { continue }
             $field=Find-DialogControl $g ([System.Windows.Automation.AutomationElement]::NameProperty) '要素の AsciiDoc 構文'
-            if ($field -and !$field.Current.IsOffscreen -and $field.Current.ControlType -eq [System.Windows.Automation.ControlType]::Edit) {
+            if ($field -and !$field.Current.IsOffscreen -and $field.Current.ControlType -eq [System.Windows.Automation.ControlType]::Edit -and
+                (!$RequireKeyboardFocus -or $field.Current.HasKeyboardFocus)) {
                 return $field.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
             }
         }
@@ -1200,27 +1201,53 @@ try {
     Use-FilePicker $structurePath
     Select-LiveLine '項目本文 7 行目 1 番目' 'Added' -RenderedText -Raw '* Added'
     $pendingPath=Join-Path $fixtures.FullName 'list-structure-pending.adoc'
-    [IO.File]::WriteAllText($pendingPath,"* First`r`n* Last",$withBom)
-    Use-FilePicker $pendingPath
-    Select-LiveLine '項目 1 行目' '* First'
-    Send-OwnedMenuKey '{END}{ENTER}'
-    $null=Wait-Until -Description 'Plain list Enter opened a caret-only item' -Condition {
-        $field=Get-PickerItem '要素の AsciiDoc 構文' $true
-        $field -and $field.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -ceq '* '
-    }
-    Send-OwnedMenuKey '{TAB}'
-    $null=Wait-Until -Description 'Tab indented the unsaved item and retained focus' -Condition {
-        (Read-ListEditor '項目本文 3 行目 1 番目') -ceq '** {empty}'
-    }
-    Send-OwnedMenuKey 'Child'
-    Open-MenuCommand 'ファイル' '文書を保存'
     $expectedPending="* First`r`n`r`n** Child`r`n* Last"
-    $null=Wait-Until -Description 'Unsaved Enter plus Tab persisted the nested marker' -Condition {
-        [Convert]::ToBase64String([IO.File]::ReadAllBytes($pendingPath)) -ceq
-            [Convert]::ToBase64String([byte[]]($withBom.GetPreamble()+$withBom.GetBytes($expectedPending)))
+    $expectedPendingBytes=[Convert]::ToBase64String([byte[]]($withBom.GetPreamble()+$withBom.GetBytes($expectedPending)))
+    $pendingLabel='項目本文 3 行目 1 番目'
+    $pendingStage='Open dedicated fixture'
+    try {
+        [IO.File]::WriteAllText($pendingPath,"* First`r`n* Last",$withBom)
+        Use-FilePicker $pendingPath
+        Select-LiveLine '項目 1 行目' '* First'
+        $pendingStage='Plain list Enter'
+        Send-OwnedMenuKey '{END}{ENTER}'
+        $null=Wait-Until -Description 'Plain list Enter opened a caret-only item' -Condition {
+            $field=Get-PickerItem '要素の AsciiDoc 構文' $true
+            $field -and $field.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -ceq '* '
+        }
+        $pendingStage='Tab and keyboard focus'
+        Send-OwnedMenuKey '{TAB}'
+        $null=Wait-Until -Description 'Tab indented the unsaved item and retained focus' -Condition {
+            (Read-ListEditor $pendingLabel -RequireKeyboardFocus) -ceq '** {empty}'
+        }
+        $pendingStage='Child keyboard input'
+        Send-OwnedMenuKey 'Child'
+        $null=Wait-Until -Description 'Real keyboard input reached the nested list item' -Condition {
+            (Read-ListEditor $pendingLabel -RequireKeyboardFocus) -ceq '** Child'
+        }
+        $pendingStage='Save exact bytes'
+        Open-MenuCommand 'ファイル' '文書を保存'
+        $null=Wait-Until -Description 'Unsaved Enter plus Tab persisted the nested marker' -Condition {
+            [Convert]::ToBase64String([IO.File]::ReadAllBytes($pendingPath)) -ceq $expectedPendingBytes
+        }
+        $pendingStage='Reopen exact document'
+        Use-FilePicker $pendingPath
+        Select-LiveLine $pendingLabel 'Child' -RenderedText -Raw '** Child'
+    } catch {
+        Write-Host "Pending list fixture failure stage: $pendingStage"
+        Write-Host "Pending list fixture expected bytes (Base64): $expectedPendingBytes"
+        try {
+            if (Test-Path -LiteralPath $pendingPath) {
+                Write-Host "Pending list fixture actual bytes (Base64): $([Convert]::ToBase64String([IO.File]::ReadAllBytes($pendingPath)))"
+            } else { Write-Host 'Pending list fixture is missing.' }
+        } catch { Write-Host "Pending list fixture bytes unavailable: $_" }
+        try {
+            $visibleValue=Read-ListEditor $pendingLabel
+            $focusedValue=Read-ListEditor $pendingLabel -RequireKeyboardFocus
+            Write-Host "Pending list fixture editor: visible=$($null -ne $visibleValue) value=[$visibleValue] keyboardFocused=$($null -ne $focusedValue) focusedValue=[$focusedValue]"
+        } catch { Write-Host "Pending list fixture editor unavailable: $_" }
+        throw
     }
-    Use-FilePicker $pendingPath
-    Select-LiveLine '項目本文 3 行目 1 番目' 'Child' -RenderedText -Raw '** Child'
     Write-Host 'PASS: real Windows list structure: Tab and Shift+Tab, structural undo/redo, Enter insert, exact save and reopen.'
 
     # Enter inserts after the complete attached paragraph.
