@@ -5,14 +5,22 @@
 <dialog class="table-selection-menu" aria-label="表の操作" @ref="menu"
         @onclick="Cancel" @oncontextmenu="Cancel" @oncontextmenu:preventDefault
         @oncancel="Cancel" @oncancel:preventDefault
-         style="@($"left:clamp(0px,{X}px,calc(100vw - min(20rem,100vw)));top:clamp(0px,{Y}px,calc(100vh - 14rem))")"
+         style="@($"left:clamp(0px,{X}px,calc(100vw - min(20rem,100vw)));top:clamp(0px,{Y}px,calc(100vh - 23rem))")"
         >
     <div class="table-selection-content" @onclick:stopPropagation @oncontextmenu:stopPropagation>
-        <strong>@(Row + 1) 行目・@(Column + 1) 列目</strong>
+        <strong>@SelectionLabel</strong>
+        @if (!Range) {
         <button type="button" disabled="@(RowReason.Length != 0)" @onclick='() => Choose.InvokeAsync("row")'>@(Row + 1) 行目を削除</button>
         @if (RowReason.Length != 0) { <small>@RowReason</small> }
         <button type="button" disabled="@(ColumnReason.Length != 0)" @onclick='() => Choose.InvokeAsync("column")'>@(Column + 1) 列目を削除</button>
         @if (ColumnReason.Length != 0 && RowReason != ColumnReason) { <small>@ColumnReason</small> }
+        }
+        @if (Range || Split)
+        {
+            <small>@(Split ? "内容は左上に残し、ほかのセルは空欄にします。" : "空欄を除き、左から右・上から下の順に「 / 」で内容をつなぎます。")</small>
+            <button type="button" disabled="@(SpanReason.Length != 0)" @onclick='() => Choose.InvokeAsync(Split ? "split" : "merge")'>@(Split ? "セルを分割" : "セルを結合")</button>
+            @if (SpanReason.Length != 0) { <small>@SpanReason</small> }
+        }
         <button type="button" @onclick='() => Choose.InvokeAsync("source")'>AsciiDoc構文を編集</button>
         <button type="button" @onclick="Cancel">閉じる</button>
     </div>
@@ -21,6 +29,12 @@
 @code {
     [Parameter] public int Row { get; set; }
     [Parameter] public int Column { get; set; }
+    [Parameter] public int EndRow { get; set; }
+    [Parameter] public int EndColumn { get; set; }
+    [Parameter] public string SpanReason { get; set; } = "";
+    [Parameter] public bool Split { get; set; }
+    private string SelectionLabel => Range ? $"{Math.Min(Row, EndRow) + 1} 行目・{Math.Min(Column, EndColumn) + 1} 列目 ～ {Math.Max(Row, EndRow) + 1} 行目・{Math.Max(Column, EndColumn) + 1} 列目" : $"{Row + 1} 行目・{Column + 1} 列目";
+    private bool Range => Row != EndRow || Column != EndColumn;
     [Parameter] public int X { get; set; }
     [Parameter] public int Y { get; set; }
     [Parameter] public string RowReason { get; set; } = "";

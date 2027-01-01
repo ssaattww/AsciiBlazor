@@ -430,7 +430,32 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
         button.addEventListener('click',event=>{event.stopPropagation();apply();});
         b.el.append(button);boundary={block:b,button,cell,axis,at};
     }
-    let selectedTableCell;
+    // Pointer hit-testing and highlighting live with the DOM; C# validates the logical rectangle.
+    let rangeStart, rangeEnd, dragging, swallowClick, selectedTableCell;
+    function clearRange(){
+        if(rangeStart)for(const c of rangeStart.closest('table')?.querySelectorAll('[data-span-selection]')??[])c.removeAttribute('data-span-selection');
+        rangeStart=rangeEnd=dragging=null;
+    }
+    document.addEventListener('pointerdown',e=>{
+        const cell=e.target.closest('td,th');
+        if(e.button===2&&cell?.hasAttribute('data-span-selection'))return;
+        clearRange();swallowClick=false;
+        if(e.button===0&&cell&&!e.target.closest('textarea,input,button,select'))dragging=cell;
+    },true);
+    document.addEventListener('pointermove',e=>{
+        if(!dragging||!(e.buttons&1))return;
+        const table=dragging.closest('table'), cell=e.target.closest('td,th');
+        if(!cell||cell.closest('table')!==table||cell===rangeEnd||(!rangeStart&&cell===dragging))return;
+        rangeStart=dragging;rangeEnd=cell;
+        const r1=dragging.parentElement.rowIndex,r2=cell.parentElement.rowIndex,c1=logicalColumn(table,dragging),c2=logicalColumn(table,cell);
+        for(const r of table.rows)for(const c of r.cells){const col=logicalColumn(table,c);
+            c.toggleAttribute('data-span-selection',r.rowIndex>=Math.min(r1,r2)&&r.rowIndex<=Math.max(r1,r2)&&col>=Math.min(c1,c2)&&col<=Math.max(c1,c2));}
+        getSelection()?.removeAllRanges();
+    },true);
+    document.addEventListener('pointerup',e=>{if(e.button===0){swallowClick=!!rangeEnd;dragging=null;}},true);
+    document.addEventListener('pointercancel',clearRange,true);
+    document.addEventListener('click',e=>{if(swallowClick){swallowClick=false;e.preventDefault();e.stopImmediatePropagation();getSelection()?.removeAllRanges();}},true);
+    document.addEventListener('keydown',e=>{if(e.key==='Escape')clearRange();},true);
     function clearTableSelection(){
         if(!selectedTableCell)return;
         selectedTableCell.cell.removeAttribute('data-table-selected');
@@ -444,12 +469,14 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
         const ri=cell?.parentElement.rowIndex,ci=cell?.cellIndex;
         finish(active?.block===b);off();clearBoundary();
         const grid=tableGrid(b.raw,table);
-        if(cell&&b.group.tableRange&&!grid?.layout){
+        const range=!!(rangeEnd&&rangeEnd!==rangeStart&&cell?.hasAttribute('data-span-selection'));
+        if(cell&&b.group.tableRange&&(range||!grid?.layout)){
             clearTableSelection();
             const id=++formatId,rect=cell.getBoundingClientRect(),caption=table.caption?.textContent??'';
             selectedTableCell={id,b,cell,raw:b.raw,caption};
             cell.setAttribute('data-table-selected','');
-            port.postMessage({type:'table-selection',id,raw:b.raw,signature:tableSignature(table),row:ri,column:logicalColumn(table,cell),
+            port.postMessage({type:'table-selection',id,raw:b.raw,signature:tableSignature(table),row:range?rangeStart.parentElement.rowIndex:ri,column:logicalColumn(table,range?rangeStart:cell),
+                endRow:range?rangeEnd.parentElement.rowIndex:ri,endColumn:logicalColumn(table,range?rangeEnd:cell),split:!range&&(cell.colSpan>1||cell.rowSpan>1),
                 x:rect.left,y:rect.bottom,context:b.group.tableContext,tableCaption:b.group.tableCaption,caption});
             return;
         }
@@ -1373,7 +1400,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext}, tableGrid, ta
                 const selected=selectedTableCell;
                 if(!selected||selected.id!==data.id)return;
                 const {b,cell,raw,caption}=selected,result=data.result;
-                cell.removeAttribute('data-table-selected');selectedTableCell=null;
+                cell.removeAttribute('data-table-selected');selectedTableCell=null;clearRange();
                 if(!cell.isConnected||b.raw!==raw||active?.block===b||composing)return;
                 if(result?.action==='source')edit(b,0);
                 else if(result?.edit)applyTableChange(b,result.edit,result.expected,caption);

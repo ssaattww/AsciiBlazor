@@ -6,8 +6,8 @@ namespace AsciiBlazor.Components.Pages;
 
 public partial class FilePreview
 {
-    private sealed record TableMenu(int Row, int Column, int X, int Y, FormattedTable.Choice RowChoice,
-        FormattedTable.Choice ColumnChoice, TaskCompletionSource<string> Answer);
+    private sealed record TableMenu(int Row, int Column, int EndRow, int EndColumn, int X, int Y, FormattedTable.Choice RowChoice,
+        FormattedTable.Choice ColumnChoice, FormattedTable.Choice SpanChoice, bool Split, TaskCompletionSource<string> Answer);
     private TableMenu? tableMenu;
     private int menuGeneration;
 
@@ -19,10 +19,10 @@ public partial class FilePreview
         previous?.Answer.TrySetResult(answer);
     }
 
-    /// <summary>表示中のセルに対応する原文の削除候補を確認し、利用者が選んだ操作を返します。</summary>
+    /// <summary>表示中のセルに対応する原文の表操作候補を確認し、利用者が選んだ操作を返します。</summary>
     [JSInvokable]
     public async Task<object?> SelectTableOperation(int session, string raw, JsonElement signature, int row, int column,
-        int x, int y, JsonElement context, string? tableCaption, string expectedCaption)
+        int x, int y, JsonElement context, string? tableCaption, string expectedCaption, int endRow, int endColumn, bool spanCell)
     {
         if (session != visualSession || !syntaxMode || visual is null || busy || raw.Length > 1_048_576 || row < 0 || column < 0) return null;
         CloseTableMenu();
@@ -37,14 +37,19 @@ public partial class FilePreview
                 return new("削除すると他のセルの表示が変わるため、表の原文から編集してください。");
             return choice;
         }
-        var rowChoice = await Check(false);
-        var colChoice = await Check(true);
+        bool range = row != endRow || column != endColumn;
+        var rowChoice = range ? new FormattedTable.Choice("") : await Check(false);
+        var colChoice = range ? new FormattedTable.Choice("") : await Check(true);
         if (revision != menuGeneration || session != visualSession) return null;
-        var menu = tableMenu = new(row, column, x, y, rowChoice, colChoice, new(TaskCreationOptions.RunContinuationsAsynchronously));
+        var span = range || spanCell ? FormattedTable.ChangeSpan(raw, view, row, column, endRow, endColumn, spanCell) : new FormattedTable.Choice("");
+        if (span.Candidate is { } spanEdit && !await js.InvokeAsync<bool>("verifyRenderedTable", spanEdit.Edit.Raw, spanEdit.Expected, context, tableCaption, expectedCaption))
+            span = new("操作後のセルと原文の対応を確認できないため、表の原文から編集してください。");
+        if (revision != menuGeneration || session != visualSession) return null;
+        var menu = tableMenu = new(row, column, endRow, endColumn, x, y, rowChoice, colChoice, span, spanCell, new(TaskCreationOptions.RunContinuationsAsynchronously));
         await InvokeAsync(StateHasChanged);
         var action = await menu.Answer.Task;
         if (session != visualSession || action == "cancel") return null;
-        var candidate = (action == "row" ? rowChoice : colChoice).Candidate;
+        var candidate = (action switch { "row" => rowChoice, "column" => colChoice, "merge" or "split" => span, _ => null })?.Candidate;
         return action == "source" ? new { action } : candidate is null ? null : new { action, candidate.Edit, candidate.Expected };
     }
 

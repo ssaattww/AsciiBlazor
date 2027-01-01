@@ -1652,6 +1652,46 @@ try {
     if ($ExportEvidencePath) { (Capture-GridPreview $deleteEvidenceArea 'csv-delete-reopened').Dispose() }
     Write-Host 'PASS: native CSV selection, row/column deletion and byte-exact save/reopen.'
 
+    # Drag from a cell centre to another centre in the app's own WebView.
+    $gridPath=Join-Path $fixtures.FullName 'span-edit.adoc'
+    $source="= Span`r`n`r`n.Observations`n[cols=`"1,1,1`",role=custom]`r`n|===`n|Tokyo / East |AM |One`r`n|Osaka |PM |Two`n|Kyoto |Night |Three`r`n|===`n`nNeighbor`r`n"
+    [IO.File]::WriteAllText($gridPath,$source,$withBom)
+    Use-FilePicker $gridPath
+    $from=(Get-GridCell 'Tokyo / East').Current.BoundingRectangle
+    $to=(Get-GridCell 'PM').Current.BoundingRectangle
+    $area=(Find-VisibleName '文書のプレビュー').Current.BoundingRectangle
+    $owned=@($process.Id)+@(Get-CimInstance Win32_Process -Filter "Name = 'msedgewebview2.exe'" | Where-Object { $_.CommandLine -like "*$userData*" } | ForEach-Object { $_.ProcessId })
+    $first=[AppSmokeInput+POINT]::new();$first.X=[int]($from.Left+$from.Width/2);$first.Y=[int]($from.Top+$from.Height/2)
+    $last=[AppSmokeInput+POINT]::new();$last.X=[int]($to.Left+$to.Width/2);$last.Y=[int]($to.Top+$to.Height/2)
+    if ($ExportEvidencePath) { (Capture-GridPreview $area 'span-01-before').Dispose() }
+    Move-GridPointer $first $area $owned
+    [AppSmokeInput]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
+    try { Move-GridPointer $last $area $owned } finally { [AppSmokeInput]::mouse_event(4,0,0,0,[UIntPtr]::Zero) }
+    if ($ExportEvidencePath) { (Capture-GridPreview $area 'span-02-selected').Dispose() }
+    Open-SelectedCellMenu 'PM'
+    $item=Wait-Until -Description 'Selected rectangle exposes merge' -Condition { Find-VisibleName 'セルを結合' }
+    if ($ExportEvidencePath) { (Capture-GridPreview $area 'span-03-menu').Dispose() }
+    Click-VisibleButton $item -Pointer
+    $joined='Tokyo / East / AM / Osaka / PM'
+    $null=Get-GridCell $joined
+    if ($ExportEvidencePath) { (Capture-GridPreview $area 'span-04-merged').Dispose() }
+    Open-MenuCommand 'ファイル' '文書を保存'
+    $merged=$source.Replace('|Tokyo / East |AM |One',"2.2+|$joined |One").Replace('|Osaka |PM |Two','|Two')
+    Assert-GridBytes $merged
+    Use-FilePicker $gridPath
+    Open-SelectedCellMenu $joined
+    $item=Wait-Until -Description 'Spanned cell exposes split' -Condition { Find-VisibleName 'セルを分割' }
+    Click-VisibleButton $item -Pointer
+    $null=Get-GridCell '空のセル (1 行 2 列)'
+    if ($ExportEvidencePath) { (Capture-GridPreview $area 'span-05-split').Dispose() }
+    Open-MenuCommand 'ファイル' '文書を保存'
+    Assert-GridBytes ($merged.Replace("2.2+|$joined |One","|$joined | |One").Replace("`n|Two","`n| | |Two"))
+    Use-FilePicker $gridPath
+    $null=Get-GridCell $joined
+    $null=Get-GridCell '空のセル (2 行 2 列)'
+    if ($ExportEvidencePath) { (Capture-GridPreview $area 'span-06-reopened').Dispose() }
+    Write-Host 'PASS: native pointer rectangle, join all four values, split, exact original document bytes and reopen.'
+
     # The special table is second in the document. While the preceding
     # paragraph owns focus, a native hover and click must commit it without
     # resetting the parser's document-wide caption numbering.
