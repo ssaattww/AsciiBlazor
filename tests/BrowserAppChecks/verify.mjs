@@ -4,6 +4,7 @@ import { verifyCatalogClicks,verifyTableOwner } from "./click-owners.mjs";
 import { verifyBlockSource } from "./block-source.mjs";
 import { verifyListEntries, verifyListOwnership } from "./list-entries.mjs";
 import { verifyListScroll } from "./list-scroll.mjs";
+import { verifySaveFocus } from "./save-focus.mjs";
 import { verifyQuoteColor, verifyQuoteLimit } from "./quote-color.mjs";
 import { verifyInsertions, verifyDelayedInsertions } from "./insertions.mjs";
 import { verifyQuoteRanges } from "./quote-ranges.mjs";
@@ -51,24 +52,22 @@ try {
         await chooser.setFiles(file);
     };
     const frame = () => page.frameLocator("iframe");
-    // Log the browser-owned prompt lifecycle independently from Playwright's
-    // Dialog object. A protocol failure remains a failure, even if the page survives.
+    // Request departure via CDP, but let only Playwright subscribe to and answer the prompt.
     let departureSequence=0;
     const cancelDeparture=async(cdp,method)=>{
         const sequence=++departureSequence;
         const observe=(phase,data={})=>console.log("beforeunload",JSON.stringify({
             sequence,method,phase,browser:browser.version(),ms:Math.round(performance.now()),...data
         }));
-        const opening=e=>observe("cdp-opening",{type:e.type,frameId:e.frameId,hasBrowserHandler:e.hasBrowserHandler});
-        const closed=e=>observe("cdp-closed",{frameId:e.frameId,result:e.result});
-        cdp.on("Page.javascriptDialogOpening",opening);
-        cdp.on("Page.javascriptDialogClosed",closed);
+        const documentBefore=await page.evaluateHandle(()=>document);
+        const dirty=page.locator(".document-name");
+        const nameBefore=await dirty.innerText();
+        assert.match(nameBefore,/\*$/);
         // Keep a subscription until dismissal finishes so Playwright cannot
         // automatically close the dialog when its last listener is removed.
         const keepDialogOpen=()=>{};
         page.on("dialog",keepDialogOpen);
         try {
-            await cdp.send("Page.enable");
             const waiting = page.waitForEvent("dialog",{timeout:10000});
             observe("request");
             const operation = cdp.send(method);
@@ -81,10 +80,12 @@ try {
             await operation;
             observe("request-completed");
             assert(!page.isClosed());
+            assert(await documentBefore.evaluate(d=>d===document),"Cancellation must retain the original document");
+            assert.equal(await dirty.innerText(),nameBefore);
+            observe("same-dirty-document");
         } finally {
             page.off("dialog",keepDialogOpen);
-            cdp.off("Page.javascriptDialogOpening",opening);
-            cdp.off("Page.javascriptDialogClosed",closed);
+            await documentBefore.dispose();
         }
     };
     // Request reload at the browser protocol level, like the tab-close test below.
@@ -168,6 +169,7 @@ try {
     await verifyImageEditing({page,frame,action,pick,evidence,temp});
     await verifyInsertions({page,frame,action,pick,evidence,temp});
     await verifyListScroll({page,frame,action,pick,evidence,temp});
+    await verifySaveFocus({page,frame,pick,evidence,temp});
     await verifyListEntries({page,frame,action,pick,evidence,temp,catalog});
     await verifyListOwnership({page,frame,action,pick,evidence,temp});
     await verifyBlockSource({page,frame,action,pick,evidence,temp,catalog});

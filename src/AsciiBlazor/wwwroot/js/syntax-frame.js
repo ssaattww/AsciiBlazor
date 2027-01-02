@@ -12,7 +12,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
     let localBranchChanged = false, traceHistory = false;
     const focusTrace=()=>({time:performance.timeOrigin+performance.now(),activeTag:document.activeElement?.tagName,hasFocus:document.hasFocus(),inert:document.body.inert,textarea:!!document.querySelector("textarea"),editorFocused:document.activeElement?.tagName==="TEXTAREA"});
     let port, active, helper, layoutOwner, lastCaret, pendingHistoryFocus, listRequestFocus, composing = false, pointerTransfer = false, listPending = false, nextId = 0, revision = 0;
-    let markConnected;
+    let readOwner, markConnected;
     const connected=new Promise(resolve=>{markConnected=resolve;});
     const pending = new Map();
     let deferredLayout, quoteRefreshQueued = false;
@@ -832,7 +832,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
         port.postMessage({type:'list-retag',line:g.line,part:g.part,beforeFrame,timeline,focus});
     }
     function finishUnfocused(){
-        if(active&&active!==layoutOwner&&!composing&&!pointerTransfer&&!active.block.el.contains(document.activeElement))finish();
+        if(active&&active!==readOwner&&active!==layoutOwner&&!composing&&!pointerTransfer&&!active.block.el.contains(document.activeElement))finish();
     }
     function blockState(b){
         return {raw:b.raw,lineMap:b.lineMap,tableExpected:b.tableExpected,tableCaptionExpected:b.tableCaptionExpected,invalidTable:b.invalidTable,imagesDir:b.imagesDir};
@@ -1753,7 +1753,10 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
             }
             if(data==='resume'){
                 if(recoveringHistory)return;
-                const focus=listRequestFocus;listRequestFocus=null;listPending=false;document.body.inert=false;
+                const focus=listRequestFocus, owner=readOwner;readOwner=null;listRequestFocus=null;listPending=false;document.body.inert=false;
+                // Inert blurs the field at paint. Reuse it only while this frame still owns the keyboard.
+                if(owner && active===owner && !focus && document.hasFocus() && document.activeElement===document.body && owner.input.isConnected)
+                    owner.input.focus({preventScroll:true});
                 if(focus?.b.el.isConnected){
                     if(focus.temporary!==undefined){
                         focus.b.raw=focus.temporary;
@@ -1768,7 +1771,9 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
             }
             pendingHistoryFocus?.(false);
             if(imagePending)await imagePending;
-            const value=changes();document.body.inert=true;ports[0]?.postMessage(value);
+            const value=changes();
+            if(!document.body.inert && active?.input===document.activeElement)readOwner=active;
+            document.body.inert=true;ports[0]?.postMessage(value);
         };
         dirty();
     });
