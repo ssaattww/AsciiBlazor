@@ -15,6 +15,55 @@ function Open-ExistingFigure {
     $image=Wait-Until -Description 'Draw.io image in document' -Condition { Find-VisibleName '温度の作図例' }
     Click-VisibleButton $image -Pointer
 }
+function Wait-DrawioLabelFocus {
+    # The double-click creates a contenteditable in the embedded editor. Observe
+    # its actual keyboard focus; a visible edit box alone is insufficient.
+    $class = [System.Windows.Automation.PropertyCondition]::new(
+        [System.Windows.Automation.AutomationElement]::ClassNameProperty, 'mxCellEditor geContentEditable')
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $previousReadyFocus = [IntPtr]::Zero
+    do {
+        $fg = [AppSmokeInput]::GetForegroundWindow()
+        $focus = [AppSmokeInput]::ForegroundFocus()
+        [uint32]$owner = 0
+        $null = [AppSmokeInput]::GetWindowThreadProcessId($focus, [ref]$owner)
+        $isChild = [AppSmokeInput]::IsChild($AppHandle, $focus)
+        $owned = $owner -eq $process.Id
+        if (!$owned -and $owner -ne 0) {
+            $owned = $owner -in @(Get-CimInstance Win32_Process -Filter "Name = 'msedgewebview2.exe'" |
+                Where-Object { $_.CommandLine -like "*$userData*" } | ForEach-Object { $_.ProcessId })
+        }
+        $visible = $false
+        $editing = $false
+        if ($fg -eq $AppHandle -and $owned) {
+            foreach ($root in @(Get-AppRoots)) {
+                try {
+                    foreach ($field in $root.FindAll([System.Windows.Automation.TreeScope]::Subtree, $class)) {
+                        $current = $field.Current
+                        if (!$current.IsOffscreen) {
+                            $visible = $true
+                            if ($current.IsEnabled -and $current.HasKeyboardFocus) { $editing = $true; break }
+                        }
+                    }
+                } catch [System.Windows.Automation.ElementNotAvailableException] {
+                    # The temporary editor was replaced mid-sample; observe again.
+                    Write-Verbose $_.Exception.Message
+                }
+                if ($editing) { break }
+            }
+        }
+        $lastFg = [AppSmokeInput]::GetForegroundWindow()
+        $lastFocus = [AppSmokeInput]::ForegroundFocus()
+        Write-Host "Draw.io input readiness: ms=$($clock.ElapsedMilliseconds) app=$AppHandle fg=$fg->$lastFg focus=$focus->$lastFocus pid=$owner owned=$owned isChild=$isChild editorVisible=$visible editorFocused=$editing"
+        $ready = $editing -and $owned -and $focus -ne [IntPtr]::Zero -and ($focus -eq $AppHandle -or $isChild) -and
+            $fg -eq $AppHandle -and $lastFg -eq $AppHandle -and $lastFocus -eq $focus
+        if ($ready -and $previousReadyFocus -eq $focus) { return $focus }
+        $previousReadyFocus = if ($ready) { $focus } else { [IntPtr]::Zero }
+        Start-Sleep -Milliseconds 150
+    } while ($clock.Elapsed.TotalSeconds -lt 10)
+    throw 'Official Draw.io label editor did not acquire stable owned keyboard focus. No edit keys sent.'
+}
+
 function Wait-DiagramReady {
     $button=Wait-Until -Description 'Official editor loaded its model' -Condition { $b=Find-VisibleName '図を保存';if ($b -and $b.Current.IsEnabled) { $b } }
     Write-Host 'PASS: official canvas ready and model loaded after dedicated InPrivate profile validation.'
@@ -45,9 +94,10 @@ try {
             $save=Wait-DiagramReady
             $label=Wait-Until -Description 'Shape label in official canvas' -Condition { Find-VisibleName '温度の図' }
             Click-VisibleButton $label -Pointer -DoubleClick
-            Send-OwnedMenuKey '^a'
-            Send-OwnedMenuKey 'CI-Edited'
-            Send-OwnedMenuKey '{F2}'
+            $editorFocus = Wait-DrawioLabelFocus
+            Send-OwnedMenuKey '^a' -ExpectedFocus $editorFocus
+            Send-OwnedMenuKey 'CI-Edited' -ExpectedFocus $editorFocus
+            Send-OwnedMenuKey '{F2}' -ExpectedFocus $editorFocus
             $null=Wait-Until -Description 'Edited shape text in canvas' -Condition { Find-VisibleName 'CI-Edited' }
             Write-Host 'PASS: actual native canvas label edited.'
             Save-DrawioWindow 'drawio-windows-opened'
