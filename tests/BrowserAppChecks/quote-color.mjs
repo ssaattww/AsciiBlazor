@@ -67,6 +67,11 @@ export async function verifyQuoteColor({page,frame,action,pick,evidence,temp,mea
         for(let i=0;i<34;i++){const duration=await editColor(i%2?"return 102;":"return 103;");if(i>=4)times.push(duration);}
         console.log("DIRECT_COLOR_TIMES "+JSON.stringify(times));
     }
+    assert(await editor.evaluate(el=>{
+        const s=getComputedStyle(el);
+        return s.backgroundColor==="rgba(0, 0, 0, 0)" && s.color==="rgba(0, 0, 0, 0)" &&
+            s.outlineStyle==="solid" && parseFloat(s.outlineWidth)>=2;
+    }),"Colored input must reveal the marked code mirror inside the editing edge");
     await page.screenshot({path:join(evidence,"color-direct-edit.png")});
     await editor.press("Escape");await ordinary.getByText("return 102;",{exact:true}).waitFor();
     const quoteEditor=frame().getByRole("textbox",{name:"要素の AsciiDoc 構文"});

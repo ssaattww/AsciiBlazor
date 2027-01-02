@@ -11,6 +11,9 @@ jobs:
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Historical #54 A/B: both the in-frame JS form and its managed alternative must exist.
+          ref: 942b580fe4c19b98cb343dbbd4c503efa33a53da
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.405'

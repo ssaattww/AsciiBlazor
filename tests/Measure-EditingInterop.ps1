@@ -9,16 +9,17 @@ $tempRoot=[IO.Path]::GetFullPath($tempRoot).TrimEnd([IO.Path]::DirectorySeparato
 $tempName="asciiblazor-interop-"+[guid]::NewGuid().ToString('N')
 $temp=Join-Path $tempRoot $tempName
 $null=[IO.Directory]::CreateDirectory($temp)
+$baseline='942b580fe4c19b98cb343dbbd4c503efa33a53da'
 $archive=Join-Path $temp 'source.zip'
 $checkout=Join-Path $temp 'source'
 $build=Join-Path $temp 'app'
 $process=$null
 $previousOutput=$env:ASCIIBLAZOR_PROBE_OUTPUT
 try {
-    git -C $repo archive --format=zip -o $archive HEAD
-    if($LASTEXITCODE -ne 0){throw 'Cannot archive source.'}
+    git -C $repo archive --format=zip -o $archive $baseline
+    if($LASTEXITCODE -ne 0){throw "Cannot archive the #54 baseline. Fetch commit $baseline to reproduce this measurement."}
     Expand-Archive -LiteralPath $archive -DestinationPath $checkout
-    & (Join-Path $PSScriptRoot 'EditingInteropProbe/Patch.ps1') -Root $checkout
+    & (Join-Path $checkout 'tests/EditingInteropProbe/Patch.ps1') -Root $checkout
     dotnet publish (Join-Path $checkout 'src/AsciiBlazor/AsciiBlazor.csproj') -c Release -f net10.0-windows10.0.19041.0 -p:RuntimeIdentifierOverride=win-x64 -p:WindowsAppSDKSelfContained=true -p:SelfContained=true -p:WindowsPackageType=None -o $build
     if($LASTEXITCODE -ne 0){throw 'Probe publish failed.'}
     $env:ASCIIBLAZOR_PROBE_OUTPUT=$outPath
@@ -41,7 +42,7 @@ try {
             }
         }
     }
-    $report | Add-Member -NotePropertyName commit -NotePropertyValue (& git -C $repo rev-parse HEAD)
+    $report | Add-Member -NotePropertyName commit -NotePropertyValue $baseline
     $report | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $outPath -Encoding utf8
     Write-Host "PASS: actual MAUI WebView editing probe $outPath"
 }finally{

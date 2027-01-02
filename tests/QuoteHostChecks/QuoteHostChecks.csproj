@@ -23,6 +23,7 @@
     <RazorComponent Include="../../src/AsciiBlazor/Components/Pages/HtmlExport.razor" Link="HtmlExport.razor" />
     <RazorComponent Include="../../src/AsciiBlazor/Components/Pages/FilePreview.razor" Link="FilePreview.razor" />
     <RazorComponent Include="../../src/AsciiBlazor/Components/Pages/TableSelectionMenu.razor" Link="TableSelectionMenu.razor" />
+    <RazorComponent Include="../../src/AsciiBlazor/Components/Pages/TableLayoutEditor.razor" Link="TableLayoutEditor.razor" />
     <RazorComponent Include="../../src/AsciiBlazor/Components/Pages/ElementMetadataEditor.razor" Link="ElementMetadataEditor.razor" />
     <Compile Include="../../src/AsciiBlazor/Components/Pages/FilePreview*.cs" />
     <ProjectReference Include="../../src/AsciiBlazor.Diagrams/AsciiBlazor.Diagrams.csproj" ReferenceOutputAssembly="false" Private="false" OutputItemType="BundledQuotePlugin" />
@@ -43,6 +44,7 @@
     <Compile Include="../../src/AsciiBlazor/Preview/SourceRegions.cs" />
     <Compile Include="../../src/AsciiBlazor/Preview/ElementMetadata.cs" />
     <Compile Include="../../src/AsciiBlazor/Preview/FormattedTable*.cs" />
+    <Compile Include="../../src/AsciiBlazor/Preview/TemplateTableLayout.cs" />
     <None Include="../../samples/element-catalog/element-catalog.adoc" Link="element-catalog.adoc" CopyToOutputDirectory="PreserveNewest" />
     <Compile Include="../../src/AsciiBlazor/Preview/DocumentExport.cs" />
     <Compile Include="../../src/AsciiBlazor.GitHub/GitHubQuotes.cs" />

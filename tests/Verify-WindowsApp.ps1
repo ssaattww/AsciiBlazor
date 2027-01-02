@@ -98,12 +98,16 @@ function Get-AppRoots {
 }
 
 function Find-VisibleName {
-    param([string]$Name)
+    param([string]$Name, [System.Windows.Automation.ControlType]$Type)
     $condition = [System.Windows.Automation.AndCondition]::new(
         [System.Windows.Automation.PropertyCondition]::new(
             [System.Windows.Automation.AutomationElement]::NameProperty, $Name),
         [System.Windows.Automation.PropertyCondition]::new(
             [System.Windows.Automation.AutomationElement]::IsOffscreenProperty, $false))
+    if ($Type) {
+        $condition = [System.Windows.Automation.AndCondition]::new($condition,
+            [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, $Type))
+    }
     foreach ($root in @(Get-AppRoots)) {
         try {
             $found = $root.FindFirst([System.Windows.Automation.TreeScope]::Subtree, $condition)
