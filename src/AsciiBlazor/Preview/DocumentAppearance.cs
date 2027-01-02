@@ -54,10 +54,11 @@ internal sealed record DocumentAppearance(string Head, string Header, string Foo
 
     // A native caption contributes to the table's intrinsic width. Offset its
     // inline contribution so the cell grid still sizes itself from its contents.
+    // Nested tables size from their surrounding cell, not the document width.
     private const string TableCaptionStyle = """
         <style>
-        :where(body,div,section,li,dd,blockquote):has(>table>caption){container-type:inline-size}
-        table>caption{inline-size:max-content;max-inline-size:100cqi;margin-inline-end:-100cqi;text-align:start}
+        :where(body,div,section,li,dd,blockquote):not(table *):has(>table>caption){container-type:inline-size}
+        table:not(table table)>caption{inline-size:max-content;max-inline-size:100cqi;margin-inline-end:-100cqi;text-align:start}
         </style>
         """;
 

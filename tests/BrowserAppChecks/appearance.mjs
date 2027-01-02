@@ -35,6 +35,57 @@ export async function verifyTableCaptions({page,frame,evidence}) {
     } finally { await page.setViewportSize(original); }
 }
 
+export async function verifyNestedTableCaptions({page,frame,action,pick,evidence,temp,browser}) {
+    const {writeFile}=await import("node:fs/promises");
+    const source='[cols="a,s"]\n|===\n|\n.表の説明\n!===\n!時刻 !気温\n\n!朝 !八度\n!===\n|確認\n|===';
+    const file=join(temp,"nested-table-caption.adoc");
+    await writeFile(file,"= 入れ子表\n\n"+source+"\n");
+    await pick("文書を開く",file);
+    async function verify(caption){
+        assert.equal(await caption.innerText(),"Table 1. 表の説明");
+        const layout=await caption.evaluate(el=>{
+            const table=el.parentElement,cell=table.closest("td"),neighbor=cell.nextElementSibling;
+            return {
+                captionWidth:el.getBoundingClientRect().width,
+                tableRight:table.getBoundingClientRect().right,
+                captionRight:el.getBoundingClientRect().right,
+                cellRight:cell.getBoundingClientRect().right,
+                neighborLeft:neighbor.getBoundingClientRect().left
+            };
+        });
+        assert(layout.captionWidth>24 && layout.tableRight<=layout.cellRight+1 &&
+            layout.captionRight<=layout.neighborLeft+1,JSON.stringify(layout));
+        return layout.captionWidth;
+    }
+    const caption=frame().locator("table table caption");
+    await caption.waitFor();
+    const width=await verify(caption);
+    await caption.scrollIntoViewIfNeeded();
+    await page.screenshot({path:join(evidence,"table-caption-nested.png")});
+    // Complex tables continue to use the original source editor.
+    await frame().getByText("確認",{exact:true}).click();
+    const raw=frame().locator("textarea:focus");
+    assert.equal((await raw.inputValue()).trim(),source);
+    await raw.press("Escape");
+    await caption.waitFor();
+    assert.equal(await verify(caption),width);
+
+    const [download]=await Promise.all([page.waitForEvent("download"),action("ファイル","HTML をダウンロード")]);
+    const html=join(evidence,"table-caption-nested.html");
+    await download.saveAs(html);
+    const offline=await browser.newContext({offline:true});
+    try {
+        const tab=await offline.newPage();
+        await tab.goto(pathToFileURL(html).href);
+        await verify(tab.locator("table table caption"));
+        await tab.screenshot({path:join(evidence,"table-caption-nested-export.png")});
+    } finally { await offline.close(); }
+    page.once("dialog",d=>d.accept());
+    await action("ファイル","文書を閉じる");
+    await page.getByRole("status").filter({hasText:"文書を閉じました"}).waitFor();
+    console.log("PASS: nested table caption, surrounding cell sizing, localized source editing and HTML export");
+}
+
 export async function verifyAdmonitions({page,frame,action,evidence,browser}) {
     const kinds=["note","tip","important","warning","caution"];
     const mask=async(label)=>label.evaluate(el=>getComputedStyle(el,"::before").maskImage);

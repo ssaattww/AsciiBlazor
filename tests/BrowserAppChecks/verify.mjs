@@ -5,7 +5,7 @@ import { verifyQuoteColor, verifyQuoteLimit } from "./quote-color.mjs";
 import { verifyInsertions, verifyDelayedInsertions } from "./insertions.mjs";
 import { verifyQuoteRanges } from "./quote-ranges.mjs";
 import { verifyDrawioShare } from "./drawio-share.mjs";
-import { verifyAdmonitions, verifyDocinfo, verifyTableCaptions } from "./appearance.mjs";
+import { verifyAdmonitions, verifyDocinfo, verifyTableCaptions, verifyNestedTableCaptions } from "./appearance.mjs";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { readFile, writeFile, mkdir, mkdtemp, cp, rm } from "node:fs/promises";
@@ -108,6 +108,7 @@ try {
 
     await verifyTableCaptions({page,frame,evidence});
     await verifyAdmonitions({page, frame, action, evidence, browser});
+    await verifyNestedTableCaptions({page,frame,action,pick,evidence,temp,browser});
     await verifyQuoteRanges({page,frame,action,pick,evidence,temp});
     await verifyQuoteColor({page,frame,action,pick,evidence,temp});
     await verifyInsertions({page,frame,action,pick,evidence,temp});
