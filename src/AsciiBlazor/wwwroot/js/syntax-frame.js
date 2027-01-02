@@ -351,7 +351,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
         input.addEventListener('keydown',e=>{
             if(composing||e.isComposing)return;
             if(e.key==='ContextMenu'||e.shiftKey&&e.key==='F10'){e.preventDefault();showHelper();return;}
-            if(e.key==='Escape'){e.preventDefault();if(helper){off();input.focus();return;}finish();b.el.focus();}
+            if(e.key==='Escape'){e.preventDefault();if(active?.cancelStyle){active.cancelStyle();return;}if(helper){off();input.focus();return;}finish();b.el.focus();}
             if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();finish();b.el.focus();}
         });
         if(!marker)imageFields(input,0);
@@ -363,9 +363,18 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
         const owner=layoutOwner=active, part=owner.inline, raw=input.value;
         if(!port)await connected;
         if(active!==owner||!input.isConnected||input.value!==raw){if(layoutOwner===owner)layoutOwner=null;return;}
-        const channel=new MessageChannel(), rect=input.getBoundingClientRect();
+        const channel=new MessageChannel(), rect=input.getBoundingClientRect(), id=++nextId;
+        const pending=new AbortController();
+        owner.cancelStyle=()=>{
+            pending.abort();delete owner.cancelStyle;
+            if(layoutOwner===owner)layoutOwner=null;
+            port.postMessage({type:'cancel-inline-style',id});
+        };
+        document.addEventListener('pointerdown',e=>{if(e.target!==input)owner.cancelStyle();},{capture:true,signal:pending.signal});
         channel.port1.onmessage=({data})=>{
             channel.port1.close();
+            if(pending.signal.aborted)return;
+            pending.abort();delete owner.cancelStyle;
             if(layoutOwner!==owner)return;
             layoutOwner=null;
             if(active!==owner||!input.isConnected||input.value!==raw)return;
@@ -374,7 +383,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
             if(data.change){const {marker,opening,closing,raw:next}=data.change;Object.assign(part,{marker,opening,closing});setText(next,opening.length);}
             input.focus({preventScroll:true});
         };
-        port.postMessage({type:'inline-style',raw,marker:part.marker,opening:part.opening,closing:part.closing,x:rect.left,y:rect.bottom},[channel.port2]);
+        port.postMessage({type:'inline-style',id,raw,marker:part.marker,opening:part.opening,closing:part.closing,x:rect.left,y:rect.bottom},[channel.port2]);
     }
 
     let boundary, formatRequest, formatId=0;

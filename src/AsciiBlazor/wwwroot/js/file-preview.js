@@ -356,6 +356,7 @@ export async function verifyTableRanges({candidate,placements,ranges,units}){
 
 export function showTableMenu(dialog) { dialog.showModal(); }
 export function showInlineEditor(dialog,caret=null,field=true) {
+    if(!dialog?.isConnected)return;
     dialog.show();
     const input=dialog.querySelector(field?'input,select':'textarea');
     input.focus({preventScroll:true});

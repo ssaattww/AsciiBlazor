@@ -101,9 +101,18 @@ export async function verifyStyleKeys({page,frame,pick,temp},mode="razor"){
 }
 
 // Observe the real request's reply. Optionally hold its delivery until after the click.
-export async function verifyStyleHandoff({page,frame,pick,temp},hold=false){
-    const file=join(temp,"style-handoff-"+hold+".adoc");
-    await writeFile(file,"= Handoff\n\nLeft *Value* right.\n\nNeighbor\n");await pick("文書を開く",file);
+export async function verifyStyleHandoff({page,frame,pick,temp},mode="normal",above=false){
+    const hold=mode==="held", file=join(temp,"style-handoff-"+mode+above+".adoc");
+    if(mode==="render"){
+        await page.route("**/js/file-preview.js*",async route=>{
+            const r=await route.fetch(),src=await r.text(),start="export function showInlineEditor(dialog,caret=null,field=true) {";
+            assert(src.includes(start),"expected real dialog entry point");
+            await route.fulfill({response:r,body:src.replace(start,start.replace("export function","export async function")+
+                'if(dialog?.classList.contains("inline-style-menu"))await new Promise(resolve=>window.releaseStyleRender=resolve);')});
+        });
+        await page.reload();
+    }
+    await writeFile(file,"= Handoff\n\n"+(above?"Neighbor\n\nLeft *Value* right.":"Left *Value* right.\n\nNeighbor")+"\n");await pick("文書を開く",file);
     const word=decorated(frame,"Value","strong"), neighbor=frame().getByText("Neighbor",{exact:true}).last(),raw=input(frame);
     await word.click(); const body=frame().locator("body"), box=await neighbor.boundingBox();assert(box);
     await body.evaluate((_,hold)=>{
@@ -116,15 +125,22 @@ export async function verifyStyleHandoff({page,frame,pick,temp},hold=false){
             return send.call(this,data,transfer);
         };
     },hold);
-    await raw.press("Shift+F10");await page.mouse.click(box.x+box.width/2,box.y+box.height/2);
+    await raw.press("Shift+F10");
+    if(mode==="render")await page.waitForFunction(()=>typeof window.releaseStyleRender==="function");
+    await page.mouse.click(box.x+box.width/2,box.y+box.height/2);
     if(hold)await body.evaluate(()=>window.releaseStyle());
     await body.evaluate(()=>new Promise((resolve,reject)=>{
         const poll=setInterval(()=>{if(window.styleAnswered){clearInterval(poll);clearTimeout(limit);resolve();}},10);
         const limit=setTimeout(()=>{clearInterval(poll);reject(Error("decoration request remained open after adjacent click"));},2500);
     }));
+    if(mode==="render"){
+        await page.evaluate(()=>window.releaseStyleRender());
+        await page.unroute("**/js/file-preview.js*");
+    }
     const field=frame().locator("textarea:focus");assert.equal(await field.inputValue({timeout:1500}),"Neighbor");
     assert.equal(await page.getByRole("listbox",{name:"文字の装飾"}).count(),0);
     await page.keyboard.type("!");assert((await field.inputValue()).includes("!"));
     await page.keyboard.press("Control+z");await page.keyboard.press("Escape");
-    console.log("PASS inline decoration physical one-click neighbor, stale request closed, typing target intact: "+(hold?"held request":"normal delivery"));
+    console.log("PASS inline decoration physical one-click neighbor, stale request closed, typing target intact: "+mode+(above?" above":" below"));
+    if(mode==="render")await page.reload();
 }

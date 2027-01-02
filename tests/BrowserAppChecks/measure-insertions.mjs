@@ -50,8 +50,8 @@ try {
     const action=async(group,text)=>{await page.getByRole("button",{name:group,exact:true}).click();await page.getByRole("button",{name:text,exact:true}).click();};
     const pick=async(name,file)=>{const [chooser]=await Promise.all([page.waitForEvent("filechooser"),action("ファイル",name)]);await chooser.setFiles(file);};
     const frame=()=>page.frameLocator("iframe");
-    if(process.argv[4]==="handoff")await verifyStyleHandoff({page,frame,pick,temp},process.argv[5]==="held");else
-    if(process.argv[4]==="style-test")await verifyInlineStyle({page,frame,action,pick,evidence,temp});
+    if(process.argv[4]==="handoff")await verifyStyleHandoff({page,frame,pick,temp},process.argv[5],process.argv[6]==="above");
+    else if(process.argv[4]==="style-test")await verifyInlineStyle({page,frame,action,pick,evidence,temp});
     else if(process.argv[4]==="style-keys")await verifyStyleKeys({page,frame,pick,temp},process.argv[5]);
     else if(process.argv[4]==="style")await measureInlineStyle({page,frame,pick,temp},process.argv[5]);
     else if(process.argv[4]==="image")await measureImageEditing({page,frame,pick,temp},process.argv[5]);
