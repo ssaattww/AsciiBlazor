@@ -21,6 +21,13 @@
             <button type="button" disabled="@(SpanReason.Length != 0)" @onclick='() => Choose.InvokeAsync(Split ? "split" : "merge")'>@(Split ? "セルを分割" : "セルを結合")</button>
             @if (SpanReason.Length != 0) { <small>@SpanReason</small> }
         }
+        else
+        {
+            <button type="button" disabled="@(HorizontalReason.Length != 0)" @onclick='() => Choose.InvokeAsync("split-horizontal")'>左右に分割</button>
+            @if (HorizontalReason.Length != 0) { <small>@HorizontalReason</small> }
+            <button type="button" disabled="@(VerticalReason.Length != 0)" @onclick='() => Choose.InvokeAsync("split-vertical")'>上下に分割</button>
+            @if (VerticalReason.Length != 0 && VerticalReason != HorizontalReason) { <small>@VerticalReason</small> }
+        }
         <button type="button" @onclick='() => Choose.InvokeAsync("source")'>AsciiDoc構文を編集</button>
         <button type="button" @onclick="Cancel">閉じる</button>
     </div>
@@ -31,6 +38,8 @@
     [Parameter] public int Column { get; set; }
     [Parameter] public int EndRow { get; set; }
     [Parameter] public int EndColumn { get; set; }
+    [Parameter] public string HorizontalReason { get; set; } = "";
+    [Parameter] public string VerticalReason { get; set; } = "";
     [Parameter] public string SpanReason { get; set; } = "";
     [Parameter] public bool Split { get; set; }
     private string SelectionLabel => Range ? $"{Math.Min(Row, EndRow) + 1} 行目・{Math.Min(Column, EndColumn) + 1} 列目 ～ {Math.Max(Row, EndRow) + 1} 行目・{Math.Max(Column, EndColumn) + 1} 列目" : $"{Row + 1} 行目・{Column + 1} 列目";

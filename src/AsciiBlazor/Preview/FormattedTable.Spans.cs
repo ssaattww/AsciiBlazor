@@ -23,8 +23,10 @@ internal static partial class FormattedTable
         return alignment is not null;
     }
 
+    internal enum SpanOperation { Merge, Unmerge, SplitLeftRight, SplitTopBottom }
+
     // All coordinates are logical. Only existing AsciiDoc PSV span syntax is emitted.
-    internal static Choice ChangeSpan(string raw, RowView[] view, int row, int col, int endRow, int endCol, bool split)
+    internal static Choice ChangeSpan(string raw, RowView[] view, int row, int col, int endRow, int endCol, SpanOperation operation)
     {
         const string unsafeText = "内容・書式をそのまま保持できないセルは、表の原文から編集してください。";
         if (view.Length is 0 or > 4096 || view.Any(r => r.Cells.Length is 0 or > 256 ||
@@ -65,7 +67,12 @@ internal static partial class FormattedTable
         var bottom = Math.Max(row, endRow); var right = Math.Max(col, endCol);
         var anchor = grid[top].Find(s => s.Column == left);
         if (anchor is null) return new("結合セルの途中からは選択できません。");
-        if (split)
+        if (operation is SpanOperation.SplitLeftRight or SpanOperation.SplitTopBottom)
+        {
+            if (row != endRow || col != endCol || anchor.Cell.ColSpan != 1 || anchor.Cell.RowSpan != 1) return new(unsafeText);
+            return DivideCell(source, view, grid, anchor, width, operation == SpanOperation.SplitLeftRight);
+        }
+        else if (operation == SpanOperation.Unmerge)
         {
             if (row != endRow || col != endCol || anchor.Cell.ColSpan == 1 && anchor.Cell.RowSpan == 1)
                 return new("分割する結合セルを一つ選択してください。");
@@ -80,11 +87,9 @@ internal static partial class FormattedTable
             list.Add(new(p.Offset, count, value));
         }
         Position Start(Slot s) => source.Rows[s.Row].Cells[s.Index];
-        static string Marker(int w, int h) => w == 1 && h == 1 ? "|" :
-            (w > 1 ? w.ToString(System.Globalization.CultureInfo.InvariantCulture) : "") +
-            (h > 1 ? "." + h.ToString(System.Globalization.CultureInfo.InvariantCulture) : "") + "+|";
+        static string Marker(int w, int h) => SpanPrefix(w, h) + "|";
         var expected = view.ToArray();
-        if (split)
+        if (operation == SpanOperation.Unmerge)
         {
             var p = Start(anchor); var marker = Marker(anchor.Cell.ColSpan, anchor.Cell.RowSpan);
             if (!source.Lines[p.Line].AsSpan(p.Offset).StartsWith(marker, StringComparison.Ordinal)) return new(unsafeText);

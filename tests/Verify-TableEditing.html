@@ -66,7 +66,7 @@ try{
     check((await x.read())[0].text===changed,'wrong duplicate or empty cell');
     await until(()=>first(x.d)?.rows[2]?.cells[2]?.textContent.trim()==='Second','text not rendered');
     let items=menu(first(x.d).rows[2].cells[1],true);
-    check(items.map(b=>b.textContent).join('/')==='3 行目を削除/2 列目を削除','context on logical cell');
+    check(items.map(b=>b.textContent).join('/')==='3 行目を削除/2 列目を削除/セルを分割…','context on logical cell');
     items[0].click();await expectTable(3,3);
     key(x.d.activeElement,'z',{ctrlKey:true});check((await x.read())[0].text===changed,'row delete undo');
     key(x.d.activeElement,'y',{ctrlKey:true});check(!(await x.read())[0].text.includes('Second'),'row delete redo');
@@ -284,6 +284,21 @@ try{
     const rawSpan=x.d.activeElement;rawSpan.value=span.replace('2+|Across','|Split|Across');rawSpan.dispatchEvent(new InputEvent('input',{bubbles:true}));rawSpan.blur();
     await until(()=>tables(x.d).length===2&&first(x.d).rows[0].cells.length===2,'intentional local raw structure change blocked');
     check(await fullCandidate(x,await x.read()),'intentional raw table structure change rejected on save');x.close();
+    // A physical secondary click on the visible plus must use both sides of
+    // the edge. The primary click is still the insertion command tested above.
+    for (const [side,expected] of [['right',[1,0,1,1]],['bottom',[1,0,2,0]]]) {
+        let coords;
+        x=await fixture(prefix+bodyTable+tail,async(method,session,raw,signature,row,col,x,y,context,caption,expectedCaption,endRow,endCol)=>{
+            if(method==='SelectTableOperation')coords=[row,col,endRow,endCol];
+        });
+        t=first(x.d);
+        const cell=t.rows[1].cells[0],plus=hover(cell,side),r=plus.getBoundingClientRect();
+        const px=r.left+r.width/2,py=r.top+r.height/2,target=x.d.elementFromPoint(px,py);
+        check(target===plus,'plus is not the boundary target');
+        target.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,button:2,clientX:px,clientY:py}));
+        await until(()=>coords,'boundary context did not reach table menu '+side);
+        check(coords.join()===expected.join(),'wrong adjacent cells on '+side+': '+coords);x.close();
+    }
     // Standalone fragment reparse must retain the original parser-assigned
     // document-wide caption prefix, not number the second table as Table 1.
     const titled='.最初\n'+bodyTable;

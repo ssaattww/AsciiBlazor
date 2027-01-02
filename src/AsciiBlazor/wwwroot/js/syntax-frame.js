@@ -394,6 +394,13 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
         }
         return positions.get(cell);
     }
+    function edgeAt(table,cell,e){
+        const rect=cell.getBoundingClientRect(),ri=cell.parentElement.rowIndex,ci=logicalColumn(table,cell);
+        const tops=[[Math.abs(e.clientY-rect.top),'row',ri,rect.top],[Math.abs(e.clientY-rect.bottom),'row',ri+cell.rowSpan,rect.bottom],
+            [Math.abs(e.clientX-rect.left),'column',ci,rect.left],[Math.abs(e.clientX-rect.right),'column',ci+cell.colSpan,rect.right]];
+        const [dist,axis,at,edge]=tops.sort((a,z)=>a[0]-z[0])[0];
+        return dist<=Math.min(6,(axis==='row'?rect.height:rect.width)/4)?{axis,at,edge}:null;
+    }
     function hoverBoundary(b,e){
         if(boundary?.button.contains(e.target))return;
         if(helper||composing||e.buttons){clearBoundary();return;}
@@ -410,11 +417,9 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
                 Math.min(z.bottom-1,Math.max(a.top+1,y)))?.closest('th,td');
         }
         if(cell?.closest('table')!==table){clearBoundary();return;}
-        const rect=cell.getBoundingClientRect(),ri=cell.parentElement.rowIndex,ci=logicalColumn(table,cell);
-        const tops=[[Math.abs(e.clientY-rect.top),'row',ri,rect.top],[Math.abs(e.clientY-rect.bottom),'row',ri+cell.rowSpan,rect.bottom],
-            [Math.abs(e.clientX-rect.left),'column',ci,rect.left],[Math.abs(e.clientX-rect.right),'column',ci+cell.colSpan,rect.right]];
-        const [dist,axis,at,edge]=tops.sort((a,z)=>a[0]-z[0])[0];
-        if(dist>Math.min(6,(axis==='row'?rect.height:rect.width)/4)){clearBoundary();return;}
+        const hit=edgeAt(table,cell,e);
+        if(!hit){clearBoundary();return;}
+        const {axis,at,edge}=hit;
         if(boundary?.block===b&&boundary.button.isConnected&&boundary.axis===axis&&boundary.at===at&&boundary.cell===cell){
             // Follow the pointer along the same edge rather than leaving the + at its entry point.
             const box=b.el.getBoundingClientRect();
@@ -445,7 +450,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
         button.style.left=(axis==='column'?edge:x)-box.left+'px';
         button.style.top=(axis==='row'?edge:y)-box.top+'px';
         button.addEventListener('click',event=>{event.stopPropagation();apply();});
-        b.el.append(button);boundary={block:b,button,cell,axis,at};
+        b.el.append(button);boundary={block:b,button,cell,axis,at,edge};
     }
     // Pointer hit-testing and highlighting live with the DOM; C# validates the logical rectangle.
     let rangeStart, rangeEnd, dragging, swallowClick, selectedTableCell;
@@ -481,19 +486,19 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
     }
     document.addEventListener('pointerdown',clearTableSelection,true);
     document.addEventListener('keydown',e=>{if(e.key==='Escape')clearTableSelection();},true);
-    function tableMenu(b,cell,table=cell?.closest('table')){
+    function tableMenu(b,cell,table=cell?.closest('table'),pair=null,showOperations=false){
         if(!table||table!==localTable(b))return;
         const ri=cell?.parentElement.rowIndex,ci=cell?.cellIndex;
         finish(active?.block===b);off();clearBoundary();
         const grid=tableGrid(b.raw,table);
         const range=!!(rangeEnd&&rangeEnd!==rangeStart&&cell?.hasAttribute('data-span-selection'));
-        if(cell&&b.group.tableRange&&(range||!grid?.layout)){
+        if(cell&&b.group.tableRange&&(range||pair||showOperations||!grid?.layout)){
             clearTableSelection();
             const id=++formatId,rect=cell.getBoundingClientRect(),caption=table.caption?.textContent??'';
             selectedTableCell={id,b,cell,raw:b.raw,caption};
             cell.setAttribute('data-table-selected','');
-            port.postMessage({type:'table-selection',id,raw:b.raw,signature:tableSignature(table),row:range?rangeStart.parentElement.rowIndex:ri,column:logicalColumn(table,range?rangeStart:cell),
-                endRow:range?rangeEnd.parentElement.rowIndex:ri,endColumn:logicalColumn(table,range?rangeEnd:cell),split:!range&&(cell.colSpan>1||cell.rowSpan>1),
+            port.postMessage({type:'table-selection',id,raw:b.raw,signature:tableSignature(table),row:(range?rangeStart:cell).parentElement.rowIndex,column:logicalColumn(table,range?rangeStart:cell),
+                endRow:(range?rangeEnd:pair??cell).parentElement.rowIndex,endColumn:logicalColumn(table,range?rangeEnd:pair??cell),split:!range&&!pair&&(cell.colSpan>1||cell.rowSpan>1),
                 x:rect.left,y:rect.bottom,context:b.group.tableContext,tableCaption:b.group.tableCaption,caption});
             return;
         }
@@ -511,6 +516,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
             action(ri===0&&grid.head?'見出し行を保持':(ri+1)+' 行目を削除',
                 ()=>tableChange(b,table,'row',ri,true),grid.can('row',ri,true));
             action((ci+1)+' 列目を削除',()=>tableChange(b,table,'column',ci,true),grid.can('column',ci,true));
+            if(b.group.tableRange)action('セルを分割…',()=>tableMenu(b,cell,table,null,true));
         }else if(!grid?.layout){
             action('AsciiDoc構文を編集',()=>{off();edit(b,0);});
         }else{off();return;}
@@ -642,8 +648,20 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
         });
         el.addEventListener('contextmenu',event=>{
             event.preventDefault();
-            const cell=event.target.closest('td,th'),table=event.target.closest('table');
-            if(table&&el.contains(table)){if(table===localTable(b))tableMenu(b,cell,table);return;}
+            const onPlus=boundary?.button.contains(event.target),cell=onPlus?boundary.cell:event.target.closest('td,th');
+            const table=cell?.closest('table')??event.target.closest('table');
+            if(table&&el.contains(table)){
+                if(table!==localTable(b))return;
+                const hit=onPlus?boundary:cell&&edgeAt(table,cell,event);
+                let other=null;
+                if(hit){
+                    const rect=cell.getBoundingClientRect(),horizontal=hit.axis==='column';
+                    const step=hit.edge===(horizontal?rect.left:rect.top)?-2:2;
+                    const x=horizontal?hit.edge+step:event.clientX,y=horizontal?event.clientY:hit.edge+step;
+                    other=document.elementsFromPoint(x,y).map(n=>n.closest('td,th')).find(c=>c&&c!==cell&&c.closest('table')===table);
+                }
+                tableMenu(b,cell,table,other);return;
+            }
             if (active?.block!==b) {
                 const p=document.caretRangeFromPoint?.(event.clientX,event.clientY);
                 edit(b,p&&el.contains(p.startContainer)?(point(p.startContainer,p.startOffset)?.pos??null):0);
