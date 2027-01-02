@@ -1,5 +1,5 @@
 ﻿# Called from Verify-WindowsApp.ps1 after the app has opened in its isolated profile.
-param([IntPtr]$AppHandle, [string]$ExportEvidencePath, [switch]$PluginUnavailable)
+param([IntPtr]$AppHandle, [string]$ExportEvidencePath, [switch]$PluginUnavailable, [ValidateSet("Structural","MixedTag")][string]$HistoryDiagnosticsCase)
 
 function Get-OwnedOpenDialog {
     $root = [System.Windows.Automation.AutomationElement]::FromHandle($AppHandle)
@@ -174,8 +174,16 @@ function Use-FilePicker([string]$Fixture, [switch]$AlreadyRequested, [switch]$Fo
     Write-Host "Activated owned native picker button: $actionId"
 }
 
+. (Join-Path $PSScriptRoot "Verify-ListEditorHelpers.ps1")
+
 $fixtures = [IO.Directory]::CreateDirectory((Join-Path ([IO.Path]::GetTempPath()) ([Guid]::NewGuid().ToString())))
 try {
+    if ($HistoryDiagnosticsCase) {
+        $withBom=[Text.UTF8Encoding]::new($true)
+        $null=[AppSmokeInput]::ShowWindow($AppHandle,3)
+        . (Join-Path $PSScriptRoot "Verify-ListHistoryCases.ps1") -HistoryCase $HistoryDiagnosticsCase
+        return
+    }
     $first = Join-Path $fixtures.FullName 'first.adoc'
     $second = Join-Path $fixtures.FullName 'second.adoc'
     $invalid = Join-Path $fixtures.FullName 'invalid.adoc'
@@ -236,30 +244,6 @@ try {
     # (30x10 -> 31x11, 14x28 -> 15x29, 24x12 -> 25x13, 21x14 -> 22x15).
     # Check both dimensions with a two-pixel rounding allowance, not aspect ratio
     # or an accessible label alone. Edge checks decoded pixels separately.
-    function Scroll-OwnedPreview([switch]$Up) {
-        # Fallback for iframe images: Chromium's text range does not expose them.
-        # Send a wheel notch only within the visible part of the application's preview.
-        $frame = Find-VisibleName '文書のプレビュー'
-        if (!$frame -or $frame.Current.ControlType -ne [System.Windows.Automation.ControlType]::Document) { return }
-        $process.Refresh()
-        if ($process.MainWindowHandle -ne $AppHandle) { throw 'Unexpected app window before scrolling.' }
-        $root = [System.Windows.Automation.AutomationElement]::FromHandle($AppHandle)
-        $bounds = [System.Windows.Rect]::Intersect($frame.Current.BoundingRectangle, $root.Current.BoundingRectangle)
-        if ($bounds.IsEmpty -or $bounds.Width -lt 16 -or $bounds.Height -lt 16) { return }
-        $point = [AppSmokeInput+POINT]::new()
-        $point.X = [int]($bounds.Left + $bounds.Width / 2)
-        $point.Y = [int]($bounds.Top + $bounds.Height / 2)
-        $null = [AppSmokeInput]::SetForegroundWindow($AppHandle)
-        if ([AppSmokeInput]::GetForegroundWindow() -ne $AppHandle) { throw 'Cannot foreground the owned preview.' }
-        [uint32]$owner = 0
-        $null = [AppSmokeInput]::GetWindowThreadProcessId([AppSmokeInput]::WindowFromPoint($point), [ref]$owner)
-        $ownedPids = @($process.Id) + @(Get-CimInstance Win32_Process -Filter "Name = 'msedgewebview2.exe'" |
-            Where-Object { $_.CommandLine -like "*$userData*" } | ForEach-Object { $_.ProcessId })
-        if ($owner -notin $ownedPids) { throw 'Preview wheel point is outside the owned app.' }
-        if (![AppSmokeInput]::SetCursorPos($point.X, $point.Y)) { throw 'Cannot position the cursor over the preview.' }
-        if ($Up) { [AppSmokeInput]::mouse_event(0x0800,0,0,120,[UIntPtr]::Zero) } else { [AppSmokeInput]::ScrollMouseWheelDown() }
-        Write-Host "Scrolled the owned preview at $($point.X),$($point.Y), PID=$owner."
-    }
     function Assert-PaintedImage([string]$Name, [int]$Width, [int]$Height) {
         $dpi = [AppSmokeInput]::GetDpiForWindow($AppHandle)
         if ($dpi -eq 0) { throw 'Cannot determine the app window DPI.' }
@@ -634,65 +618,6 @@ try {
     [IO.File]::WriteAllText($exportDoc, $manifest)
     $sourceHash = (Get-FileHash -LiteralPath $exportDoc).Hash
     $savedHtml = [IO.Path]::ChangeExtension($exportDoc, '.html')
-    function Assert-PreviewFillsWindow([string]$Layout, [string]$FrameTitle = '文書のプレビュー', [switch]$WithFolderList) {
-        $measured = Wait-Until -Description "Preview fills the client area: $Layout" -Condition {
-            $process.Refresh()
-            if ($process.MainWindowHandle -ne $AppHandle) { throw 'Unexpected app window before measuring.' }
-            if ($ExportEvidencePath) {
-                $foreground = [AppSmokeInput]::GetForegroundWindow()
-                if ($foreground -ne $AppHandle) {
-                    $requested = [AppSmokeInput]::SetForegroundWindow($AppHandle)
-                    $foreground = [AppSmokeInput]::GetForegroundWindow()
-                    Write-Host "$Layout evidence activation: expected=$AppHandle foreground=$foreground requested=$requested."
-                    if ($foreground -ne $AppHandle) { return }
-                }
-            }
-            $frame = Find-VisibleName $FrameTitle
-            if (!$frame -or $frame.Current.ControlType -ne [System.Windows.Automation.ControlType]::Document) { return }
-            $client = [AppSmokeInput+RECT]::new()
-            $point = [AppSmokeInput+POINT]::new()
-            if (![AppSmokeInput]::GetClientRect($AppHandle, [ref]$client) -or
-                ![AppSmokeInput]::ClientToScreen($AppHandle, [ref]$point)) { throw 'Cannot measure owned client area.' }
-            $width = $client.Right - $client.Left
-            $height = $client.Bottom - $client.Top
-            $bounds = $frame.Current.BoundingRectangle
-            $scale = [AppSmokeInput]::GetDpiForWindow($AppHandle) / 96.0
-            $left = $bounds.Left - $point.X; $right = $point.X + $width - $bounds.Right
-            $top = $bounds.Top - $point.Y; $bottom = $point.Y + $height - $bounds.Bottom
-            Write-Host "$Layout client=$width x $height, preview=$($bounds.Width) x $($bounds.Height), margins L=$left R=$right T=$top B=$bottom."
-            $listWidth = 0
-            if ($WithFolderList) {
-                $list = Find-VisibleName 'フォルダ一覧'
-                if (!$list -or $list.Current.BoundingRectangle.Width -le 0) { return }
-                $listWidth = $list.Current.BoundingRectangle.Width
-            }
-            if ($bounds.Width -ge 0.97 * ($width - $listWidth) -and $bounds.Height -ge 0.75 * $height -and
-                [Math]::Abs($left - $listWidth) -le 24 * $scale -and [Math]::Abs($right) -le 24 * $scale -and
-                $top -ge -4 * $scale -and $top -le 140 * $scale -and [Math]::Abs($bottom) -le 24 * $scale) {
-                if ($ExportEvidencePath -and [AppSmokeInput]::GetForegroundWindow() -ne $AppHandle) { return }
-                [pscustomobject]@{ Width = $width; Height = $height; Left = $point.X; Top = $point.Y }
-            }
-        }
-        if ($ExportEvidencePath) {
-            # This fixture contains only public and synthetic content. Capture only the
-            # owned app's client area once the expected dimensions have been observed.
-            Add-Type -AssemblyName System.Drawing
-            $dir = [IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($ExportEvidencePath))
-            $null = [IO.Directory]::CreateDirectory($dir)
-            $bitmap = [Drawing.Bitmap]::new([int]$measured.Width, [int]$measured.Height)
-            $graphics = [Drawing.Graphics]::FromImage($bitmap)
-            try {
-                if ([AppSmokeInput]::GetForegroundWindow() -ne $AppHandle) { throw "${Layout}: evidence capture lost the app foreground before copying." }
-                $graphics.CopyFromScreen([int]$measured.Left, [int]$measured.Top, 0, 0, $bitmap.Size)
-                if ([AppSmokeInput]::GetForegroundWindow() -ne $AppHandle) { throw "${Layout}: evidence capture lost the app foreground during copying." }
-                $bitmap.Save((Join-Path $dir "$Layout.png"), [Drawing.Imaging.ImageFormat]::Png)
-            } finally {
-                $graphics.Dispose()
-                $bitmap.Dispose()
-            }
-        }
-        return $measured
-    }
     $process.Refresh()
     if ($process.MainWindowHandle -ne $AppHandle) { throw 'Unexpected app window before resizing.' }
     $null = [AppSmokeInput]::ShowWindow($AppHandle, 9)
@@ -1002,60 +927,6 @@ try {
     if (!$detected) { throw 'The real contiguous LeftRight positive control was not rejected.' }
     # The Windows provider can mark partly clipped text visible. Compare the
     # full glyph box to the actual preview/client area before physical input.
-    function Find-PaintedListText([string]$Label,[string]$Expected) {
-        $frame = Find-VisibleName '文書のプレビュー'
-        $group = Find-RevealedName $Label ([System.Windows.Automation.ControlType]::Group) $true
-        if (!$frame -or !$group) { return }
-        $textNode = Find-DialogControl $group ([System.Windows.Automation.AutomationElement]::NameProperty) $Expected
-        if (!$textNode -or $textNode.Current.ControlType -ne [System.Windows.Automation.ControlType]::Text) { return }
-        $client = [AppSmokeInput+RECT]::new()
-        $origin = [AppSmokeInput+POINT]::new()
-        if (![AppSmokeInput]::GetClientRect($AppHandle,[ref]$client) -or ![AppSmokeInput]::ClientToScreen($AppHandle,[ref]$origin)) {
-            throw 'Could not measure the app client area.'
-        }
-        $area = [System.Windows.Rect]::new($origin.X,$origin.Y,$client.Right-$client.Left,$client.Bottom-$client.Top)
-        $work = [Windows.Forms.Screen]::FromHandle($AppHandle).WorkingArea
-        $workRect = [System.Windows.Rect]::new($work.Left,$work.Top,$work.Width,$work.Height)
-        $area.Intersect($workRect)
-        $area.Intersect($frame.Current.BoundingRectangle)
-        $area.Inflate(-1,-1)
-        $glyph = $textNode.Current.BoundingRectangle
-        if ($area.IsEmpty -or $glyph.IsEmpty) { return }
-        Write-Host "List $Label / $Expected : text=$glyph, visible preview=$area"
-        if ($glyph.Bottom -gt $area.Bottom) { Scroll-OwnedPreview; return }
-        if ($glyph.Top -lt $area.Top) { Scroll-OwnedPreview -Up; return }
-        if (!$textNode.Current.IsOffscreen -and $area.Contains($glyph)) { return $textNode }
-    }
-    function Read-ListEditor([string]$Label,[switch]$RequireKeyboardFocus) {
-        # The whole-entry textarea belongs to the app Razor host, not the iframe document.
-        foreach ($root in @(Get-AppRoots)) {
-            $entry=Find-DialogControl $root ([System.Windows.Automation.AutomationElement]::NameProperty) ("${Label}の AsciiDoc 構文")
-            if ($entry -and !$entry.Current.IsOffscreen -and $entry.Current.ControlType -eq [System.Windows.Automation.ControlType]::Edit -and
-                (!$RequireKeyboardFocus -or $entry.Current.HasKeyboardFocus)) {
-                return $entry.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value.Replace("`r`n","`n")
-            }
-        }
-        foreach ($root in @(Get-PreviewRoots)) {
-            $g=Find-DialogControl $root ([System.Windows.Automation.AutomationElement]::NameProperty) $Label
-            if (!$g) { continue }
-            $field=Find-DialogControl $g ([System.Windows.Automation.AutomationElement]::NameProperty) '要素の AsciiDoc 構文'
-            if ($field -and !$field.Current.IsOffscreen -and $field.Current.ControlType -eq [System.Windows.Automation.ControlType]::Edit -and
-                (!$RequireKeyboardFocus -or $field.Current.HasKeyboardFocus)) {
-                return $field.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
-            }
-        }
-    }
-    function Select-LiveLine([string]$Label,[string]$Expected = '',[switch]$RenderedText,[string]$Raw=$Expected) {
-        $item=Wait-Until -Description $Label -Condition {
-            if ($RenderedText) { Find-PaintedListText $Label $Expected }
-            else { Find-RevealedName $Label ([System.Windows.Automation.ControlType]::Group) $true }
-        }
-        Click-VisibleButton $item -Pointer
-        $null=Wait-Until -Description "Inline source focused in $Label" -Condition {
-            $value=Read-ListEditor $Label
-            return $null -ne $value -and (!$Raw -or $value -ceq $Raw)
-        }
-    }
     Select-LiveLine '段落 3 行目'
     Send-OwnedMenuKey '{HOME}{RIGHT 4}{ENTER}'
     Send-OwnedMenuKey '^2'
@@ -1169,115 +1040,7 @@ try {
     Select-LiveLine '項目本文 33 行目 1 番目' 'Same' -RenderedText -Raw '* Same'
     Write-Host 'PASS: catalog list nesting, numbered/checklist/description/continuation and duplicate labels, undo/redo, exact save and reopen.'
 
-    # Structural keys operate on the real rendered item, not an independent source strip.
-    $structurePath=Join-Path $fixtures.FullName 'list-structure.adoc'
-    $structureSource="= Lists`r`n`r`n* Parent`r`n** Child`n*** Grandchild`r`n* Sibling`r`n* Last"
-    [IO.File]::WriteAllText($structurePath,$structureSource,$withBom)
-    Use-FilePicker $structurePath
-    $siblingLabel='項目本文 6 行目 1 番目'
-    function Get-ListEditorLeft([string]$Label) {
-        $g=Find-RevealedName $Label ([System.Windows.Automation.ControlType]::Group) $true
-        if ($g) { return $g.Current.BoundingRectangle.Left }
-    }
-    Select-LiveLine $siblingLabel 'Sibling' -RenderedText -Raw '* Sibling'
-    $outerLeft=Get-ListEditorLeft $siblingLabel
-    Send-OwnedMenuKey '{HOME}*{ESC}'
-    $null=Wait-Until -Description 'Raw list marker redraws nested item without reopening its editor' -Condition {
-        $left=Get-ListEditorLeft $siblingLabel
-        $left -and $left -gt ($outerLeft+4) -and $null -eq (Read-ListEditor $siblingLabel)
-    }
-    Select-LiveLine $siblingLabel 'Sibling' -RenderedText -Raw '** Sibling'
-    Send-OwnedMenuKey '^z'
-    $null=Wait-Until -Description 'Undo restores the original raw marker and outer level' -Condition {
-        (Read-ListEditor $siblingLabel) -ceq '* Sibling' -and (Get-ListEditorLeft $siblingLabel) -lt ($outerLeft+4)
-    }
-    Send-OwnedMenuKey '{TAB}'
-    $null=Wait-Until -Description 'Focus retained after indenting Sibling' -Condition {
-        (Read-ListEditor $siblingLabel) -ceq '** Sibling' -and (Get-ListEditorLeft $siblingLabel) -gt ($outerLeft+4)
-    }
-    Open-MenuCommand 'ファイル' '文書を保存'
-    $indented=$structureSource.Replace('* Sibling','** Sibling')
-    $null=Wait-Until -Description 'Tab changed the AsciiDoc marker and preserved source bytes' -Condition {
-        [Convert]::ToBase64String([IO.File]::ReadAllBytes($structurePath)) -ceq
-            [Convert]::ToBase64String([byte[]]($withBom.GetPreamble()+$withBom.GetBytes($indented)))
-    }
-    Use-FilePicker $structurePath
-    Select-LiveLine $siblingLabel 'Sibling' -RenderedText -Raw '** Sibling'
-    $innerLeft=Get-ListEditorLeft $siblingLabel
-    Send-OwnedMenuKey '+{TAB}'
-    $null=Wait-Until -Description 'Focus retained after outdenting Sibling' -Condition {
-        (Read-ListEditor $siblingLabel) -ceq '* Sibling' -and (Get-ListEditorLeft $siblingLabel) -lt ($innerLeft-4)
-    }
-    Send-OwnedMenuKey '^z'
-    $null=Wait-Until -Description 'Structural undo remounted Sibling editor' -Condition {
-        (Read-ListEditor $siblingLabel) -ceq '** Sibling' -and (Get-ListEditorLeft $siblingLabel) -gt ($outerLeft+4)
-    }
-    Send-OwnedMenuKey '^y'
-    $null=Wait-Until -Description 'Structural redo remounted Sibling editor' -Condition {
-        (Read-ListEditor $siblingLabel) -ceq '* Sibling' -and (Get-ListEditorLeft $siblingLabel) -lt ($innerLeft-4)
-    }
-    Send-OwnedMenuKey '{END}{ENTER}'
-    $null=Wait-Until -Description 'Enter inserted a focused empty item before Last' -Condition {
-        (Read-ListEditor '項目本文 7 行目 1 番目') -ceq '* {empty}'
-    }
-    Send-OwnedMenuKey 'Added'
-    Open-MenuCommand 'ファイル' '文書を保存'
-    $expectedStructure=$structureSource.Replace("* Sibling`r`n","* Sibling`r`n* Added`r`n")
-    $null=Wait-Until -Description 'Outdent, undo/redo and sibling insertion saved exact bytes' -Condition {
-        [Convert]::ToBase64String([IO.File]::ReadAllBytes($structurePath)) -ceq
-            [Convert]::ToBase64String([byte[]]($withBom.GetPreamble()+$withBom.GetBytes($expectedStructure)))
-    }
-    Use-FilePicker $structurePath
-    Select-LiveLine '項目本文 7 行目 1 番目' 'Added' -RenderedText -Raw '* Added'
-    $pendingPath=Join-Path $fixtures.FullName 'list-structure-pending.adoc'
-    $expectedPending="* First`r`n`r`n** Child`r`n* Last"
-    $expectedPendingBytes=[Convert]::ToBase64String([byte[]]($withBom.GetPreamble()+$withBom.GetBytes($expectedPending)))
-    $pendingLabel='項目本文 3 行目 1 番目'
-    $pendingStage='Open dedicated fixture'
-    try {
-        [IO.File]::WriteAllText($pendingPath,"* First`r`n* Last",$withBom)
-        Use-FilePicker $pendingPath
-        Select-LiveLine '項目 1 行目' '* First'
-        $pendingStage='Plain list Enter'
-        Send-OwnedMenuKey '{END}{ENTER}'
-        $null=Wait-Until -Description 'Plain list Enter opened a caret-only item' -Condition {
-            $field=Get-PickerItem '要素の AsciiDoc 構文' $true
-            $field -and $field.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -ceq '* '
-        }
-        $pendingStage='Tab and keyboard focus'
-        Send-OwnedMenuKey '{TAB}'
-        $null=Wait-Until -Description 'Tab indented the unsaved item and retained focus' -Condition {
-            (Read-ListEditor $pendingLabel -RequireKeyboardFocus) -ceq '** {empty}'
-        }
-        $pendingStage='Child keyboard input'
-        Send-OwnedMenuKey 'Child'
-        $null=Wait-Until -Description 'Real keyboard input reached the nested list item' -Condition {
-            (Read-ListEditor $pendingLabel -RequireKeyboardFocus) -ceq '** Child'
-        }
-        $pendingStage='Save exact bytes'
-        Open-MenuCommand 'ファイル' '文書を保存'
-        $null=Wait-Until -Description 'Unsaved Enter plus Tab persisted the nested marker' -Condition {
-            [Convert]::ToBase64String([IO.File]::ReadAllBytes($pendingPath)) -ceq $expectedPendingBytes
-        }
-        $pendingStage='Reopen exact document'
-        Use-FilePicker $pendingPath
-        Select-LiveLine $pendingLabel 'Child' -RenderedText -Raw '** Child'
-    } catch {
-        Write-Host "Pending list fixture failure stage: $pendingStage"
-        Write-Host "Pending list fixture expected bytes (Base64): $expectedPendingBytes"
-        try {
-            if (Test-Path -LiteralPath $pendingPath) {
-                Write-Host "Pending list fixture actual bytes (Base64): $([Convert]::ToBase64String([IO.File]::ReadAllBytes($pendingPath)))"
-            } else { Write-Host 'Pending list fixture is missing.' }
-        } catch { Write-Host "Pending list fixture bytes unavailable: $_" }
-        try {
-            $visibleValue=Read-ListEditor $pendingLabel
-            $focusedValue=Read-ListEditor $pendingLabel -RequireKeyboardFocus
-            Write-Host "Pending list fixture editor: visible=$($null -ne $visibleValue) value=[$visibleValue] keyboardFocused=$($null -ne $focusedValue) focusedValue=[$focusedValue]"
-        } catch { Write-Host "Pending list fixture editor unavailable: $_" }
-        throw
-    }
-    Write-Host 'PASS: real Windows list structure: Tab and Shift+Tab, structural undo/redo, Enter insert, exact save and reopen.'
+    . (Join-Path $PSScriptRoot "Verify-ListHistoryCases.ps1") -HistoryCase Structural
 
     # Enter inserts after the complete attached paragraph.
     $attachedPath=Join-Path $fixtures.FullName 'list-attached.adoc'
@@ -1343,53 +1106,7 @@ try {
     Use-FilePicker $separatePath
     Select-LiveLine '項目本文 2 行目 1 番目' 'B2' -RenderedText -Raw '** B2'
 
-    # Manual tag and text edits retain independent history, even with a distinct list elsewhere.
-    $tagHistoryPath=Join-Path $fixtures.FullName 'mixed-tag-history.adoc'
-    $tagHistorySource=$structureSource+"`r`n`r`n== Appendix`r`n`r`n- Separate bullet`r`n- Another bullet"
-    [IO.File]::WriteAllText($tagHistoryPath,$tagHistorySource,$withBom)
-    Use-FilePicker $tagHistoryPath
-    Select-LiveLine $siblingLabel 'Sibling' -RenderedText -Raw '* Sibling'
-    Send-OwnedMenuKey '{HOME}*{END}X{ESC}'
-    $null=Wait-Until -Description 'Raw marker and body redraw in the nested position' -Condition {
-        $left=Get-ListEditorLeft $siblingLabel
-        $left -and $left -gt ($outerLeft+4) -and $null -eq (Read-ListEditor $siblingLabel)
-    }
-    Select-LiveLine $siblingLabel 'SiblingX' -RenderedText -Raw '** SiblingX'
-    Send-OwnedMenuKey '^z'
-    $null=Wait-Until -Description 'Undo body only retains nested position' -Condition {
-        (Read-ListEditor $siblingLabel) -ceq '** Sibling' -and (Get-ListEditorLeft $siblingLabel) -gt ($outerLeft+4)
-    }
-    Send-OwnedMenuKey '^z'
-    $null=Wait-Until -Description 'Undo marker returns outer position' -Condition {
-        (Read-ListEditor $siblingLabel) -ceq '* Sibling' -and (Get-ListEditorLeft $siblingLabel) -lt ($outerLeft+4)
-    }
-    Send-OwnedMenuKey '^y'
-    $null=Wait-Until -Description 'Redo marker restores nested position' -Condition {
-        (Read-ListEditor $siblingLabel) -ceq '** Sibling' -and (Get-ListEditorLeft $siblingLabel) -gt ($outerLeft+4)
-    }
-    Send-OwnedMenuKey '^y'
-    $null=Wait-Until -Description 'Redo body keeps nested position and closes raw editor' -Condition {
-        $left=Get-ListEditorLeft $siblingLabel
-        $left -and $left -gt ($outerLeft+4) -and $null -eq (Read-ListEditor $siblingLabel)
-    }
-    Select-LiveLine $siblingLabel 'SiblingX' -RenderedText -Raw '** SiblingX'
-    Send-OwnedMenuKey '{HOME}{DELETE}'
-    Select-LiveLine '項目本文 7 行目 1 番目' 'Last' -RenderedText -Raw '* Last'
-    $null=Wait-Until -Description 'Click transfers caret to Last while prior marker redraws' -Condition {
-        (Read-ListEditor '項目本文 7 行目 1 番目') -ceq '* Last' -and (Get-ListEditorLeft $siblingLabel) -lt ($outerLeft+4)
-    }
-    Send-OwnedMenuKey '{END}Y{ESC}'
-    Open-MenuCommand 'ファイル' '文書を保存'
-    $tagExpected=$tagHistorySource.Replace('* Sibling','* SiblingX').Replace('* Last','* LastY')
-    $null=Wait-Until -Description 'Raw history and caret transfer save exact bytes including unrelated list' -Condition {
-        [Convert]::ToBase64String([IO.File]::ReadAllBytes($tagHistoryPath)) -ceq
-        [Convert]::ToBase64String([byte[]]($withBom.GetPreamble()+$withBom.GetBytes($tagExpected)))
-    }
-    Use-FilePicker $tagHistoryPath
-    Select-LiveLine $siblingLabel 'SiblingX' -RenderedText -Raw '* SiblingX'
-    Select-LiveLine '項目本文 7 行目 1 番目' 'LastY' -RenderedText -Raw '* LastY'
-    Send-OwnedMenuKey '{ESC}'
-    Write-Host 'PASS: mixed tag/body history, caret transfer and unrelated-list exact save/reopen.'
+    . (Join-Path $PSScriptRoot "Verify-ListHistoryCases.ps1") -HistoryCase MixedTag
 
     # A structural remount must hand the following character edit back to the editor.
     $mixedPath=Join-Path $fixtures.FullName 'mixed-list-history.adoc'

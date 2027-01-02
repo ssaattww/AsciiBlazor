@@ -8,6 +8,96 @@ export async function assertCatalogAppearance(doc, color = "rgb(36, 84, 102)") {
     assert.equal(await doc.locator("h1").evaluate(el => getComputedStyle(el).color), color);
 }
 
+// Measure the text line boxes, not the caption element's specified width.
+export async function verifyTableCaptions({page,frame,evidence}) {
+    const original = page.viewportSize();
+    const captions = frame().locator("caption").filter({hasText:/^Table [12]\. (観測結果|結合セル)$/});
+    const measure = () => captions.evaluateAll(items => items.map(caption => {
+        const text = document.createRange();
+        text.selectNodeContents(caption);
+        return {
+            lines: new Set(Array.from(text.getClientRects(), rect => Math.round(rect.top))).size,
+            width: caption.getBoundingClientRect().width,
+            grid: caption.parentElement.tBodies[0].getBoundingClientRect().width,
+            right: caption.getBoundingClientRect().right,
+            viewport: document.documentElement.clientWidth,
+        };
+    }));
+    await captions.first().waitFor();
+    try {
+        const wide = await measure();
+        assert.deepEqual(wide.map(v=>v.lines),[1,1]);
+        await captions.first().scrollIntoViewIfNeeded();
+        await page.screenshot({path:join(evidence,"table-captions-wide.png")});
+        assert(wide.some(v=>v.width>v.grid+4),"A narrow grid must not expand to its caption width");
+        // Short catalog titles only need to wrap in a very small window.
+        await page.setViewportSize({width:104,height:original.height});
+        const narrow = await measure();
+        assert(narrow.every(v=>v.lines>1 && v.right<=v.viewport+1),JSON.stringify(narrow));
+        await page.screenshot({path:join(evidence,"table-captions-narrow.png")});
+        await page.setViewportSize({width:original.width-200,height:original.height});
+        const resized = await measure();
+        assert.deepEqual(resized.map(v=>[v.lines,v.grid]),wide.map(v=>[v.lines,v.grid]));
+    } finally { await page.setViewportSize(original); }
+}
+
+export async function verifyNestedTableCaptions({page,frame,action,pick,evidence,temp,browser}) {
+    const {writeFile}=await import("node:fs/promises");
+    const source='[cols="a,s"]\n|===\n|\n.表の説明\n!===\n!時刻 !気温\n\n!朝 !八度\n!===\n|確認\n|===';
+    const file=join(temp,"nested-table-caption.adoc");
+    await writeFile(file,"= 入れ子表\n\n"+source+"\n");
+    await pick("文書を開く",file);
+    async function verify(caption){
+        assert.equal(await caption.innerText(),"Table 1. 表の説明");
+        const layout=await caption.evaluate(el=>{
+            const table=el.parentElement,cell=table.closest("td"),neighbor=cell.nextElementSibling;
+            return {
+                captionWidth:el.getBoundingClientRect().width,
+                tableRight:table.getBoundingClientRect().right,
+                captionRight:el.getBoundingClientRect().right,
+                cellRight:cell.getBoundingClientRect().right,
+                neighborLeft:neighbor.getBoundingClientRect().left
+            };
+        });
+        assert(layout.captionWidth>24 && layout.tableRight<=layout.cellRight+1 &&
+            layout.captionRight<=layout.neighborLeft+1,JSON.stringify(layout));
+        return layout.captionWidth;
+    }
+    const caption=frame().locator("table table caption");
+    await caption.waitFor();
+    const width=await verify(caption);
+    await caption.scrollIntoViewIfNeeded();
+    await page.screenshot({path:join(evidence,"table-caption-nested.png")});
+    // Complex tables continue to use the original source editor.
+    await frame().getByText("確認",{exact:true}).click();
+    const raw=frame().locator("textarea:focus");
+    assert.equal((await raw.inputValue()).trim(),source);
+    await raw.press("Escape");
+    await caption.waitFor();
+    assert.equal(await verify(caption),width);
+
+    const [download]=await Promise.all([page.waitForEvent("download"),action("ファイル","HTML をダウンロード")]);
+    const html=join(evidence,"table-caption-nested.html");
+    await download.saveAs(html);
+    const offline=await browser.newContext({offline:true});
+    try {
+        const tab=await offline.newPage();
+        await tab.goto(pathToFileURL(html).href);
+        await verify(tab.locator("table table caption"));
+        await tab.screenshot({path:join(evidence,"table-caption-nested-export.png")});
+    } finally { await offline.close(); }
+    assert(!(await page.locator(".document-name").innerText()).endsWith("*"));
+    const dialogs=[];
+    const observe=dialog=>{dialogs.push(dialog.type());return dialog.dismiss();};
+    page.on("dialog",observe);
+    try {
+        await action("ファイル","文書を閉じる");
+        await page.getByRole("status").filter({hasText:"文書を閉じました"}).waitFor();
+    } finally { page.off("dialog",observe); }
+    assert.deepEqual(dialogs,[]);
+    console.log("PASS: nested table caption, surrounding cell sizing, localized source editing and HTML export");
+}
+
 export async function verifyAdmonitions({page,frame,action,evidence,browser}) {
     const kinds=["note","tip","important","warning","caution"];
     const mask=async(label)=>label.evaluate(el=>getComputedStyle(el,"::before").maskImage);
@@ -37,6 +127,12 @@ export async function verifyAdmonitions({page,frame,action,evidence,browser}) {
         const tab=await offline.newPage();
         await tab.goto(pathToFileURL(file).href);
         await assertCatalogAppearance(tab);
+        const exported = tab.locator("caption").filter({hasText:/^Table [12]\. (観測結果|結合セル)$/});
+        assert.deepEqual(await exported.allTextContents(),["Table 1. 観測結果","Table 2. 結合セル"]);
+        assert(await exported.evaluateAll(items=>items.every(caption=>{
+            const text=document.createRange();text.selectNodeContents(caption);
+            return new Set(Array.from(text.getClientRects(),rect=>Math.round(rect.top))).size===1;
+        })));
         for(const kind of kinds){
             const label=tab.locator("td.admonition-"+kind).first();
             assert(observed.has(await mask(label)));

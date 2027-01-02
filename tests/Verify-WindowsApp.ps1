@@ -1,4 +1,4 @@
-﻿param([Parameter(Mandatory)][string]$ExePath, [switch]$CheckGitHubCredential, [string]$ExportEvidencePath, [switch]$PluginUnavailable, [string[]]$StartupArguments, [string[]]$StartupExpected, [switch]$StartupEdit, [string]$StartupWorkingDirectory, [switch]$StartupFailure, [ValidateSet("missing","save","new","tail","pending-tail","reopen-new","reopen-saved","disabled")][string]$DrawioMode, [string]$DrawioEvidence)
+﻿param([Parameter(Mandatory)][string]$ExePath, [switch]$CheckGitHubCredential, [string]$ExportEvidencePath, [switch]$PluginUnavailable, [string[]]$StartupArguments, [string[]]$StartupExpected, [switch]$StartupEdit, [string]$StartupWorkingDirectory, [switch]$StartupFailure, [ValidateSet("missing","save","new","tail","pending-tail","reopen-new","reopen-saved","disabled")][string]$DrawioMode, [string]$DrawioEvidence, [ValidateSet("Structural","MixedTag")][string]$HistoryDiagnosticsCase)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
@@ -179,6 +179,13 @@ if ($StartupArguments) {
 }
 $start.EnvironmentVariables['WEBVIEW2_USER_DATA_FOLDER'] = $userData
 $start.EnvironmentVariables['WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS'] = '--force-renderer-accessibility'
+$historyTracePath=$null
+if ($ExportEvidencePath -and $env:GITHUB_ACTIONS -eq 'true' -and $env:RUNNER_ENVIRONMENT -eq 'github-hosted') {
+    $evidenceDir=[IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($ExportEvidencePath))
+    $null=[IO.Directory]::CreateDirectory($evidenceDir)
+    $historyTracePath=Join-Path $evidenceDir 'history-focus.jsonl'
+    $start.EnvironmentVariables['ASCIIBLAZOR_HISTORY_TRACE']=$historyTracePath
+}
 Write-Host 'Launching the extracted application with an isolated WebView profile.'
 $process = [Diagnostics.Process]::Start($start)
 Write-Host "Application process started: PID=$($process.Id)."
@@ -209,6 +216,10 @@ try {
     if (Find-VisibleName 'GitHub 認証設定') { throw 'GitHub settings must be inside the menu.' }
     if (Find-VisibleName '文書を開く') { throw 'File command must be inside the menu.' }
     Write-Host 'PASS: five menu headings are visible, commands are contained in the menus.'
+    if ($HistoryDiagnosticsCase) {
+        & (Join-Path $PSScriptRoot 'Verify-FilePicker.ps1') -AppHandle $AppHandle -ExportEvidencePath $ExportEvidencePath -HistoryDiagnosticsCase $HistoryDiagnosticsCase
+        return
+    }
     if ($DrawioMode) {
         . (Join-Path $PSScriptRoot "DrawioNativeSteps.ps1")
         Write-Host "PASS: native draw.io workflow ($DrawioMode)."
@@ -284,6 +295,12 @@ catch {
     throw
 }
 finally {
+    if ($historyTracePath) {
+        if (Test-Path -LiteralPath $historyTracePath) {
+            Write-Host 'History focus diagnostic (last 100 stages):'
+            Get-Content -LiteralPath $historyTracePath -Tail 100 | ForEach-Object { Write-Host $_ }
+        } else { Write-Host 'History focus diagnostic file was not created.' }
+    }
     $process.Refresh()
     if (-not $process.HasExited) {
         $null = $process.CloseMainWindow()

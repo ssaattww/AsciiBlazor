@@ -60,6 +60,12 @@ public partial class FilePreview
             await page.ApplyQuoteSettingsAsync(() => credentials.SetAsync("alpha", "fixture_active"));
             page.ClosePanel(); await page.EnterSyntaxAsync();
             Require(page.requiresExportWarning && page.visual?.Html == FixtureExcerpt);
+            // The host generates the recovery bootstrap before adding its appearance regions.
+            js.ExpectRecovery = true;
+            js.VisualHtml = "<!doctype html><html><head></head><body><script>boot(true)</script></body></html>";
+            var restored = await page.RenderAsync(file, doc, visualEditing:true, syntax:true, recoveringHistory:true);
+            Require(restored.Visual!.Html.Contains("boot(true)</script><template data-ascii-appearance=\"footer-start\""));
+            js.ExpectRecovery = false; js.VisualHtml = null;
             page.controller = js; // simulate the mounted read/close bridge, with no edits
             await page.OpenQuoteSettingsAsync();
             Require(page.visual is null && page.preview is null && page.editing && page.buffer!.Current == doc);
@@ -149,6 +155,8 @@ public partial class FilePreview
     private sealed class FixtureJs : IJSRuntime, IJSObjectReference
     {
         private string html = "";
+        internal bool ExpectRecovery;
+        internal string? VisualHtml;
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
         public ValueTask<T> InvokeAsync<T>(string method, object?[]? args) => InvokeAsync<T>(method, default, args);
         public ValueTask<T> InvokeAsync<T>(string method, CancellationToken ct, object?[]? args)
@@ -157,7 +165,7 @@ public partial class FilePreview
             {
                 // This fixture constructs the component outside Razor DI. It now
                 // also verifies the actual initial HTML-generation arguments.
-                Require(args is [bool syntax, _, IReadOnlyList<InsertionElement> elements] &&
+                Require(args is [bool syntax, _, IReadOnlyList<InsertionElement> elements, bool recovering] && recovering == ExpectRecovery &&
                     elements.Select(e => e.Key).SequenceEqual(syntax ? new[] { "table", "image", "heading", "ulist", "olist", "code", "quote" } : Array.Empty<string>()));
             }
             object? value = method switch
@@ -169,7 +177,7 @@ public partial class FilePreview
                 "metadataNodes" => Array.Empty<ElementMetadata.Node>(),
                 "diagramInputs" => Array.Empty<DiagramRendering.Input>(),
                 "render" => html = ((List<string>)args![1]!)[0],
-                "editable" => new VisualDocument(html, [], null, null),
+                "editable" => new VisualDocument(VisualHtml ?? html, [], null, null),
                 "read" => Array.Empty<VisualTextEdit>(),
                 "close" or "resume" => null,
                 _ => throw new InvalidOperationException("Unknown fixture JS call: " + method)

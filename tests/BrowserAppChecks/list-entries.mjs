@@ -3,6 +3,16 @@ import {readFile,writeFile} from "node:fs/promises";
 import {join} from "node:path";
 
 export async function verifyListEntries({page,frame,action,pick,evidence,temp,catalog,section=null}){
+    const holdFrame=()=>page.evaluateHandle(()=>{
+        const gate={release:null};
+        window.addEventListener("message",function hold(event){
+            if(event.data!=="ascii-visual-ready" || event.source!==document.querySelector("iframe")?.contentWindow)return;
+            window.removeEventListener("message",hold,true);event.stopImmediatePropagation();
+            gate.release=()=>window.dispatchEvent(new MessageEvent("message",{source:event.source,data:event.data,origin:event.origin}));
+        },true);
+        return gate;
+    });
+
     const source=await readFile(join(catalog,"element-catalog.adoc"),"utf8");
     const lists=source.slice(source.indexOf("== リストと継続"),source.indexOf("== 表と図")).trimEnd();
     const cases=[
@@ -18,7 +28,7 @@ export async function verifyListEntries({page,frame,action,pick,evidence,temp,ca
         // Match the actual catalog, including the parent of the nested entry and the Q&A-owned continuation.
         const [definitions,qanda,tail]=lists.slice(lists.indexOf("温度::")).split(/\n\n/);
         const related=id==="delimiter"?definitions.split("\n")[0]:["nested","outdent","definition"].includes(id)?definitions:qanda+"\n\n"+tail;
-        const document="\uFEFF= 観測記録\r\n\r\n"+related.replaceAll("\n","\r\n")+"\r\n";
+        const document="\uFEFF= 観測記録\r\n\r\n"+related.replaceAll("\n","\r\n")+(id==="delimiter"?"\n":"\r\n");
         const original=join(temp,"list-entry-"+id+".adoc");
         await writeFile(original,document);
         await pick("文書を開く",original);
@@ -58,11 +68,24 @@ export async function verifyListEntries({page,frame,action,pick,evidence,temp,ca
             await shown.last().click();await editor.waitFor();assert.equal(await editor.inputValue(),line);
             await editor.press("Escape");await editor.waitFor({state:"hidden"});
         }
+        const downloadName="編集した文書のコピーをダウンロード";
+        // Hold the new frame's handshake, not its contents. :: and ;; look identical.
+        const gate=id==="delimiter"?await holdFrame():null;
         await page.keyboard.press("Control+y");
-        await shown.last().waitFor();
-        // Redo can render identical words. Saving immediately must wait for the new
-        // frame; the downloaded bytes and reopening below prove the actual delimiter.
-        const [dl]=await Promise.all([page.waitForEvent("download"),action("ファイル","編集した文書のコピーをダウンロード")]);
+        const save=async()=>{
+            if(!gate){await shown.last().waitFor();return action("ファイル",downloadName);}
+            await page.waitForFunction(g=>g.release!==null,gate);
+            const file=page.getByRole("button",{name:"ファイル",exact:true});
+            await file.click();
+            await gate.evaluate(g=>g.release());await gate.dispose();
+            // Keyboard navigation must stay in the open menu even as the new frame connects.
+            await frame().locator('[data-entry-part="2"]').waitFor();
+            assert.equal(await file.getAttribute("aria-expanded"),"true");
+            await page.keyboard.press("Tab");
+            assert.equal(await page.locator(":focus").textContent(),"文書を開く");
+            await page.getByRole("button",{name:downloadName,exact:true}).click();
+        };
+        const [dl]=await Promise.all([page.waitForEvent("download"),save()]);
         const path=join(temp,id+"-saved.adoc");await dl.saveAs(path);
         const crlf=s=>s.replaceAll("\n","\r\n");
         assert.equal(await readFile(path,"utf8"),document.replace(crlf(line),crlf(updated)));
@@ -97,9 +120,21 @@ export async function verifyListEntries({page,frame,action,pick,evidence,temp,ca
         await frame().getByText(/❏ 済/).last().waitFor();
         await frame().getByText("温度",{exact:true}).last().click();
         const row=page.locator("textarea.element-metadata-editor:focus");
-        await row.fill("温度;; 摂氏");await row.press("Escape");
-        await row.waitFor({state:"hidden"});await frame().getByText("摂氏",{exact:true}).last().waitFor();
+        await row.fill("温度;; 摂氏");
+        await Promise.all([
+            page.waitForEvent("framenavigated",f=>f.parentFrame()===page.mainFrame() && f.url()==="about:srcdoc"),
+            row.press("Escape")
+        ]);
+        await row.waitFor({state:"hidden"});await frame().locator('[data-entry-part="2"]').waitFor();
+        const gate=await holdFrame();
         await page.keyboard.press("Control+z");
+        await page.waitForFunction(g=>g.release!==null,gate);
+        const block=frame().getByText(/✓ 済/).last(),box=await block.boundingBox();
+        // Actual pointer and keyboard input while the sandboxed document waits for its snapshot.
+        await page.mouse.click(box.x+box.width/2,box.y+box.height/2);
+        await page.keyboard.press("End");await page.keyboard.insertText("ALPHA");
+        assert.equal(await frame().locator("textarea").count(),0);
+        await gate.evaluate(g=>g.release());await gate.dispose();
         await local.waitFor();assert.equal(await local.inputValue(),"* [ ] 済");
         await local.press("Control+z");
         assert.equal(await local.inputValue(),"* [x] 済");
@@ -107,11 +142,16 @@ export async function verifyListEntries({page,frame,action,pick,evidence,temp,ca
         await local.press("Control+y");
         await frame().getByText("摂氏",{exact:true}).last().click();
         await row.waitFor();assert.equal(await row.inputValue(),"温度;; 摂氏");
-        await row.press("Escape");
+        await row.press("Escape");await row.waitFor({state:"hidden"});
+        await frame().getByText(/❏ 済/).last().click();await local.press("End");
+        await page.keyboard.insertText("X");await local.press("Escape");
         const [dl]=await Promise.all([page.waitForEvent("download"),action("ファイル","編集した文書のコピーをダウンロード")]);
         const saved=join(temp,"list-entry-mixed-saved.adoc");await dl.saveAs(saved);
-        assert.equal(await readFile(saved,"utf8"),"= 観測\n\n* [ ] 済\n** 子\n\n温度;; 摂氏\n");
+        assert.equal(await readFile(saved,"utf8"),"= 観測\n\n* [ ] 済X\n** 子\n\n温度;; 摂氏\n");
         await page.getByRole("button",{name:"コピーを取得できたことを確認",exact:true}).click();
+        await action("ファイル","文書を閉じる");
+        await pick("文書を開く",saved);
+        await frame().getByText(/❏ 済X/).last().waitFor();
         await action("ファイル","文書を閉じる");
     }
 }

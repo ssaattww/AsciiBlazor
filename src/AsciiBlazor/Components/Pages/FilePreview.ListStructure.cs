@@ -147,10 +147,13 @@ public partial class FilePreview
                 busy = true;
                 if (buffer.Current != (reverse ? step.Before : step.After)) return;
                 var focus = reverse ? step.AfterFocus : step.BeforeFocus;
+                var restoredRedo = reverse ? step.AfterRedo : null;
+                var restoredBeforeFrame = reverse ? null : step.BeforeFrame;
                 await RemountListAsync(reverse ? step.After : step.BeforeFrameSource,
-                    step.IsMetadata ? focus : focus with { ViewportY = viewportY });
-                pendingTextRedo = reverse ? step.AfterRedo : null;
-                pendingBeforeFrame = reverse ? null : step.BeforeFrame;
+                    step.IsMetadata ? focus : focus with { ViewportY = viewportY },
+                    recoveringHistory: restoredRedo.HasValue || restoredBeforeFrame.HasValue);
+                pendingTextRedo = restoredRedo;
+                pendingBeforeFrame = restoredBeforeFrame;
                 if (!reverse) buffer.AcceptVisual(step.Before);
                 from.Pop();
                 to.Push(step with { AfterRedo = reverse ? null : textRedo });
@@ -164,7 +167,8 @@ public partial class FilePreview
                 {
                     EndVisualRemount();
                     await ResumeVisualAsync();
-                    await visualFrame.FocusAsync(preventScroll: true);
+                    if (controller is not null)
+                        await controller.InvokeVoidAsync("returnKeyboard", visualKeyboardTarget);
                     await CompleteVisualCommandsAsync();
                 }
                 StateHasChanged();
@@ -185,9 +189,9 @@ public partial class FilePreview
         listRedo.Clear();
     }
 
-    private async Task RemountListAsync(string source, ListFocus focus, Action<VisualDocument>? verify = null)
+    private async Task RemountListAsync(string source, ListFocus focus, Action<VisualDocument>? verify = null, bool recoveringHistory = false)
     {
-        var rendered = await RenderAsync(path, source, visualEditing: true, syntax: true);
+        var rendered = await RenderAsync(path, source, visualEditing: true, syntax: true, recoveringHistory: recoveringHistory);
         verify?.Invoke(rendered.Visual!);
         await LeaveVisualAsync(preserveListHistory: true);
         buffer!.AcceptVisual(source);

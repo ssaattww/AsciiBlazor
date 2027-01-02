@@ -73,7 +73,8 @@ public partial class FilePreview
         visualRemountFromSession = visualSession;
         visualKeyboardHandoff = keyboardHandoff;
         visualMetadataHistory = keyboardHandoff && metadataHistory;
-        if (keyboardHandoff) await visualKeyboardTarget.FocusAsync(preventScroll: true);
+        if (keyboardHandoff && controller is not null)
+            await controller.InvokeVoidAsync("holdKeyboard", visualKeyboardTarget);
     }
 
     private void EndVisualRemount()

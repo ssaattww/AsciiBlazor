@@ -5,7 +5,7 @@ import { verifyQuoteColor, verifyQuoteLimit } from "./quote-color.mjs";
 import { verifyInsertions, verifyDelayedInsertions } from "./insertions.mjs";
 import { verifyQuoteRanges } from "./quote-ranges.mjs";
 import { verifyDrawioShare } from "./drawio-share.mjs";
-import { assertCatalogAppearance, verifyAdmonitions, verifyDocinfo } from "./appearance.mjs";
+import { assertCatalogAppearance, verifyAdmonitions, verifyDocinfo, verifyTableCaptions, verifyNestedTableCaptions } from "./appearance.mjs";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { readFile, writeFile, mkdir, mkdtemp, cp, rm } from "node:fs/promises";
@@ -107,7 +107,9 @@ try {
         assert.equal(await input.inputValue(),raw);await input.press("Escape");await input.waitFor({state:"hidden"});
     }
 
+    await verifyTableCaptions({page,frame,evidence});
     await verifyAdmonitions({page, frame, action, evidence, browser});
+    await verifyNestedTableCaptions({page,frame,action,pick,evidence,temp,browser});
     // Re-select the copied folder so the browser reads the newly saved sidecar.
     const sheet = join(selected,"docinfo.html");
     await writeFile(sheet,(await readFile(sheet,"utf8")).replace("#245466","#8b4513"));
