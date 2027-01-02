@@ -139,18 +139,23 @@ function Click-VisibleButton {
     Write-Host "Clicked owned native button at $($point.X),$($point.Y)."
 }
 
-function Send-OwnedMenuKey([string]$Key) {
+function Send-OwnedMenuKey([string]$Key, [IntPtr]$ExpectedFocus = [IntPtr]::Zero) {
     $focus = [AppSmokeInput]::ForegroundFocus()
-    if ($focus -eq [IntPtr]::Zero -or [AppSmokeInput]::GetForegroundWindow() -ne $AppHandle) {
-        throw "No keyboard focus inside the foreground test app (key=$Key)."
+    $firstForeground = [AppSmokeInput]::GetForegroundWindow()
+    if ($focus -eq [IntPtr]::Zero -or $firstForeground -ne $AppHandle -or
+        ($ExpectedFocus -ne [IntPtr]::Zero -and $focus -ne $ExpectedFocus)) {
+        throw "No keyboard focus inside the foreground test app (key=$Key app=$AppHandle fg=$firstForeground focus=$focus expected=$ExpectedFocus)."
     }
     [uint32]$owner = 0
     $null = [AppSmokeInput]::GetWindowThreadProcessId($focus, [ref]$owner)
     $owned = @($process.Id) + @(Get-CimInstance Win32_Process -Filter "Name = 'msedgewebview2.exe'" |
         Where-Object { $_.CommandLine -like "*$userData*" } | ForEach-Object { $_.ProcessId })
-    if ($owner -notin $owned -or ($focus -ne $AppHandle -and -not [AppSmokeInput]::IsChild($AppHandle, $focus)) -or
-        [AppSmokeInput]::GetForegroundWindow() -ne $AppHandle -or [AppSmokeInput]::ForegroundFocus() -ne $focus) {
-        throw "Keyboard target is outside the owned test window (key=$Key hwnd=$focus pid=$owner)."
+    $isChild = [AppSmokeInput]::IsChild($AppHandle, $focus)
+    $lastForeground = [AppSmokeInput]::GetForegroundWindow()
+    $lastFocus = [AppSmokeInput]::ForegroundFocus()
+    if ($owner -notin $owned -or ($focus -ne $AppHandle -and -not $isChild) -or
+        $lastForeground -ne $AppHandle -or $lastFocus -ne $focus) {
+        throw "Keyboard target is outside the owned test window (key=$Key app=$AppHandle fg=$firstForeground->$lastForeground focus=$focus->$lastFocus pid=$owner owned=$($owner -in $owned) isChild=$isChild)."
     }
     [System.Windows.Forms.SendKeys]::SendWait($Key)
 }
