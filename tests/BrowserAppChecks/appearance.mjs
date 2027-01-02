@@ -1,3 +1,4 @@
+import {onlyTableSource} from "./click-owners.mjs";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -65,8 +66,7 @@ export async function verifyNestedTableCaptions({page,frame,action,pick,evidence
     // Complex tables continue to use the original source editor.
     for(const label of ["確認","八度"]){
         await frame().getByText(label,{exact:true}).click();
-        const raw=page.getByRole("textbox",{name:"属性を含む要素の AsciiDoc 構文",exact:true});
-        await raw.waitFor();assert.equal(await raw.inputValue(),source);
+        const raw=await onlyTableSource(page,frame,source);
         await raw.press("Escape");await raw.waitFor({state:"hidden"});
     }
     await caption.waitFor();

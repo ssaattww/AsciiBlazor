@@ -2,25 +2,38 @@ import assert from "node:assert/strict";
 import {readFile,writeFile} from "node:fs/promises";
 import {join} from "node:path";
 
+// Tables from the parser and newly mapped table slots use two inline hosts.
+export async function onlyTableSource(page,frame,expected){
+    const candidates=[page.getByRole("textbox",{name:"属性を含む要素の AsciiDoc 構文",exact:true}),
+        frame().getByRole("textbox",{name:"要素の AsciiDoc 構文",exact:true})];
+    const input=await Promise.any(candidates.map(async field=>{await field.waitFor();return field;}));
+    assert.equal((await Promise.all(candidates.map(field=>field.isVisible()))).filter(Boolean).length,1,
+        "One inline source editor should own the clicked table");
+    assert.equal(await input.inputValue(),expected);
+    return input;
+}
+
 // Use the catalog that a person opens, not a duplicate of its source in the test.
 export async function verifyCatalogClicks({page,frame,evidence,catalog}){
     const source=await readFile(join(catalog,"element-catalog.adoc"),"utf8");
     const blocks=source.replaceAll("\r\n","\n").split(/\n\n/);
-    for(const [tag,display] of [
+    for(const [tag,display,table] of [
         ["NOTE: 観測前",frame().getByText("観測前に零点を確認します。",{exact:true})],
         ["TIP: 視点",frame().getByText("視点を固定すると読み取りやすくなります。",{exact:true})],
         [" インデントによる",frame().getByText("インデントによるリテラル段落",{exact:true})],
         [".ローカル引用（",frame().getByText(/public record Reading/).first()],
         [".観測窓\n",frame().locator("img[alt='四角い観測窓']").first()],
-        [".観測結果\n",frame().getByText("八度",{exact:true}).first()],
-        [".結合セル\n",frame().getByText("両方の列",{exact:true})],
-        ["[format=csv,options=header]",frame().getByText("良好",{exact:true})]
+        [".観測結果\n",frame().getByText("八度",{exact:true}).first(),true],
+        [".結合セル\n",frame().getByText("両方の列",{exact:true}),true],
+        ["[format=csv,options=header]",frame().getByText("良好",{exact:true}),true]
     ]){
         const matches=blocks.filter(b=>b.startsWith(tag));assert.equal(matches.length,1,tag);
         await display.click({position:{x:10,y:10}});
-        const input=page.getByRole("textbox",{name:"属性を含む要素の AsciiDoc 構文",exact:true});
+        const input=table?await onlyTableSource(page,frame,matches[0]):
+            page.getByRole("textbox",{name:"属性を含む要素の AsciiDoc 構文",exact:true});
         await input.waitFor();assert.equal(await input.inputValue(),matches[0],tag);
         await input.press("Escape");await input.waitFor({state:"hidden"});
+        console.log("PASS catalog click:",tag.trim().split("\n")[0]);
     }
     const cell=frame().getByRole("cell",{name:"八度",exact:true}).first();
     await cell.hover();
