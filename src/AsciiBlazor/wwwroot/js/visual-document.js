@@ -577,7 +577,7 @@ function frameEditor(replaceAppearance) {
     parent.postMessage('ascii-visual-ready', '*');
 }
 
-export function editableDocument(sourceTree, baseCss, policy, mapping, syntax = false, owners = [], insertions = []) {
+export function editableDocument(sourceTree, baseCss, policy, mapping, syntax = false, owners = [], insertions = [], recoveringHistory = false) {
     const {clean, slots} = mapping.decorate(sourceTree,owners);
     const nonce = crypto.randomUUID().replaceAll('-', '');
     const html = '<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="' +
@@ -587,12 +587,15 @@ export function editableDocument(sourceTree, baseCss, policy, mapping, syntax = 
         ':is(td,th):has(>.table-value-action){position:relative}.table-value-action{position:absolute;inset-inline-end:4px;inset-block-start:4px;opacity:0;pointer-events:none;padding:0 .15em;border:1px solid ButtonText;border-radius:.2em;background:ButtonFace;color:ButtonText;cursor:pointer;font:menu}:is(td,th):is(:hover,:focus-within)>.table-value-action{opacity:1;pointer-events:auto}.table-value-action::before{content:"✎"}' +
         '.live-block.editable-table{padding:12px}.live-block td,.live-block th{height:1.5em;min-width:1.5em}.table-boundary{position:absolute;z-index:4;transform:translate(-50%,-50%);padding:0;width:1.35rem;height:1.35rem;border:1px solid ButtonText;border-radius:50%;font:menu;background:ButtonFace;color:ButtonText;line-height:1}.table-cell-menu{position:absolute;z-index:5;display:grid;padding:.22rem;background:Canvas;border:1px solid GrayText}.table-cell-menu button{text-align:start}.live-block [data-span-selection]{background:color-mix(in srgb, Highlight 18%, Canvas);outline:2px solid Highlight;outline-offset:-2px}.live-block [data-table-selected]{outline:2px solid Highlight;outline-offset:-2px}.live-block td:focus-visible,.live-block th:focus-visible{outline:2px solid Highlight}' +
         '.live-block:has(>.code-mirror){display:block}.code-mirror{position:absolute;inset:0;box-sizing:border-box;pointer-events:none;user-select:none;white-space:pre-wrap;overflow-wrap:break-word;overflow:hidden;padding:0;border:0;background:transparent}.live-input.colored-input{position:relative;color:transparent;caret-color:#233347}.live-input.colored-input::selection{color:HighlightText;background:Highlight}@media(forced-colors:active){.code-mirror{display:none}.live-input.colored-input{color:CanvasText;caret-color:CanvasText}}' +
-        '[contenteditable]:focus{outline:2px solid #467ab2;outline-offset:2px}</style></head><body>' + clean.innerHTML +
-        '<script nonce="' + nonce + '">(' + (syntax ? syntaxFrame : frameEditor).toString() + ')(' + (syntax ? JSON.stringify({...mapping.structure, insertions}).replaceAll('<','\\u003c')+','+tableGrid.toString()+','+tableSignature.toString()+',' : '') + replaceAppearance.toString() + ')</' + 'script></body></html>';
+        'body[aria-busy=true]::before{content:"履歴を復元中…";position:fixed;inset:0;z-index:10;display:grid;place-items:center;background:Canvas;color:CanvasText;cursor:progress}[contenteditable]:focus{outline:2px solid #467ab2;outline-offset:2px}</style></head><body>' + clean.innerHTML +
+        '<script nonce="' + nonce + '">(' + (syntax ? syntaxFrame : frameEditor).toString() + ')(' + (syntax ? JSON.stringify({...mapping.structure, insertions}).replaceAll('<','\\u003c')+','+tableGrid.toString()+','+tableSignature.toString()+',' : '') + replaceAppearance.toString() + ',' + (recoveringHistory === true) + ')</' + 'script></body></html>';
     return { html, slots, listOwnership:syntax?mapping.listOwnership():[], headerLine: mapping.structure.headerLine, bodyStartLine: mapping.structure.bodyStartLine };
 }
 
 const mounts = new WeakMap();
+const keyboardHandoffs = new WeakMap();
+const historyTraceBatch = [];
+let historyTraceTimer;
 export function initializeSourceEditor(editor,offset){
     let composing=false;
     editor.addEventListener('compositionstart',()=>{composing=true;});
@@ -604,14 +607,47 @@ export function initializeSourceEditor(editor,offset){
     if(offset!==null)editor.setSelectionRange(offset,offset);
 }
 
-export function mountVisual(frame, html, dotnet, generation, figures = false, listEntries = []) {
+export function mountVisual(frame, html, dotnet, generation, figures = false, listEntries = [], restorePending = false, traceHistory = false) {
     const existing = mounts.get(frame);
     if (existing?.generation === generation) return existing.controller;
     existing?.controller.close();
     const { port1, port2 } = new MessageChannel();
-    let latestQuoteRevision=0,latestDiagramRevision=0,latestBoundary=0;
+    const flushTrace = ()=>{
+        clearTimeout(historyTraceTimer); historyTraceTimer=undefined;
+        if(historyTraceBatch.length)dotnet.invokeMethodAsync('HistoryFocusDiagnostic',historyTraceBatch.splice(0)).catch(()=>{});
+    };
+    const trace = (stage, details={})=>{
+        if(!traceHistory)return;
+        const active=document.activeElement;
+        historyTraceBatch.push({session:generation,stage,state:{
+            time:performance.timeOrigin+performance.now(), active:active?.tagName,
+            frameActive:active===frame, hasFocus:document.hasFocus(),
+            lease:keyboardHandoffs.has(frame), leaseGeneration:keyboardHandoffs.get(frame)?.generation??null, ...details
+        }});
+        if(historyTraceBatch.length>256)historyTraceBatch.shift();
+        // Do not add interop traffic in the focus handoff itself.
+        if(stage==='child-restored')flushTrace();
+        else if(historyTraceTimer===undefined)historyTraceTimer=setTimeout(flushTrace,1500);
+    };
+    let latestQuoteRevision=0,latestDiagramRevision=0,latestBoundary=0, pendingFocus;
     const ready = new Promise((resolve) => {
         port1.onmessage = e => {
+            if(e.data?.type==='history-focus-trace'){trace('child-restored',e.data.state);return;}
+            if(e.data?.type==='history-focus-ready'&&pendingFocus){
+                const request=pendingFocus;
+                trace('restore-ready',{child:e.data.state});
+                const handoff=keyboardHandoffs.get(frame);
+                request.handoff=handoff;
+                if(handoff)handoff.onCancel=()=>port1.postMessage({type:'history-focus-activate',keepFocus:false});
+                const keepFocus=returnKeyboard(request.owner,true);
+                port1.postMessage({type:'history-focus-activate',keepFocus});
+                recoverySent?.(); request.resolve();
+                return;
+            }
+            if(e.data?.type==='history-focus-complete'&&pendingFocus){
+                if(keyboardHandoffs.get(frame)===pendingFocus.handoff)cancelKeyboardHandoff();
+                pendingFocus=null;return;
+            }
             if (e.data?.type === 'edit-figure' && e.ports[0]) {
                 const reply=e.ports[0];
                 if (!figures) { reply.postMessage(null);reply.close();return; }
@@ -741,6 +777,7 @@ export function mountVisual(frame, html, dotnet, generation, figures = false, li
                 return;
             }
             if(e.data?.type==='list-history'){
+                trace('history-request',{reverse:e.data.reverse,child:e.data.diagnostic});
                 dotnet.invokeMethodAsync('LiveListHistory',generation,e.data.reverse===true,e.data.redo??null,e.data.branchChanged===true,e.data.viewportY)
                     .then(ok=>{if(ok!==true)port1.postMessage('resume');}).catch(()=>port1.postMessage('resume'));
                 return;
@@ -753,22 +790,75 @@ export function mountVisual(frame, html, dotnet, generation, figures = false, li
     function connect(e) {
         if (e.source !== frame.contentWindow || e.data !== 'ascii-visual-ready') return;
         window.removeEventListener('message', connect);
-        frame.contentWindow.postMessage({type:'ascii-visual-connect',figures,listEntries}, '*', [port2]);
+        frame.contentWindow.postMessage({type:'ascii-visual-connect',figures,listEntries,traceHistory}, '*', [port2]);
     }
     window.addEventListener('message', connect);
     frame.srcdoc = html;
+    let recoverySent;
+    const recoveryReady = restorePending ? new Promise(resolve=>recoverySent=resolve) : Promise.resolve();
+    function cancelKeyboardHandoff() {
+        const handoff = keyboardHandoffs.get(frame);
+        handoff?.cancel();
+        return handoff;
+    }
+    function returnKeyboard(owner, retain=false) {
+        trace("return-before",{ownerActive:document.activeElement===owner});
+        const handoff = retain ? keyboardHandoffs.get(frame) : cancelKeyboardHandoff();
+        if (!document.hasFocus() || retain && handoff?.owner!==owner) {trace("return-after",{keepFocus:false});return false;}
+        const active = document.activeElement;
+        // Native accessibility/iframe replacement can release DOM focus to BODY
+        // without a user leaving the editor. Only a retained handoff may recover it.
+        if (active === owner || active === document.body && handoff?.owner === owner)
+            frame.focus({preventScroll:true});
+        const keepFocus=document.activeElement===frame;trace("return-after",{keepFocus});
+        return keepFocus;
+    }
     const controller = {
+        holdKeyboard(owner) {
+            trace("hold-before",{ownerActive:document.activeElement===owner});
+            cancelKeyboardHandoff();
+            const active = document.activeElement;
+            if (!document.hasFocus() || !(active === frame || active === owner ||
+                owner.contains(active) && active.matches('textarea.element-metadata-editor'))) {trace('hold-rejected');return;}
+            const abort = new AbortController();
+            const handoff = {owner,generation,cancel(reason="release"){
+                trace("lease-cancel",{reason});abort.abort(); keyboardHandoffs.delete(frame);
+                if(reason!=="release")handoff.onCancel?.();
+            }};
+            const cancel=reason=>handoff.cancel(reason);
+            keyboardHandoffs.set(frame,handoff);
+            const options = {capture:true,signal:abort.signal};
+            document.addEventListener('pointerdown', e=>{if(e.target!==frame)cancel('pointerdown');}, options);
+            document.addEventListener('focusin', e=>{
+                if(e.target!==owner&&e.target!==frame&&e.target!==document.body)cancel('focusin');
+            }, options);
+            document.addEventListener('keydown', e=>{if(e.key==='Tab')cancel('Tab');}, options);
+            owner.focus({preventScroll:true});
+            trace("hold-after",{ownerActive:document.activeElement===owner});
+        },
+        returnKeyboard,
         read() {
             return new Promise((resolve, reject) => {
                 const query = new MessageChannel();
                 let expired = false;
                 const timer = setTimeout(() => { expired = true; query.port1.close(); port1.postMessage('resume'); reject(Error('visual frame unavailable')); }, 5000);
                 query.port1.onmessage = e => { clearTimeout(timer); query.port1.close(); resolve(e.data); };
-                ready.then(() => { if (!expired) port1.postMessage(null, [query.port2]); });
+                Promise.all([ready,recoveryReady]).then(() => { if (!expired) port1.postMessage(null, [query.port2]); });
             });
         },
-        insertElement(kind) { return ready.then(()=>port1.postMessage({type:'insert-element',kind})); },
-        focusListItem(focus,redo=null,beforeFrame=null) { return ready.then(()=>port1.postMessage({type:'focus-list-item',focus,redo,beforeFrame})); },
+        insertElement(kind) { return Promise.all([ready,recoveryReady]).then(()=>port1.postMessage({type:'insert-element',kind})); },
+        focusListItem(focus,redo=null,beforeFrame=null,keyboardOwner=null) {
+            return ready.then(()=>{
+                trace('restore-send',{guardFocus:!!keyboardOwner,beforeFrame:!!beforeFrame,redoCount:redo?.length??null,line:focus.line,part:focus.part,displayOnly:!!focus.displayOnly});
+                const request={type:'focus-list-item',focus,redo,beforeFrame,guardFocus:!!keyboardOwner};
+                if(keyboardOwner){
+                    // Hydrate the replacement while the article still owns the keyboard.
+                    // Focusing an inert frame can report parent focus before its child is focusable.
+                    return new Promise(resolve=>{pendingFocus={owner:keyboardOwner,resolve};port1.postMessage(request);});
+                }
+                port1.postMessage(request);recoverySent?.();
+            });
+        },
         applyAppearance(layout) {
             return new Promise((resolve, reject) => {
                 const query=new MessageChannel();
@@ -781,7 +871,10 @@ export function mountVisual(frame, html, dotnet, generation, figures = false, li
         resume() { port1.postMessage('resume'); },
         metadataSpace(height,line,token,focus,part=null) { return ready.then(()=>port1.postMessage({type:'metadata-space',height,line,token,focus,part})); },
         metadataScroll(scroll) { return ready.then(()=>port1.postMessage({type:'metadata-scroll',scroll})); },
-        close() {
+        close(preserveKeyboard = false) {
+            trace("close",{preserveKeyboard});
+            if (!preserveKeyboard) cancelKeyboardHandoff();
+            pendingFocus?.resolve();pendingFocus=null;
             window.removeEventListener('message', connect);
             port1.close();
             if (mounts.get(frame)?.controller === controller) mounts.delete(frame);

@@ -17,6 +17,22 @@ public partial class FilePreview : IAsyncDisposable
     private IJSObjectReference? controller;
     private DotNetObjectReference<FilePreview>? receiver;
 
+    // Temporary diagnostic for the isolated Windows CI runner, not user documents.
+    private static readonly string? HistoryTracePath = !OperatingSystem.IsBrowser() &&
+        Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true" &&
+        Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT") == "github-hosted"
+        ? Environment.GetEnvironmentVariable("ASCIIBLAZOR_HISTORY_TRACE") : null;
+    private static readonly object HistoryTraceLock = new();
+
+    /// <summary>隔離CIで履歴フォーカスの診断情報を記録します。</summary>
+    [JSInvokable]
+    public void HistoryFocusDiagnostic(JsonElement records)
+    {
+        if (HistoryTracePath is null || records.ValueKind != JsonValueKind.Array) return;
+        lock (HistoryTraceLock)
+            File.AppendAllLines(HistoryTracePath, records.EnumerateArray().Select(record => record.GetRawText()));
+    }
+
     private IReadOnlyList<InsertionElement> InsertableElements => InsertionCatalog.Available(FigureEditor is not null);
 
     private async Task InsertElementAsync(string kind)
@@ -177,7 +193,7 @@ public partial class FilePreview : IAsyncDisposable
             await using var module = await JS.InvokeAsync<IJSObjectReference>("import", "./js/visual-document.js");
             if (session != visualSession) return;
             receiver ??= DotNetObjectReference.Create(this);
-            var mounted = await module.InvokeAsync<IJSObjectReference>("mountVisual", visualFrame, current.Html, receiver, session, FigureEditor is not null, current.ListEntries);
+            var mounted = await module.InvokeAsync<IJSObjectReference>("mountVisual", visualFrame, current.Html, receiver, session, FigureEditor is not null, current.ListEntries, pendingBeforeFrame.HasValue || pendingTextRedo.HasValue, HistoryTracePath is not null);
             if (session == visualSession)
             {
                 controller = mounted;
@@ -193,12 +209,11 @@ public partial class FilePreview : IAsyncDisposable
                     pendingTextRedo = null;
                     var beforeFrame = pendingBeforeFrame;
                     pendingBeforeFrame = null;
-                    // Finish the space release after the new frame is connected,
-                    // then transfer focus before asking it to restore the selected element.
+                    ElementReference? keyboardOwner = visualKeyboardHandoff ? visualKeyboardTarget : null;
                     if (visualKeyboardHandoff)
                         await mounted.InvokeVoidAsync("metadataSpace", 0, focus.Line, metadataToken, false);
-                    await visualFrame.FocusAsync(preventScroll: true);
-                    await mounted.InvokeVoidAsync("focusListItem", focus, redo, beforeFrame);
+                    if (!visualKeyboardHandoff) await visualFrame.FocusAsync(preventScroll: true);
+                    await mounted.InvokeVoidAsync("focusListItem", focus, redo, beforeFrame, keyboardOwner);
                 }
                 if(pendingMetadataScroll is int scroll){pendingMetadataScroll=null;await mounted.InvokeVoidAsync("metadataScroll",scroll);}
                 if (visualRemountPending && session == visualSession && session != visualRemountFromSession)
@@ -348,7 +363,7 @@ public partial class FilePreview : IAsyncDisposable
         {
             var previous = controller;
             controller = null;
-            await previous.InvokeVoidAsync("close");
+            await previous.InvokeVoidAsync("close", preserveListHistory && visualKeyboardHandoff);
             await previous.DisposeAsync();
         }
     }

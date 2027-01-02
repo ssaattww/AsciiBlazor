@@ -214,7 +214,7 @@ export async function prepareDocument(source, visual = false, live = false, imag
     copyStructure(input.content, clean, images, mapping, code, diagrams);
     const quotes = quoteSlots.bind(clean);
     return {
-        editable: (syntax = false, owners = [], insertions = []) => ({ ...editableDocument(clean, css, policy, mapping, syntax, owners, insertions), quoteLines:quotes.lines }),
+        editable: (syntax = false, owners = [], insertions = [], recoveringHistory = false) => ({ ...editableDocument(clean, css, policy, mapping, syntax, owners, insertions, recoveringHistory), quoteLines:quotes.lines }),
         docinfoOptions: () => docinfo,
         listOwnership: () => mapping.listOwnership(),
         listItems: () => mapping.listItems(),
