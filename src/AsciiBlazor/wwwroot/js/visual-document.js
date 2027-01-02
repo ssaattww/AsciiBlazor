@@ -650,7 +650,8 @@ export function mountVisual(frame, html, dotnet, generation, figures = false, li
             }
             if (e.data?.type === 'table-layout' && e.ports[0]) {
                 const reply=e.ports[0];
-                dotnet.invokeMethodAsync('EditTemplateTable',generation,e.data.raw)
+                const rect=frame.getBoundingClientRect(),{raw,x,y}=e.data;
+                dotnet.invokeMethodAsync('EditTemplateTable',generation,raw,x==null?null:Math.round(rect.left+frame.clientLeft+x),y==null?null:Math.round(rect.top+frame.clientTop+y))
                     .then(result=>reply.postMessage(result)).catch(()=>reply.postMessage(null)).finally(()=>reply.close());
                 return;
             }

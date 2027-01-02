@@ -14,6 +14,9 @@ public sealed partial class TemplateTableLayout
     private TemplateTableLayout(string[][] cells, int columns, bool header, int firstSuffixRow) =>
         (this.cells, this.columns, this.header, this.firstSuffixRow) = (cells, columns, header, firstSuffixRow);
 
+    // 新規表も拡張時と同じセル番号・空白で生成する。
+    internal static TemplateTableLayout Empty { get; } = new([], 0, false, -1);
+
     internal int Rows => cells.Length;
     internal int Columns => columns;
 

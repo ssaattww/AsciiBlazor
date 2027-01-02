@@ -55,11 +55,24 @@ export async function verifyInsertions({page,frame,action,pick,evidence,temp,mea
     await page.keyboard.press("Control+y");await heading.waitFor();
     await page.keyboard.press("Control+z");await active.waitFor();assert.equal(await active.inputValue(),"LeftRight");
     await caret();await openContext();await context.selectOption("insert:table");
-    const form=frame().locator(".insert-table");
-    await form.getByRole("spinbutton").nth(0).fill("2");
-    await form.getByRole("spinbutton").nth(1).fill("3");
-    await form.getByRole("button",{name:"表を挿入",exact:true}).click();
-    await frame().getByText("セル2・3",{exact:true}).waitFor();
+    const form=page.getByRole("dialog",{name:"表の挿入",exact:true});
+    const newRows=form.getByRole("spinbutton",{name:"行数"}),newCols=form.getByRole("spinbutton",{name:"列数"});
+    const insert=form.getByRole("button",{name:"表を挿入",exact:true});
+    assert.equal(await newRows.inputValue(),"2");assert.equal(await newCols.inputValue(),"2");
+    assert(await newRows.evaluate(e=>e===document.activeElement));
+    for(const invalid of ["","0","33","2.5"]){
+        await newRows.fill(invalid);assert(await insert.isDisabled());
+        await newRows.press("Enter");assert(await form.isVisible());
+    }
+    await newRows.press("Escape");await active.waitFor();
+    assert.equal(await active.inputValue(),"LeftRight");assert.equal(await active.evaluate(e=>e.selectionStart),4);
+    await action("挿入","表");await newRows.waitFor();await newCols.fill("3");
+    await page.screenshot({path:join(evidence,"new-table-at-caret.png")});
+    const confirmed=performance.now();
+    await newCols.press("Enter");await frame().getByText("セル2・3",{exact:true}).waitFor();
+    console.log("New table 2x3: Enter to observed rendered cell (driver, ms): "+Math.round(performance.now()-confirmed));
+    await page.keyboard.press("Control+z");await active.waitFor();assert.equal(await active.inputValue(),"LeftRight");
+    await page.keyboard.press("Control+y");await frame().getByText("セル2・3",{exact:true}).waitFor();
     const table='[cols="1,1,1"]\r\n|===\r\n|セル1・1 |セル1・2 |セル1・3\r\n|セル2・1 |セル2・2 |セル2・3\r\n|===';
     const cell=frame().getByRole("cell",{name:"セル2・3",exact:true});
     await cell.click({position:{x:10,y:10}});

@@ -116,7 +116,14 @@ else if (visual is not null)
         }
         @if (tableLayout is { } layout)
         {
-            <TableLayoutEditor @key="layout" Layout="layout.Table" Complete="CloseLayout" />
+            @if (layout.X is int x && layout.Y is int y)
+            {
+                <TableInsertionEditor @key="layout" X="x" Y="y" Complete="CloseLayout" />
+            }
+            else
+            {
+                <TableLayoutEditor @key="layout" Layout="layout.Table" Complete="CloseLayout" />
+            }
         }
         @if (tableMenu is { } menu)
         {
