@@ -10,7 +10,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
     const groups = [], undo = [], redo = [], listRegions = [];
     let localBranchChanged = false, traceHistory = false;
     const focusTrace=()=>({time:performance.timeOrigin+performance.now(),activeTag:document.activeElement?.tagName,hasFocus:document.hasFocus(),inert:document.body.inert,textarea:!!document.querySelector("textarea"),editorFocused:document.activeElement?.tagName==="TEXTAREA"});
-    let port, active, helper, lastCaret, pendingHistoryFocus, listRequestFocus, composing = false, pointerTransfer = false, listPending = false, nextId = 0, revision = 0;
+    let port, active, helper, layoutOwner, lastCaret, pendingHistoryFocus, listRequestFocus, composing = false, pointerTransfer = false, listPending = false, nextId = 0, revision = 0;
     const pending = new Map();
     let deferredLayout, quoteRefreshQueued = false;
     let diagramRevision=0, diagramTimer, diagramSignature;
@@ -829,7 +829,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
         port.postMessage({type:'list-retag',line:g.line,part:g.part,beforeFrame,timeline,focus});
     }
     function finishUnfocused(){
-        if(active&&!composing&&!pointerTransfer&&!active.block.el.contains(document.activeElement))finish();
+        if(active&&active!==layoutOwner&&!composing&&!pointerTransfer&&!active.block.el.contains(document.activeElement))finish();
     }
     function blockState(b){
         return {raw:b.raw,lineMap:b.lineMap,tableExpected:b.tableExpected,tableCaptionExpected:b.tableCaptionExpected,invalidTable:b.invalidTable,imagesDir:b.imagesDir};
@@ -1308,41 +1308,19 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
         }
         submit(insertions.get(kind).raw);
     }
-    function showTableLayout(b,input){
-        // Every line of a template table has the same number of PSV cells. A
-        // cell span, user-defined column syntax or delimiter remains local raw text.
-        const source=input.value, lines=source.split('\n');
-        const head=lines[0].match(/^\[cols="(1(?:,1)*)"(,options="header")?\]$/);
-        if(!head||lines[1]!=='|==='||lines.at(-1)!=='|===')return false;
-        const columns=head[1].split(',').length, rows=lines.slice(2,-1);
-        if(!rows.length||rows.some(r=>!r.startsWith('|')||r.includes('\\')||r.slice(1).split('|').length!==columns))return false;
-        const form=document.createElement('fieldset');helper=form;form.className='table-options';
-        const legend=document.createElement('legend');legend.textContent='表の設定';form.append(legend);
-        const fields=[['行数',rows.length],['列数',columns]].map(([caption,count])=>{
-            const field=document.createElement('input'),label=document.createElement('label');
-            field.type='number';field.min='1';field.max=String(Math.max(count,32));field.value=String(count);
-            label.append(caption,field);form.append(label);return field;
-        });
-        const consent=document.createElement('input'),confirm=document.createElement('label');
-        consent.type='checkbox';confirm.append(consent,'末尾の行・列とその内容を削除');confirm.hidden=true;form.append(confirm);
-        const update=()=>{confirm.hidden=!(fields[0].valueAsNumber<rows.length||fields[1].valueAsNumber<columns);if(confirm.hidden)consent.checked=false;};
-        fields.forEach(f=>f.addEventListener('input',update));
-        const ok=document.createElement('button');ok.type='button';ok.textContent='表に反映';form.append(ok);
-        ok.addEventListener('click',()=>{
-            const [r,c]=fields.map(f=>f.valueAsNumber);update();
-            if(!fields.every(f=>f.reportValidity())||!Number.isInteger(r)||!Number.isInteger(c)||!confirm.hidden&&!consent.checked)return;
-            const data=Array.from({length:r},(_,i)=>{
-                const row=rows[i]?.slice(1).split('|')||[];
-                // Reuse unchanged cell bytes, including their original spaces.
-                for(let j=row.length;j<c;j++)row.push('セル'+(i+1)+'・'+(j+1)+(j+1<c?' ':''));
-                return '|'+row.slice(0,c).join('|');
-            });
-            const raw=['[cols="'+Array(c).fill('1').join(',')+'"'+(head[2]||'')+']','|===',...data,'|==='].join('\n');
-            setText(raw,0);off();input.focus();
-        });
-        form.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();e.stopPropagation();off();input.focus();}});
-        form.addEventListener('focusout',()=>queueMicrotask(()=>{if(helper===form&&!pointerTransfer&&!form.contains(document.activeElement)){off();finishUnfocused();}}));
-        b.el.append(form);fields[0].focus();fields[0].select();return true;
+    function requestTableLayout(input){
+        if(layoutOwner===active)return;
+        const owner=layoutOwner=active, source=input.value, channel=new MessageChannel();
+        channel.port1.onmessage=({data})=>{
+            channel.port1.close();
+            if(layoutOwner!==owner)return;
+            layoutOwner=null;
+            if(active!==owner||input.value!==source)return;
+            if(!data){genericHelper();return;}
+            if(typeof data.raw==='string')setText(data.raw,0);
+            input.focus({preventScroll:true});
+        };
+        port.postMessage({type:'table-layout',raw:source},[channel.port2]);
     }
     function showHelper(){
         if(!active||active.input.readOnly)return;
@@ -1357,7 +1335,10 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
             const field=b.el.querySelector('.image-options input');
             if(field){field.focus();field.select();return;}
         }
-        if(showTableLayout(b,input))return;
+        if(port&&input.value.startsWith('[cols=')){requestTableLayout(input);return;}
+        genericHelper();
+    }
+    function genericHelper(){
         if(active.block.group.literal)return;
         const sel=document.createElement('select');helper=sel;sel.setAttribute('aria-label','要素の種類');
         for(const [p,n] of [['','段落'],['= ','文書の題名'],['== ','見出し 1'],['=== ','見出し 2'],['==== ','見出し 3'],['===== ','見出し 4'],['====== ','見出し 5'],['* ','箇条書き'],['. ','番号付きリスト']])
@@ -1615,7 +1596,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
     // Releasing over another frame does not deliver pointerup here.
     window.addEventListener('pointerout',e=>{if(!e.relatedTarget)completePointer();});
     document.addEventListener('keydown',()=>{if(pointerTransfer)releasePointer();},true);
-    window.addEventListener('blur',()=>{pointerTransfer=false;if (!composing && active) finish();});
+    window.addEventListener('blur',()=>{pointerTransfer=false;if (!composing && active && active!==layoutOwner) finish();});
     window.addEventListener('message',function connect(e){
         if(e.source!==parent||e.data?.type!=='ascii-visual-connect'||!e.ports[0])return;
         window.removeEventListener('message',connect);port=e.ports[0];traceHistory=e.data.traceHistory===true;

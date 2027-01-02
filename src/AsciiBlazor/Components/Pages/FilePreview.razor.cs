@@ -364,6 +364,7 @@ public partial class FilePreview : IAsyncDisposable
         }
         CloseGuard.CheckVisualClose = null;
         CloseTableMenu();
+        CloseLayout(null);
         visual = null;
         quoteRevision = 0;
         mountFailed = false;

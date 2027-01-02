@@ -9,13 +9,14 @@ import {mountVisual} from './InsertionFixture.js';
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
 function check(value,msg){if(!value)throw Error(msg);}
 async function until(test,msg){for(let i=0;i<200;i++){if(test())return;await wait(10);}throw Error(msg);}
-async function fixture(source,assets={},listEntries=[]){
+async function fixture(source,assets={},listEntries=[],layoutAnswer){
     const view=await prepareDocument(source,true,true);
     const plain=await view.render(view.imageTargets().map(t=>assets[t]),['External']);
     check(!plain.includes('live-block')&&!plain.includes('data-live-raw'),'export contains editor');
     const {html,slots}=view.editable(true), f=document.createElement('iframe');
     f.allow='focus-without-user-activation *';f.style='width:800px;height:450px';f.sandbox.add('allow-scripts','allow-same-origin');document.body.append(f);
     const calls=[];const ctrl=mountVisual(f,html,{invokeMethodAsync:async(method,...args)=>{
+        if(method==='EditTemplateTable')return layoutAnswer?.(...args)??null;
         if(method==='ReadLiveImages')return {values:args[1].map(t=>assets[t]),editableFigures:[]};
         calls.push([method,...args]);return false;
     }},1,false,listEntries);
@@ -303,17 +304,19 @@ try {
     }
     {
         const source='= T\n\n[cols="1,1",options="header"]\n|===\n|名前 |値\n|左 |右\n|===\n\n隣';
-        const x=await fixture(source);
-        x.focus(2);check(x.input().value.startsWith('[cols='),'table source lacks attributes');
-        x.input().setSelectionRange(0,0);x.key('ContextMenu');
-        let form=x.d.querySelector('.table-options');check(form,'table GUI missing on raw');
-        const fields=form.querySelectorAll('input[type=number]');fields[0].value='3';fields[1].value='3';form.querySelector('button').click();
-        check(x.input().value.includes('[cols="1,1,1",options="header"]')&&x.input().value.includes('|左 |右|セル2・3'),'table expansion rewrote existing cells');
-        x.key('ContextMenu');form=x.d.querySelector('.table-options');form.querySelector('input').value='1';form.querySelector('button').click();
-        check(x.input().value.includes('|左 |右'),'table shrink discarded content without consent');
-        form.querySelector('[type=checkbox]').checked=true;form.querySelector('button').click();
-        check(!x.input().value.includes('|左 |右')&&x.input().value.includes('|名前 |値'),'confirmed shrink affected retained row');
-        x.key('z',{ctrlKey:true});check((await x.read())[0].text.includes('|左 |右'),'table resize undo');
+        // This isolated frame has no Razor host. Check the handoff and history;
+        // the product form, its consent control and save/reopen run in BrowserAppChecks.
+        const before=source.split('\n\n')[1], changed=before.replace('|左 |右','|左 |済');
+        const answers=[null,changed];let calls=0;
+        const x=await fixture(source,{},[],(session,raw)=>{
+            check(session===1&&raw===before,'wrong table sent to host');
+            calls++;return {raw:answers.shift()};
+        });
+        x.focus(2);x.key('ContextMenu');await until(()=>calls===1,'layout request');
+        await wait(25);check(x.input().value===before,'cancel altered text');
+        x.key('ContextMenu');await until(()=>x.input()?.value===changed,'layout response lost');
+        check(x.d.activeElement===x.input(),'table input focus not restored');
+        x.key('z',{ctrlKey:true});check((await x.read())[0]?.text!==changed,'table resize undo');
         x.input()?.blur();await wait(0);x.ctrl.close();x.f.remove();
     }
     {

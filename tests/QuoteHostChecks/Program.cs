@@ -13,6 +13,7 @@ await FilePreview.CheckFigureTargetAsync();
 await CodeColorChecks.RunAsync(args.Length > 1 ? args[1] : null);
 DiagramChecks.Run(args.Length > 1 ? args[1] : null);
 FormattedTableChecks.Run();
+TemplateTableLayoutChecks.Run();
 SpanChecks.Run();
 SourceRegionChecks.Run(args.Length > 1 ? args[1] : null);
 if (args.Length >= 1) await InstalledPluginChecks.RunAsync(args[0]);
