@@ -53,8 +53,13 @@ function copyStructure(input, output, images, mapping, code, diagrams) {
                 placeholder.textContent = '［' + alt + ': 文書内の画像数が上限（128件）を超えています。］';
             }
         } else if (tag === 'a') {
+            const first=output.childNodes.length;
             copyStructure(node, output, images, mapping, code, diagrams);
-            output.append(document.createTextNode('［参照先の読み込みは後続対応］'));
+            const label=[];
+            for(let i=first;i<output.childNodes.length;i++)label.push(output.childNodes[i]);
+            const notice=document.createTextNode('［参照先の読み込みは後続対応］');
+            output.append(notice);
+            mapping?.rememberLinkNotice(notice,label);
         } else if (elements.has(tag)) {
             const element = document.createElement(tag);
             // Only the two built-in text roles are presentational; never copy arbitrary author classes.
@@ -358,7 +363,9 @@ export async function metadataNodes(source, key) {
     const nodes=doc.findBy({}).filter(n=>n.sourceLocation&&!n.document.isNested());
     const indexes=new Map(nodes.map((n,i)=>[n,i]));
     return nodes.map(n=>({line:n.sourceLocation.file?-1:n.sourceLocation.lineno-1,context:n.context,
-        parent:indexes.get(n.parent)??-1,lines:n.lines?.length??0,
+        parent:indexes.get(n.parent)??-1,lines:n.lines?.length??0,style:n.style??null,
+        sourceLines:['paragraph','listing','literal','verse'].includes(n.context)?n.lines:null,attributes:n.subs?.includes('attributes')??false,
+        linePreserving:['listing','literal','verse'].includes(n.context)&&(n.subs??[]).every(s=>['specialcharacters','callouts'].includes(s)),
         citation:n.lines?.length===1?slots.localLine(n.lines[0])??null:null,
         marker:key&&Object.hasOwn(n.attributes??{},key)?Number(n.attributes[key]):null}));
 }

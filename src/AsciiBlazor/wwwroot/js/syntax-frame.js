@@ -546,6 +546,9 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
         if(at===0&&g.originalNode?.dataset?.blockOrigin){
             el.dataset.blockOrigin=g.originalNode.dataset.blockOrigin;
             if(g.originalNode.dataset.metadataLine)el.dataset.metadataLine=g.originalNode.dataset.metadataLine;
+            if(g.originalNode.dataset.blockSource)el.dataset.blockSource='true';
+            el.dataset.originContext=g.originalNode.dataset.originContext??'';
+            el.dataset.originLines=g.originalNode.dataset.originLines??'0';
             if(g.originalNode.dataset.metadataChildren)el.dataset.metadataChildren=g.originalNode.dataset.metadataChildren;
         }
         g.blocks.splice(at,0,b);refreshSourceOwners(g);paint(b);
@@ -1374,7 +1377,14 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
     }
     function metadataOwner(target){
         if(target.closest('textarea,input,button,summary,details[data-source-drawer],.table-cell-menu'))return null;
-        const block=target.closest('[data-block-origin]');
+        if(target.closest('[data-quote-directive],[data-diagram-line],.drawio-handle') ||
+            target.closest('img[data-edit-image-target]')?.closest('[data-live-id]'))return null;
+        let block=target.closest('[data-block-origin]');
+        if(block?.dataset.originContext==='paragraph' && block.dataset.metadataLine==null)
+            {
+                const parent=block.parentElement?.closest('[data-block-origin]');
+                if(parent?.dataset.blockSource)block=parent;
+            }
         return block?.dataset.metadataLine!=null&&!(block.dataset.metadataChildren&&target.closest(block.dataset.metadataChildren))?block:null;
     }
     document.addEventListener('pointerdown',event=>{
@@ -1389,8 +1399,38 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
         if(cell){offset=null;if(caret&&cell.contains(caret.startContainer)){
             const range=document.createRange();range.selectNodeContents(cell);range.setEnd(caret.startContainer,caret.startOffset);offset=range.toString().length;
         }}
-        port?.postMessage({type:'metadata-destination',token:metadataToken,ownerLine,line:target?.group.line??-1,part:target?.group.part??0,offset,row:cell?.parentElement.rowIndex??null,column:cell?.cellIndex??null});
+        port?.postMessage({type:'metadata-destination',token:metadataToken,ownerLine,hit:blockHit(event,owner),line:target?.group.line??-1,part:target?.group.part??0,offset,row:cell?.parentElement.rowIndex??null,column:cell?.cellIndex??null});
     },true);
+    // Only collect browser coordinates here; the host resolves them against
+    // physical lines within the parser-owned source range.
+    function blockHit(event,owner){
+        if(!owner?.dataset.blockSource)return null;
+        const caret=document.caretRangeFromPoint(event.clientX,event.clientY);
+        const n=caret?.startContainer;
+        if(n?.nodeType!==Node.TEXT_NODE || !owner.contains(n))return null;
+        const parent=n.parentElement, paragraph=parent.closest('[data-origin-context="paragraph"]');
+        if(parent.closest('[data-generated-inline]'))return null;
+        const title=parent.closest('[data-block-title]');
+        let scope='metadata', target=parent, line=-1, count=0, generatedPrefix=0;
+        if(title&&owner.contains(title)){scope='title';target=title;generatedPrefix=Number(title.dataset.blockTitle);}
+        else if(paragraph && owner.contains(paragraph)){
+            scope='paragraph';target=parent.closest('p')??paragraph;
+            line=Number(paragraph.dataset.blockOrigin);count=Number(paragraph.dataset.originLines);
+        }else{
+            const body=parent.closest('pre,[data-stem-body]') ??
+                (owner.dataset.originContext==='pass'?parent.closest('[data-origin-context="pass"]'):null);
+            if(body && owner.contains(body)){scope='body';target=body;}
+        }
+        const prefix=document.createRange();prefix.selectNodeContents(target);
+        prefix.setEnd(n,caret.startOffset);
+        const column=prefix.toString().length;
+        const links=[...target.querySelectorAll('[data-link-notice]')].map(notice=>{
+            const before=document.createRange();before.selectNodeContents(target);before.setEndBefore(notice);
+            const noticeStart=before.toString().length;
+            return {labelStart:noticeStart-Number(notice.dataset.linkNotice),noticeStart,noticeEnd:noticeStart+notice.textContent.length};
+        });
+        return {line,text:target.textContent,column,count,scope,generatedPrefix,links};
+    }
     function openListEntry(el,offset){
         const last=undo.at(-1);
         const beforeFrame=last?frameState(groups,undo,{group:groups.indexOf(last.changes[0].g),index:last.index,offset:last.caret}):null;
@@ -1409,7 +1449,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
         const line=block.dataset.metadataLine;
         event.stopPropagation();
         if(!metadataSpace)metadataAnchor=block;
-        port?.postMessage({type:'edit-element-metadata',line:Number(line)});
+        port?.postMessage({type:'edit-element-metadata',line:Number(line),hit:blockHit(event,block)});
     },true);
     const controls=[...document.querySelectorAll('[data-edit-line]')];
     // Asciidoctor wraps paragraphs and lists in separate anonymous divs. Flatten

@@ -40,10 +40,10 @@ export function visualMapping(source, live = false, quoteLine = ()=>undefined, u
     const lines = source.split(/\r\n|\r|\n/);
     const structure = { headerLine: null, bodyStartLine: 0, empty: source.trim() === '' };
     const key = 'data-ab-' + crypto.randomUUID();
-    const slots = new Map(), anchors = new Map(), anchorNodes = new Map(), listItems = [], definitions = [], listOwnership = [];
+    const slots = new Map(), anchors = new Map(), anchorNodes = new Map(), stemBodies = new Set(), blockTitles = new Map(), generatedNodes = new Set(), linkNotices = new Map(), listItems = [], definitions = [], listOwnership = [];
     let completeListStructure = true;
     const incompleteListRoots=new Set();
-    const anchorKey=key+'-block';
+    const anchorKey=key+'-block', stemKey=key+'-stem', titleKey=key+'-title';
     const allowed = /^[\p{L}\p{N}（「『(][\p{L}\p{M}\p{N} （）「」『』()、。！？・，．,.!?]*$/u;
     function local(node) {
         if (node.sourceLocation?.file || node.document.isNested()) return false;
@@ -136,8 +136,28 @@ export function visualMapping(source, live = false, quoteLine = ()=>undefined, u
             if(!live||transform && transform!==node.nodeName||node.document.isNested()||node.sourceLocation?.file&&directive===undefined||!node.sourceLocation
                 ||!['admonition','audio','colist','dlist','example','floating_title','image','listing','literal','stem','toc','olist','open','paragraph','pass','quote','sidebar','table','thematic_break','ulist','verse','video','page_break'].includes(node.context))return html;
             const id=anchors.size;
-            anchors.set(id,{line:node.sourceLocation.lineno-1,context:node.context,directive});
-            return Promise.resolve(html).then(value=>mapLiteralBody(value,node)?.replace(/^<[a-z][a-z0-9]*\b/i,m=>m+' '+anchorKey+'="'+id+'"'));
+            anchors.set(id,{line:node.sourceLocation.lineno-1,context:node.context,directive,count:node.lines?.length??0});
+            return Promise.resolve(html).then(value=>{
+                // Pass produces arbitrary sibling markup or bare text. The live
+                // frame needs a single owner; the exported converter is untouched.
+                if(node.context==='pass'){
+                    const tpl=document.createElement('template');tpl.innerHTML=value;
+                    const owner=document.createElement('div');owner.setAttribute(anchorKey,String(id));
+                    owner.append(tpl.content);return owner.outerHTML;
+                }
+                if(node.context==='stem'||node.hasTitle()&&['quote','verse','admonition','example','sidebar','open','literal','listing'].includes(node.context)){
+                    const tpl=document.createElement('template');tpl.innerHTML=value;
+                    const root=tpl.content.firstElementChild;
+                    if(node.context==='stem')root?.querySelector(':scope > .content')?.setAttribute(stemKey,'');
+                    const title=root?.querySelector(':scope > .title');
+                    if(title){
+                        const caption=node.caption??'';
+                        if(title.textContent.startsWith(caption))title.setAttribute(titleKey,String(caption.length));
+                    }
+                    value=tpl.innerHTML;
+                }
+                return mapLiteralBody(value,node)?.replace(/^<[a-z][a-z0-9]*\b/i,m=>m+' '+anchorKey+'="'+id+'"');
+            });
         }
         async convert_embedded(n) {
             if (n.hasHeader()) {
@@ -387,7 +407,11 @@ export function visualMapping(source, live = false, quoteLine = ()=>undefined, u
         rememberCode(node,language){ codeLanguages.set(node,language); },
         rememberDiagram(node,line){if(line!==null)diagramLines.set(node,line);},
         rememberImage(node,target,small){resolvedImages.set(node,{target,small});},
+        rememberLinkNotice(notice,label){if(live)linkNotices.set(notice,label);},
         remember(input, output) {
+            if(input.hasAttribute(stemKey))stemBodies.add(output);
+            if(input.hasAttribute(titleKey))blockTitles.set(output,Number(input.getAttribute(titleKey)));
+            if(input.matches("b.conum,sup.footnote"))generatedNodes.add(output);
             if(input.hasAttribute(anchorKey)){
                 const loc=anchors.get(Number(input.getAttribute(anchorKey)));if(loc)anchorNodes.set(output,loc);
             }
@@ -407,10 +431,16 @@ export function visualMapping(source, live = false, quoteLine = ()=>undefined, u
         decorate(sourceTree,owners=[]) {
             // Keep local-only source strips and private author metadata out of exports.
             const clean=sourceTree.cloneNode(true), editableNodes=new Map(), editableAnchors=new Map();
-            const originalWalker=document.createTreeWalker(sourceTree,NodeFilter.SHOW_ELEMENT);
-            const cloneWalker=document.createTreeWalker(clean,NodeFilter.SHOW_ELEMENT);
+            const originalWalker=document.createTreeWalker(sourceTree,NodeFilter.SHOW_ALL);
+            const cloneWalker=document.createTreeWalker(clean,NodeFilter.SHOW_ALL);
+            const notices=[];
             while(originalWalker.nextNode()){
                 const original=originalWalker.currentNode, clone=cloneWalker.nextNode();
+                if(linkNotices.has(original)){
+                    const length=linkNotices.get(original).reduce((sum,node)=>sum+(node.textContent?.length??0),0);
+                    notices.push({clone,length});
+                }
+                if(original.nodeType!==Node.ELEMENT_NODE)continue;
                 if(nodes.has(original))editableNodes.set(clone,nodes.get(original));
                 if(codeLanguages.has(original))clone.dataset.codeFormat=JSON.stringify(codeLanguages.get(original));
                 if(diagramLines.has(original))clone.dataset.diagramLine=String(diagramLines.get(original));
@@ -420,6 +450,17 @@ export function visualMapping(source, live = false, quoteLine = ()=>undefined, u
                     if(small)clone.dataset.smallDiagram='';
                 }
                 if(anchorNodes.has(original))editableAnchors.set(clone,anchorNodes.get(original));
+                if(stemBodies.has(original))clone.dataset.stemBody='true';
+                if(blockTitles.has(original))clone.dataset.blockTitle=String(blockTitles.get(original));
+                if(generatedNodes.has(original))clone.dataset.generatedInline='true';
+            }
+            // Only application-generated notices are marked, and only on the
+            // live clone. Authored text with the same characters stays ordinary.
+            for(const {clone,length} of notices){
+                const marker=document.createElement('span');
+                marker.dataset.linkNotice=String(length);
+                marker.dataset.generatedInline='true';
+                clone.replaceWith(marker);marker.append(clone);
             }
             // Add an editor only to the live clone; exported markup and native <dt>/<em>
             // retain their original structure, and a checkbox stays outside the input.
@@ -431,8 +472,11 @@ export function visualMapping(source, live = false, quoteLine = ()=>undefined, u
                 const owner=mark.directive==null?ownerAt.get(mark.line):citationAt.get(mark.directive);
                 if(owner?.context!==mark.context&&!childBoundaries.has(mark.line+":"+mark.context))continue;
                 node.dataset.blockOrigin=String(mark.line);
+                node.dataset.originContext=mark.context;
+                node.dataset.originLines=String(mark.count);
                 if(owner?.context===mark.context){
                     node.dataset.metadataLine=String(owner.body);
+                    if(owner.blockSource)node.dataset.blockSource='true';
                     if(owner.childControls)node.dataset.metadataChildren=owner.childControls;
                 }
             }
@@ -667,7 +711,7 @@ export function mountVisual(frame, html, dotnet, generation, figures = false, li
             }
             if(e.data?.type==='metadata-destination'){
                 const {token,ownerLine,line,part,offset,row,column}=e.data;
-                dotnet.invokeMethodAsync('MetadataDestination',generation,token,ownerLine,line,part,offset,row,column,frame.clientHeight).catch(()=>{});return;
+                dotnet.invokeMethodAsync('MetadataDestination',generation,token,ownerLine,line,part,offset,row,column,frame.clientHeight,e.data.hit??null).catch(()=>{});return;
             }
             if(e.data?.type==='metadata-position'){
                 const v=e.data,box=frame.getBoundingClientRect();
@@ -680,7 +724,7 @@ export function mountVisual(frame, html, dotnet, generation, figures = false, li
                 dotnet.invokeMethodAsync('OpenListEntry',generation,line,part,offset,frame.clientHeight,e.data.beforeFrame).catch(()=>{});return;
             }
             if(e.data?.type==='edit-element-metadata'){
-                dotnet.invokeMethodAsync('OpenElementMetadata',generation,e.data.line,frame.clientHeight).catch(()=>{});return;
+                dotnet.invokeMethodAsync('OpenElementMetadata',generation,e.data.line,frame.clientHeight,e.data.hit??null).catch(()=>{});return;
             }
             if (e.data === 'save-document') { dotnet.invokeMethodAsync('SaveLiveDocument', generation).catch(() => {}); return; }
             if(e.data?.type==='list-retag'){
