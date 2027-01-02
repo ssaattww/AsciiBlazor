@@ -1,0 +1,89 @@
+import assert from "node:assert/strict";
+import {readFile,writeFile} from "node:fs/promises";
+import {join} from "node:path";
+
+// Exercise the same catalog text that opens in the desktop application.
+export async function verifyBlockSource({page,frame,action,pick,evidence,temp,catalog,section=null}){
+    const source=await readFile(join(catalog,"element-catalog.adoc"),"utf8");
+    const blocks=[
+        ["quote","[quote,観測班,当番日誌]","観測は同じ条件で繰り返す。"],
+        ["verse","[verse,観測班]","窓辺にひとつ"],
+        ["note","[NOTE]\n====","二段落目です。"],
+        ["example",".例\n====","観測前後の差を記録する一例です。"],
+        ["sidebar",".補足\n****","小窓から見える範囲を測ります。"],
+        ["open",".まとまり\n--","二つ目の段落です。"],
+        ["literal","....\n字下げと","空白を保つ"],
+        ["listing","----\n計器 A","計器 B"],
+        ["code","[source,csharp]\n----\nvar temperature","var temperature"],
+        ["stem","[stem]\n++++","r^2"],
+        ["pass","++++\n<strong>","通過する文字列"]
+    ];
+    const start=source.indexOf("[NOTE]\n===="), stop=source.indexOf("\n'''",start);
+    const slice=source.slice(start,stop).trimEnd();
+    const prologue="\ufeff= 手元のカタログ\r\n\r\n";
+    const edge="_____\n一段落目。\n\n二段落目。\n_____";
+    for(const [id,lead,label] of [...blocks,["edge",edge,"二段落目。"]]){
+        if(section&&section!==id)continue;
+        const i=slice.indexOf(lead), authored=id==="edge"?edge:slice.slice(i).split("\n");
+        let raw=edge;
+        if(id!=="edge"){
+            assert(i>=0,id+" missing catalog entry");
+            const open=authored.findIndex(line=>/^(?:--|[-_.*=+]{4,})$/.test(line));
+            const close=authored.indexOf(authored[open],open+1);
+            assert(open>=0&&close>open);raw=authored.slice(0,close+1).join("\n");
+        }
+        // Each case has an independently checkable preceding and following paragraph.
+        const original=prologue+"直前。\n\n"+raw.replaceAll("\n","\r\n")+"\r\n\n直後。\r\n";
+        const input=join(temp,"block-"+id+".adoc");await writeFile(input,original);
+        await pick("文書を開く",input);
+        const body=()=>frame().getByText(label,{exact:false}).last();
+        await body().waitFor();
+        // Click the actual Japanese text, not an empty area of a paragraph's bounding box.
+        const rect=await body().evaluate((node,label)=>{
+            const w=document.createTreeWalker(node,NodeFilter.SHOW_TEXT);
+            for(let t=w.nextNode();t;t=w.nextNode()){
+                const from=t.data.indexOf(label);
+                if(from<0)continue;
+                const r=document.createRange();r.setStart(t,from);r.setEnd(t,from+1);
+                const b=r.getBoundingClientRect(),outer=node.getBoundingClientRect();
+                return {x:b.x-outer.x+1,y:b.y-outer.y+b.height/2};
+            }
+            return null;
+        },label);
+        assert(rect,id+" rendered label");
+        if(id==='quote'||id==='edge')await page.screenshot({path:join(evidence,'block-'+id+'-preview.png')});
+        await body().click({position:rect});
+        const editor=page.locator("textarea.element-metadata-editor:focus");
+        await editor.waitFor();assert.equal(await editor.inputValue(),raw,id+" whole source");
+        const caret=await editor.evaluate(e=>e.selectionStart);
+        assert(Math.abs(caret-raw.indexOf(label))<=1,id+" caret "+caret);
+        if(id!=="quote"&&id!=="edge"){await editor.press("Escape");continue;}
+        await page.screenshot({path:join(evidence,"block-"+id+"-edit.png")});
+        const replacement=label+"変更";
+        const changed=raw.replace(label,replacement);
+        await editor.fill(changed);
+        if(id==="quote"){
+            await editor.dispatchEvent("compositionstart");
+            await editor.press("Escape");
+            assert(await editor.evaluate(e=>e===document.activeElement));
+            await editor.dispatchEvent("compositionend");
+        }
+        await editor.press("Escape");
+        await frame().getByText(replacement,{exact:true}).waitFor();
+        await page.keyboard.press("Control+z");
+        await frame().getByText(label,{exact:true}).waitFor();
+        await page.keyboard.press("Control+y");
+        await frame().getByText(replacement,{exact:true}).waitFor();
+        const [download]=await Promise.all([page.waitForEvent("download"),action("ファイル","編集した文書のコピーをダウンロード")]);
+        const saved=join(temp,"block-"+id+"-saved.adoc");await download.saveAs(saved);
+        assert.deepEqual(await readFile(saved),Buffer.from(original.replace(label,replacement)),id+" saved bytes");
+        await pick("文書を開く",saved);
+        await frame().getByText(replacement,{exact:true}).waitFor();
+        await frame().getByText("直後。",{exact:true}).waitFor();
+        await page.screenshot({path:join(evidence,"block-"+id+"-reopened.png")});
+        await frame().getByText(replacement,{exact:true}).click();await editor.waitFor();
+        assert.equal(await editor.inputValue(),changed);
+        await frame().getByText('直後。',{exact:true}).click();
+        await editor.waitFor({state:'hidden'});await page.keyboard.press('Escape');
+    }
+}

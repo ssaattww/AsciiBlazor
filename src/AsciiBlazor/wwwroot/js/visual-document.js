@@ -431,8 +431,10 @@ export function visualMapping(source, live = false, quoteLine = ()=>undefined, u
                 const owner=mark.directive==null?ownerAt.get(mark.line):citationAt.get(mark.directive);
                 if(owner?.context!==mark.context&&!childBoundaries.has(mark.line+":"+mark.context))continue;
                 node.dataset.blockOrigin=String(mark.line);
+                node.dataset.originContext=mark.context;
                 if(owner?.context===mark.context){
                     node.dataset.metadataLine=String(owner.body);
+                    if(owner.blockSource)node.dataset.blockSource='true';
                     if(owner.childControls)node.dataset.metadataChildren=owner.childControls;
                 }
             }
@@ -667,7 +669,7 @@ export function mountVisual(frame, html, dotnet, generation, figures = false, li
             }
             if(e.data?.type==='metadata-destination'){
                 const {token,ownerLine,line,part,offset,row,column}=e.data;
-                dotnet.invokeMethodAsync('MetadataDestination',generation,token,ownerLine,line,part,offset,row,column,frame.clientHeight).catch(()=>{});return;
+                dotnet.invokeMethodAsync('MetadataDestination',generation,token,ownerLine,line,part,offset,row,column,frame.clientHeight,e.data.hit??null).catch(()=>{});return;
             }
             if(e.data?.type==='metadata-position'){
                 const v=e.data,box=frame.getBoundingClientRect();
@@ -680,7 +682,7 @@ export function mountVisual(frame, html, dotnet, generation, figures = false, li
                 dotnet.invokeMethodAsync('OpenListEntry',generation,line,part,offset,frame.clientHeight,e.data.beforeFrame).catch(()=>{});return;
             }
             if(e.data?.type==='edit-element-metadata'){
-                dotnet.invokeMethodAsync('OpenElementMetadata',generation,e.data.line,frame.clientHeight).catch(()=>{});return;
+                dotnet.invokeMethodAsync('OpenElementMetadata',generation,e.data.line,frame.clientHeight,e.data.hit??null).catch(()=>{});return;
             }
             if (e.data === 'save-document') { dotnet.invokeMethodAsync('SaveLiveDocument', generation).catch(() => {}); return; }
             if(e.data?.type==='list-retag'){

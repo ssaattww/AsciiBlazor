@@ -8,8 +8,11 @@ namespace AsciiBlazor.Components.Pages;
 
 public partial class FilePreview
 {
+    /// <summary>表示上の文字と解析器の原文行からキャレットを復元するための情報です。</summary>
+    public sealed record BlockHit(int Line, string Text, int Column);
+
     private sealed record SourceChange(string Before, int Start, int End, string Replacement);
-    private sealed record MetadataClick(int? OwnerLine, int Line, int Part, int? Offset, int? Row, int? Column, int ViewportHeight);
+    private sealed record MetadataClick(int? OwnerLine, int Line, int Part, int? Offset, int? Row, int? Column, int ViewportHeight, BlockHit? Hit = null);
     private sealed class MetadataEdit(string source, ElementMetadata.Range range, int frameLine, int viewportHeight,
         int token, IReadOnlyDictionary<int, ElementMetadata.Range> owners, IReadOnlyList<SourceChange> changes)
     {
@@ -139,21 +142,20 @@ public partial class FilePreview
         if (!ElementMetadata.MightHaveMetadata(source)) return [];
         var actual = await module.InvokeAsync<ElementMetadata.Node[]>("metadataNodes", source.TrimStart('\uFEFF'), "");
         var plan = ElementMetadata.Prepare(source, actual);
-        if (plan.Starts.Length == 0) return [];
-        var probe = await module.InvokeAsync<ElementMetadata.Node[]>("metadataNodes", plan.Source, plan.Key);
+        var probe = plan.Starts.Length == 0 ? [] : await module.InvokeAsync<ElementMetadata.Node[]>("metadataNodes", plan.Source, plan.Key);
         return ElementMetadata.Resolve(source, plan, actual, probe);
     }
 
     /// <summary>クリックした解析ブロックに所属する属性と局所原文を、その位置に開きます。</summary>
     [JSInvokable]
-    public async Task OpenElementMetadata(int session, int line, int viewportHeight)
+    public async Task OpenElementMetadata(int session, int line, int viewportHeight, BlockHit? hit)
     {
         if (session != visualSession || !syntaxMode || buffer is null || visual is null ||
             !visual.Metadata.TryGetValue(line, out var owner)) return;
         if (metadataEdit is { } current)
         {
             if (current.FrameLine != line)
-                current.Destination = new(line, line, 0, null, null, null, viewportHeight);
+                current.Destination = new(line, line, 0, null, null, null, viewportHeight, hit);
             return;
         }
         if (busy) return;
@@ -173,7 +175,8 @@ public partial class FilePreview
             if (!owners.TryGetValue(line, out var next) || next.Context != owner.Context) { await ResumeVisualAsync(); return; }
             owner = next;
         }
-        metadataEdit = new(source, owner, frameLine, viewportHeight, ++metadataToken, owners, changes);
+        metadataEdit = new(source, owner, frameLine, viewportHeight, ++metadataToken, owners, changes)
+        { InitialOffset=ElementMetadata.Caret(source,owner,(hit?.Line ?? -1)+line-frameLine,hit?.Text,hit?.Column ?? 0) };
         await ReserveMetadataAsync(metadataEdit);
         await ResumeVisualAsync();
     }
@@ -230,10 +233,10 @@ public partial class FilePreview
 
     /// <summary>クリック位置を保持し、確定後の解析結果から次の編集対象を選び直します。</summary>
     [JSInvokable]
-    public Task MetadataDestination(int session, int token, int? ownerLine, int line, int part, int? offset, int? row, int? column, int viewportHeight) => InvokeAsync(() =>
+    public Task MetadataDestination(int session, int token, int? ownerLine, int line, int part, int? offset, int? row, int? column, int viewportHeight, BlockHit? hit) => InvokeAsync(() =>
     {
         if (session != visualSession || metadataEdit is not { } active || active.Token != token) return;
-        active.Destination = new(ownerLine, line, part, offset, row, column, viewportHeight);
+        active.Destination = new(ownerLine, line, part, offset, row, column, viewportHeight, hit);
     });
 
     private MetadataEdit? NextMetadata(MetadataEdit active, MetadataClick click, bool remounted, string source)
@@ -252,7 +255,8 @@ public partial class FilePreview
         if (!owners.TryGetValue(afterLine, out var owner) || owner.Context != beforeOwner.Context ||
             ElementMetadata.Read(source, owner) != ElementMetadata.Read(active.Source, beforeOwner)) return null;
         return new(source, owner, remounted ? afterLine : frameLine, click.ViewportHeight, ++metadataToken,
-            owners, remounted ? [] : active.Changes) { PendingMount = remounted };
+            owners, remounted ? [] : active.Changes) { PendingMount = remounted,
+            InitialOffset=ElementMetadata.Caret(source,owner,(click.Hit?.Line ?? -1)+afterLine-frameLine,click.Hit?.Text,click.Hit?.Column ?? 0) };
     }
 
     private ListFocus? NextSlot(MetadataEdit active, MetadataClick click, VisualDocument before, bool remounted)
@@ -300,6 +304,9 @@ public partial class FilePreview
                 }
                 await RemountListAsync(next, after, candidate =>
                 {
+                    if (active.Range.BlockSource && !candidate.Metadata.Values.Any(o =>
+                        o.BlockSource && o.Start == active.Range.Start && o.End == active.Range.Start + active.Draft.Count(c => c == '\n') + 1))
+                        throw new InvalidDataException("開始と終了の区切りを揃えてください。編集するブロックの範囲を確認してください。");
                     if (active.EntryPart.HasValue &&
                         (!ListEntrySource.KeepsOwnership(ownership, candidate.ListOwnership, active.Range, active.Draft) ||
                          !ListEntrySource.PreservesNeighbors(previous.Slots, candidate.Slots, active.SourceLine, active.Range, active.Draft)))

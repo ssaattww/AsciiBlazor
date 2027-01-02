@@ -3,9 +3,10 @@ namespace AsciiBlazor.Preview;
 /// <summary>ローカル原文のメタデータ候補を、解析器で実際に属性を受け取ったブロックに対応付けます。</summary>
 internal static class ElementMetadata
 {
-    internal sealed record Node(int Line, string Context, int? Marker, int Lines = 0, int Parent = -1, int? Citation = null);
+    internal sealed record Node(int Line, string Context, int? Marker, int Lines = 0, int Parent = -1, int? Citation = null, string? Style = null);
     internal sealed record Range(int Start, int Body, int End, string Context, int? Citation = null)
     {
+        public bool BlockSource { get; init; }
         internal List<string> Children { get; } = [];
         public IReadOnlyList<string> ChildBoundaries => Children;
 
@@ -21,7 +22,42 @@ internal static class ElementMetadata
     }
     internal sealed record Probe(string Source, string Key, int[] Map, int[] Starts, bool[] Trivia);
 
-    internal static bool MightHaveMetadata(string source) => Lines(source).Any(IsMetadataLine);
+    internal static bool MightHaveMetadata(string source) => Lines(source).Any(s => IsMetadataLine(s) || Fence(s) != '\0');
+
+    private static char Fence(string value)
+    {
+        var s = value.TrimEnd(' ', '\t');
+        return s == "--" || s.Length >= 4 && "-._=*+".Contains(s[0]) && s.All(c => c == s[0]) ? s[0] : '\0';
+    }
+
+    private static bool IsBlock(Node node, string opener) => !node.Citation.HasValue && node.Style != "mermaid" &&
+        (node.Context, Fence(opener)) is ("quote" or "verse", '_') or ("open" or "listing", '-')
+        or ("literal", '.') or ("sidebar", '*') or ("admonition" or "example", '=') or ("pass" or "stem", '+');
+
+    internal static int? Caret(string source, Range range, int hint, string? text, int column)
+    {
+        if (!range.BlockSource || string.IsNullOrEmpty(text)) return null;
+        var lines = Lines(source);
+        // Prefer the physical line supplied by the parser. For generated labels and
+        // verbatim content, accept only a single matching span inside this block.
+        var offset = 0;
+        int? only = null;
+        var matches = 0;
+        for (int line=range.Start; line<range.End; line++)
+        {
+            var value = lines[line];
+            var first = value.IndexOf(text, StringComparison.Ordinal);
+            if (first >= 0)
+            {
+                var unique = value.IndexOf(text, first + 1, StringComparison.Ordinal) < 0;
+                only = offset + first + Math.Clamp(column, 0, text.Length);
+                if (unique && line == hint) return only;
+                matches += unique ? 1 : 2;
+            }
+            offset += value.Length + 1;
+        }
+        return matches==1?only:null;
+    }
 
     internal static Probe Prepare(string source, Node[] parsed)
     {
@@ -94,6 +130,16 @@ internal static class ElementMetadata
                 end = through;
             }
             owners.TryAdd(body, new(start, body, end, n.Context, match[0].node.Citation));
+        }
+        foreach (var n in parsed)
+        {
+            if (n.Line < 0 || n.Line >= lines.Length || !IsBlock(n,lines[n.Line])) continue;
+            var opener = lines[n.Line].TrimEnd(' ', '\t');
+            var close = Array.FindIndex(lines,n.Line+1,value => value.TrimEnd(' ','\t') == opener);
+            if(close < 0) continue;
+            var current = owners.GetValueOrDefault(n.Line);
+            if(current is not null && current.Context != n.Context) continue;
+            owners[n.Line] = new(current?.Start ?? n.Line,n.Line,close+1,n.Context) { BlockSource=true };
         }
         // A nested child can end an enclosing raw region without becoming editable.
         // Heading attributes belong to the heading line, not to all following blocks.

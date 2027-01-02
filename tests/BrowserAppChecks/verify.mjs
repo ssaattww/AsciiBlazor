@@ -1,3 +1,4 @@
+import { verifyBlockSource } from "./block-source.mjs";
 import { verifyListEntries, verifyListOwnership } from "./list-entries.mjs";
 import { verifyListScroll } from "./list-scroll.mjs";
 import { verifyQuoteColor, verifyQuoteLimit } from "./quote-color.mjs";
@@ -112,6 +113,7 @@ try {
     await verifyListScroll({page,frame,action,pick,evidence,temp});
     await verifyListEntries({page,frame,action,pick,evidence,temp,catalog});
     await verifyListOwnership({page,frame,action,pick,evidence,temp});
+    await verifyBlockSource({page,frame,action,pick,evidence,temp,catalog});
     await verifyDelayedInsertions({page,frame,action,pick,evidence,temp});
 
     const source = join(temp,"entry.adoc");

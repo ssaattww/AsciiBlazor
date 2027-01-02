@@ -59,6 +59,15 @@ internal static class ElementMetadataChecks
                 "The next owner absorbed the preceding code or dropped its own metadata: " + style + delimiter);
         }
 
+        const string edge = "\uFEFF= Test\r\n\n_____\r\nRepeat\n\nRepeat\r\n_____\n\nNeighbor\r\n";
+        ElementMetadata.Node[] blockNodes = [new(2,"quote",null),new(3,"paragraph",null,1,0),new(5,"paragraph",null,1,0),new(8,"paragraph",null,1)];
+        var blockOwners = ElementMetadata.Resolve(edge,ElementMetadata.Prepare(edge,blockNodes),blockNodes,[]);
+        var block = blockOwners[2];
+        Require(block.BlockSource && block.Start==2 && block.End==7 && !blockOwners.ContainsKey(8),"Unattributed quote owns exactly its delimited source");
+        Require(ElementMetadata.Caret(edge,block,5,"Repeat",2)=="_____\nRepeat\n\n".Length+2 &&
+                ElementMetadata.Caret(edge,block,2,"Repeat",2) is null,"Caret must follow the clicked parser line, not identical text in the first paragraph");
+        var editedBlock = ElementMetadata.Read(edge,block).Replace("\n\nRepeat","\n\nEdited");
+        Require(ElementMetadata.Replace(edge,block,editedBlock)==edge.Replace("\n\nRepeat","\n\nEdited"),"Surrounding and mixed line endings must round-trip");
         const string setting = "[.before]\n:station: North\n[custom=\"x\"]\nUnique";
         ElementMetadata.Node[] settingParsed = [new(3, "paragraph", null, 1)];
         var settingProbe = ElementMetadata.Prepare(setting, settingParsed);
