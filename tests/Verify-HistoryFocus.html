@@ -28,8 +28,9 @@ try{
         input.setRangeText(text,input.value.length,input.value.length,'end');
         input.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText',data:text}));
     }
-    async function verifySource(expected){
+    async function verifySource(expected, duringRead){
         const edits=await controller.read(),rows=initial.split('\n');
+        if(duringRead)await duringRead();
         controller.resume();await until(()=>!frame.contentDocument.body.inert);
         for(const edit of edits)rows[edit.line]=edit.text;
         if(rows.join('\n')!==expected)throw Error('履歴の内容: '+JSON.stringify(rows));
@@ -167,8 +168,10 @@ try{
     await controller.focusListItem({line:0,offset:1},savedRedo,null,owner);
     await until(()=>active()?.tagName==='TEXTAREA');
     await verifySource(initial);
-    stroke('y',{ctrlKey:true});await verifySource('* A1\n* B');
-    append('X');await verifySource('* A1X\n* B');
+    const paint=()=>new Promise(done=>frame.contentWindow.requestAnimationFrame(()=>frame.contentWindow.requestAnimationFrame(done)));
+    stroke('y',{ctrlKey:true});await verifySource('* A1\n* B',paint);
+    append('X');await verifySource('* A1X\n* B',async()=>{await paint();openFile();});
+    if(document.activeElement!==file||frame.contentDocument.querySelector('textarea'))throw Error('保存再開時に本文がメニューからフォーカスを奪った');
     document.querySelector('output').textContent='PASS';
 }catch(e){document.querySelector('output').textContent='FAIL: '+(e.stack||e.message);}
 </script></body></html>
