@@ -4,7 +4,7 @@ import {mkdir,readFile,writeFile} from "node:fs/promises";
 
 export async function verifyImageEditing({page,frame,action,pick,evidence,temp}){
     const folder=join(temp,"images");await mkdir(folder);
-    const source="\ufeff= 画像\r\n\r\nimage::a.svg[一枚目,24,12]\r\n\r\n左 image:missing.svg[欠け] と image:b.svg[右] 奥\r\n\r\nNeighbor\r\n\r\n画像 image:a.svg[同名] と image:a.svg[同名]。\r\n\r\nimage::a.svg[名前,width=17,custom=keep]\r\n";
+    const source="\ufeff= 画像\r\n\r\nimage::a.svg[一枚目,24,12]\r\n\r\n左 image:missing.svg[欠け] と image:b.svg[右] 奥\r\n\r\nNeighbor\r\n\r\n並ぶ image:a.svg[南] と image:b.svg[北] 隣\r\n\r\n画像 image:a.svg[同名] と image:a.svg[同名]。\r\n\r\nimage::a.svg[名前,width=17,custom=keep]\r\n";
     for(const name of ["a","b"])await writeFile(join(folder,name+".svg"),'<svg xmlns="http://www.w3.org/2000/svg" width="40" height="30"><rect width="40" height="30" fill="teal"/></svg>');
     await writeFile(join(folder,"pictures.adoc"),source);
     await pick("フォルダを開く",folder);
@@ -34,10 +34,16 @@ export async function verifyImageEditing({page,frame,action,pick,evidence,temp})
     await f("代替テキスト").fill("右だけ");await neighbor.click();await img("右だけ").waitFor();
     await frame().getByRole("img",{name:"同名",exact:true}).last().click();
     assert(await frame().locator("textarea:focus").evaluate(e=>e.readOnly));assert.equal(await dlg.count(),0);
+    await img("南").click();await f("代替テキスト").fill("南改");
+    await img("北").click();assert.equal(await raw.inputValue(),"image:b.svg[北]");
+    await f("代替テキスト").fill("北改");await neighbor.click();
+    await img("南改").waitFor();await img("北改").waitFor();
+    await next.press("Control+z");await neighbor.click();await img("北").waitFor();await img("南改").waitFor();
+    await next.press("Control+y");await neighbor.click();await img("北改").waitFor();await img("南改").waitFor();
     await img("名前").click();assert.equal(await dlg.count(),0);
     const [saved]=await Promise.all([page.waitForEvent("download"),action("ファイル","編集した文書のコピーをダウンロード")]);
     const copy=join(temp,"copy.adoc");await saved.saveAs(copy);
-    const wanted=source.replace("a.svg[一枚目,24,12]","b.svg[改訂窓,80,40]").replace("b.svg[右]","b.svg[右だけ]");
+    const wanted=source.replace("a.svg[一枚目,24,12]","b.svg[改訂窓,80,40]").replace("b.svg[右]","b.svg[右だけ]").replace("a.svg[南]","a.svg[南改]").replace("b.svg[北]","b.svg[北改]");
     assert.equal(await readFile(copy,"utf8"),wanted);
     await writeFile(join(folder,"pictures.adoc"),await readFile(copy));
     await page.getByRole("button",{name:"コピーを取得できたことを確認",exact:true}).click();
@@ -45,4 +51,32 @@ export async function verifyImageEditing({page,frame,action,pick,evidence,temp})
     await pick("フォルダを開く",folder);await page.getByRole("button",{name:"pictures.adoc",exact:true}).click();
     await img("右だけ").waitFor();await img("改訂窓").waitFor();
     await page.screenshot({path:join(evidence,"image-reopened.png")});
+}
+
+// Compare packaged apps on the same machine. Measure the pointer-to-inspected-result
+// path, including Playwright IPC, rather than interpreting it as renderer CPU time.
+export async function measureImageEditing({page,frame,pick,temp},mode){
+    assert(["legacy","razor"].includes(mode));
+    const folder=join(temp,"image-measure");await mkdir(folder);
+    await writeFile(join(folder,"a.svg"),'<svg xmlns="http://www.w3.org/2000/svg" width="24" height="12"><rect width="24" height="12"/></svg>');
+    await writeFile(join(folder,"picture.adoc"),'= Image\n\nimage::a.svg[Start,24,12]\n\nNeighbor\n');
+    await pick("フォルダを開く",folder);await page.getByRole("button",{name:"picture.adoc",exact:true}).click();
+    const image=name=>frame().getByRole("img",{name,exact:true});
+    const field=(mode==="legacy"?frame():page).getByLabel("代替テキスト",{exact:true});
+    const events=()=>page.evaluate(()=>globalThis.insertProbe.events.filter(t=>t==="image-editor").length);
+    const point=async locator=>{const r=await locator.boundingBox();return [r.x+r.width/2,r.y+r.height/2];};
+    let name="Start";const open=[],commit=[],requests=[],typing=[];
+    for(let i=0;i<12;i++){
+        const start=await point(image(name)),b=await events(),t0=performance.now();
+        await page.mouse.click(...start);assert.equal(await field.inputValue(),name);
+        const t1=performance.now(),mid=await events();
+        const next="Item"+i;await field.fill("");await field.pressSequentially(next);
+        const end=await events(),away=await point(frame().getByText("Neighbor",{exact:true}).last()),t2=performance.now();
+        await page.mouse.click(...away);assert.equal(await image(next).getAttribute("alt"),next);
+        const t3=performance.now();
+        if(i>=2){open.push(t1-t0);commit.push(t3-t2);requests.push(mid-b);typing.push(end-mid);}
+        name=next;
+    }
+    const stats=v=>{const s=[...v].sort((a,b)=>a-b);return {n:s.length,p50:+s[Math.ceil(.5*s.length)-1].toFixed(1),p95:+s[Math.ceil(.95*s.length)-1].toFixed(1)};};
+    console.log(JSON.stringify({mode,openMs:stats(open),commitMs:stats(commit),openRequests:requests,keyRequests:typing}));
 }

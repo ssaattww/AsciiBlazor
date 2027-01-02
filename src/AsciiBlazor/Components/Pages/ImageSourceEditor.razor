@@ -36,7 +36,7 @@
     private string raw = "";
     private ImageMacro? macro;
     private ImageMacro.Field? invalid;
-    private string Position => $"left:clamp(0px,{X}px,max(0px,100vw - min(30rem,100vw)));top:clamp(0px,{Y}px,max(0px,100dvh - 6rem));width:min(100vw,max(30rem,{Width}px))";
+    private string Position => $"--source-width:{Width}px;left:clamp(0px,{X}px,100vw);top:clamp(0px,{Y}px,max(0px,100dvh - 6rem));width:min(100vw,max(30rem,{Width}px))";
     protected override void OnInitialized() => Read(Source);
     private void Read(string next)
     {

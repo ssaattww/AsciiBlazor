@@ -1189,11 +1189,15 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
     function imageMacros(raw){return [...raw.matchAll(/(?<![\\\w])image:{1,2}([^\s[\]]+)\[([^\]\n]*)\]/gu)];}
     let imagePending;
     async function imageFields(input,index,field=false){
-        const owner=active, block=owner.block, source=input.value, original=block.raw;
-        await connected;
+        const owner=active, block=owner.block, source=input.value;
+        await (imagePending??connected);
         if(active!==owner||input.value!==source)return;
-        const rect=input.getBoundingClientRect(), channel=new MessageChannel();
-        const done=Promise.withResolvers();imagePending=done.promise;layoutOwner=owner;
+        const original=block.raw, part=owner.inline;
+        if(part && original!==part.prefix+source+part.suffix){
+            const at=original.startsWith(part.prefix+source)?part.start:original.endsWith(source+part.suffix)?original.length-source.length-part.suffix.length:-1;
+            if(at<0)return;Object.assign(part,{start:at,prefix:original.slice(0,at),suffix:original.slice(at+source.length)});
+        }
+        const rect=input.getBoundingClientRect(), channel=new MessageChannel(), done=Promise.withResolvers();imagePending=done.promise;layoutOwner=owner;
         block.el.style.paddingBottom='9rem';input.style.opacity='0';
         channel.port1.onmessage=({data})=>{
             channel.port1.close();if(imagePending===done.promise)imagePending=null;

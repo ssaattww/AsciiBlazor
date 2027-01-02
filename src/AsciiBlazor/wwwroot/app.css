@@ -183,9 +183,9 @@ section h2 { margin: 0 0 .25rem; font-size: 1rem; }
 .table-insertion form { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
 .table-insertion input { width: 4em; }
 
-.image-source-editor { position:fixed; inset:auto; margin:0; padding:.2em; box-sizing:border-box; border:1px solid GrayText; color:CanvasText; background:Canvas; }
-.image-source-editor textarea { box-sizing:border-box; width:100%; font:inherit; }
-.image-source-editor fieldset { display:flex; flex-wrap:wrap; gap:.3em; margin:0; border:0; }
+.image-source-editor { position:fixed; inset:auto; margin:0; padding:0; box-sizing:border-box; border:0; color:CanvasText; background:transparent; pointer-events:none; }
+.image-source-editor textarea { display:block; box-sizing:border-box; width:min(100%,var(--source-width)); font:inherit; pointer-events:auto; }
+.image-source-editor fieldset { display:flex; flex-wrap:wrap; gap:.3em; margin:0; border:1px solid GrayText; background:Canvas; pointer-events:auto; }
 .image-source-editor label { display:grid; font-size:.85em; }
 .image-source-editor input { max-width:10em; }
 .image-source-editor input[inputmode=numeric] { width:4em; }
