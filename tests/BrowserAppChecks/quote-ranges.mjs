@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { assertInlineField } from "./click-owners.mjs";
 import { mkdir, writeFile, readFile } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -8,8 +9,9 @@ export async function verifyQuoteRanges({page,frame,action,pick,evidence,temp,me
     const file=join(dir,"ranges.adoc"), asset=join(dir,"Reading.cs");
     const code="// tag::first[]\nFIRST-ONLY\n// end::first[]\n// tag::second[]\nSECOND-ONLY\n// end::second[]\nNEVER-SHOW\n";
     const directive=attrs=>"include::Reading.cs["+attrs+"]";
-    const source="\ufeff= 引用範囲\r\n:custom: 固有属性\r\n\r\n[source,text]\n----\r\n"+directive("lines=2")+ "\n----\r\n\r\nNeighbor {custom}\n";
+    const source="\ufeff= 引用範囲\r\n:custom: 固有属性\r\n:docinfo: shared\r\n\r\n[source,text]\n----\r\n"+directive("lines=2")+ "\n----\r\n\r\nNeighbor {custom}\n";
     await writeFile(file,source);await writeFile(asset,code);
+    await writeFile(join(dir,"docinfo.html"),"<style>pre,code{color:#ebf4fb;background-color:#243044}</style>");
     await pick("フォルダを開く",dir);
     await page.getByRole("button",{name:"ranges.adoc",exact:true}).click();
     const rendered=frame().locator("pre code").first(), editor=frame().getByRole("textbox",{name:"要素の AsciiDoc 構文"});
@@ -49,6 +51,30 @@ export async function verifyQuoteRanges({page,frame,action,pick,evidence,temp,me
     await shown("FIRST-ONLY");
     await page.screenshot({path:join(evidence,"quote-ranges-original.png")});
     const sourceEditor=page.getByRole("textbox",{name:"属性を含む要素の AsciiDoc 構文"});
+    // Excerpt colors belong to the document; the application owns the active input.
+    const quoteColors=()=>rendered.evaluate(el=>[getComputedStyle(el).color,getComputedStyle(el).backgroundColor]);
+    const textColors=["rgb(235, 244, 251)","rgb(36, 48, 68)"];
+    const initialScheme=await page.evaluate(()=>matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light");
+    try {
+        const fills=[];
+        for(const scheme of ["light","dark"]){
+            await page.emulateMedia({colorScheme:scheme});
+            assert.deepEqual(await quoteColors(),textColors);
+            await rendered.click();await sourceEditor.waitFor();
+            const rawFill=await assertInlineField(sourceEditor);
+            await page.screenshot({path:join(evidence,"quote-"+scheme+"-source.png")});
+            await sourceEditor.press("Escape");await sourceEditor.waitFor({state:"hidden"});await shown("FIRST-ONLY");
+            await select("lines=2");
+            const rangeFill=await assertInlineField(editor);
+            assert.deepEqual(await quoteColors(),textColors);
+            await page.screenshot({path:join(evidence,"quote-"+scheme+"-range.png")});
+            await editor.press("Escape");await editor.waitFor({state:"hidden"});await shown("FIRST-ONLY");
+            assert.deepEqual(await quoteColors(),textColors);
+            await page.screenshot({path:join(evidence,"quote-"+scheme+"-closed.png")});
+            fills.push([rawFill,rangeFill]);
+        }
+        assert(fills[0].every((fill,i)=>fill!==fills[1][i]),"Both fields follow the preferred color scheme");
+    } finally { await page.emulateMedia({colorScheme:initialScheme}); }
     await select("lines=2");
     const excerpt=frame().getByRole("group",{name:"引用内容（読み取り専用）"});
     await excerpt.click();
@@ -101,6 +127,7 @@ export async function verifyQuoteRanges({page,frame,action,pick,evidence,temp,me
     const htmlPath=join(evidence,"quote-ranges-reopened.html");await html.saveAs(htmlPath);
     const body=await readFile(htmlPath,"utf8");
     assert(body.includes("FIRST-ONLY")&&body.includes("Neighbor 固有属性")&&!body.includes("SECOND-ONLY")&&!body.includes("NEVER-SHOW"));
+    assert(!body.includes("textarea.live-input") && !body.includes("element-metadata-editor"),"Export contains document styling only");
     assert.equal(await readFile(asset,"utf8"),code);
     await page.screenshot({path:join(evidence,"quote-ranges-reopened.png")});
     await action("ファイル","文書を閉じる");
