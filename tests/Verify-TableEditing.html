@@ -60,7 +60,7 @@ try{
     check(!await fullCandidate(x,[{...edits[0],text:expected.slice(0,-4)}]),'unterminated table accepted');
     check(tables(x.d)[1].outerHTML===saved,'other table changed');x.close();
     x=await fixture(prefix+edits[0].text+tail);t=first(x.d);
-    const set=(cell,value)=>{cell.click();const i=cell.querySelector('textarea');check(i,'direct input missing');i.value=value;i.dispatchEvent(new InputEvent('input',{bubbles:true}));return i};
+    const set=(cell,value)=>{const pencil=cell.querySelector('button.table-value-action');check(pencil,'cell value action missing');pencil.click();const i=cell.querySelector('textarea');check(i,'direct input missing');i.value=value;i.dispatchEvent(new InputEvent('input',{bubbles:true}));return i};
     set(t.rows[1].cells[1],'New');set(t.rows[2].cells[2],'Second');x.d.activeElement.blur();
     let changed=expected.replace('|||','||New|').replace('|Same ||Same','|Same ||Second');
     check((await x.read())[0].text===changed,'wrong duplicate or empty cell');
@@ -81,6 +81,9 @@ try{
     // raw source directly, keeping the completed cell edit and its history.
     x=await fixture(prefix+bodyTable+tail);t=first(x.d);
     const otherTable=tables(x.d)[1].outerHTML;
+    t.rows[1].cells[1].click();
+    check(x.d.activeElement.value===bodyTable,'normal cell click must edit its complete table source');
+    key(x.d.activeElement,'Escape');t=first(x.d);
     const cellInput=set(t.rows[1].cells[1],'New');
     cellInput.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}));
     cellInput.value='観測';

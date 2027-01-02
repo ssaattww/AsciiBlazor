@@ -1621,8 +1621,8 @@ try {
     $gridEmpty=$gridBefore.Replace('cols="1,1"','cols="1,1,1"').Replace('|Name|Value','|Name||Value').Replace('|Left|Right',"|||`r`n|Left||Right")
     Assert-GridBytes $gridEmpty
     Use-FilePicker $gridPath
-    $emptyCell=Get-GridCell '空のセル (2 行 2 列)'
-    Click-VisibleButton $emptyCell -Pointer
+    (Get-GridCell '空のセル (2 行 2 列)').SetFocus()
+    Click-VisibleButton (Wait-Until -Description 'Edit value action for exact empty cell' -Condition { Get-PickerItem '2 行 2 列の値を編集' }) -Pointer
     $null=Wait-Until -Description 'Empty center opens its own editor, not the adjacent plus' -Condition {
         $edit=Get-PickerItem '2 行 2 列のセル' $true
         $edit -and $edit.Current.HasKeyboardFocus -and $edit.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -ceq ''
@@ -1633,8 +1633,8 @@ try {
         $edit -and $edit.Current.HasKeyboardFocus -and $edit.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -ceq 'New'
     }
     # Distinct header/body text proves the exact cell still owns input after an empty column reopens.
-    $item=Get-GridCell 'Right'
-    Click-VisibleButton $item -Pointer
+    (Get-GridCell 'Right').SetFocus()
+    Click-VisibleButton (Wait-Until -Description 'Edit value action for original neighboring cell' -Condition { Get-PickerItem '3 行 3 列の値を編集' }) -Pointer
     $null=Wait-Until -Description 'Click opened the original neighboring cell' -Condition {
         $edit=Get-PickerItem '3 行 3 列のセル' $true
         $edit -and $edit.Current.HasKeyboardFocus -and $edit.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -ceq 'Right'
@@ -2091,7 +2091,7 @@ try {
     [IO.File]::WriteAllText($liveQuoteFile,$unsaved,$withBom)
     Use-FilePicker $liveQuoteFile
     Assert-PreviewText @('READ-THREE') @('READ-FOUR','READ-FIVE')
-    Click-VisibleButton (Wait-Until -Description 'Edit quotation target and range' -Condition { Get-PickerItem '引用元・範囲を変更' $true }) -Pointer
+    Click-VisibleButton (Wait-Until -Description 'Edit quotation target and range' -Condition { Get-PickerItem '引用元・範囲を変更' }) -Pointer
     $null=Wait-Until -Description 'Only the include directive is editable' -Condition { (Read-ListEditor '原文 6 行目') -ceq $directive }
     Assert-PreviewText @('READ-THREE','引用元と範囲') @('READ-FOUR','READ-FIVE')
     $null=Assert-PreviewFillsWindow 'live-quote-selected' '文書のプレビュー'
@@ -2103,7 +2103,7 @@ try {
         !$shown.Contains('引用元と範囲') -and $shown.Contains('READ-THREE') -and !$shown.Contains('READ-FOUR') -and !$shown.Contains('READ-FIVE') -and $null -eq (Read-ListEditor '原文 6 行目')
     }
     $null=Assert-PreviewFillsWindow 'live-quote-reclick-escape' '文書のプレビュー'
-    Click-VisibleButton (Wait-Until -Description 'Edit quotation target and range' -Condition { Get-PickerItem '引用元・範囲を変更' $true }) -Pointer
+    Click-VisibleButton (Wait-Until -Description 'Edit quotation target and range' -Condition { Get-PickerItem '引用元・範囲を変更' }) -Pointer
     $null=Wait-Until -Description 'Only the include directive is editable' -Condition { (Read-ListEditor '原文 6 行目') -ceq $directive }
     Send-OwnedMenuKey '{END}{LEFT}{BACKSPACE}5'
     Select-LiveLine '段落 9 行目' 'Neighbor'

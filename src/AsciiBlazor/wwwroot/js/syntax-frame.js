@@ -122,6 +122,14 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
         const button=document.createElement('button');
         button.type='button';button.className='drawio-handle';button.textContent='図を編集';image.after(button);
     }
+    // Keep the button free of authored text: copying a cell or comparing its
+    // rendered value must never include the pencil icon.
+    function showCellValueAction(cell){
+        const button=document.createElement('button');
+        button.type='button';button.className='table-value-action';button.tabIndex=-1;
+        button.ariaLabel=(cell.parentElement.rowIndex+1)+' 行 '+(cell.cellIndex+1)+' 列の値を編集';
+        button.title=button.ariaLabel;cell.append(button);
+    }
     function paint(b) {
         paintContent(b);
         if(b.group.quoteDirective){
@@ -138,8 +146,10 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
         const table=localTable(b);
         b.el.classList.toggle('editable-table',!!table);
         if(table){
+            const grid=tableGrid(b.raw,table);
             for(const row of table.rows)for(const cell of row.cells){
                 cell.tabIndex=0;cell.setAttribute('aria-label',cellName(cell,cell.textContent.trim()));
+                if(grid?.canEditCell(row.rowIndex,cell.cellIndex))showCellValueAction(cell);
             }
         }
         if(b.el.parentElement?.tagName==='LI')b.el.parentElement.setAttribute('aria-label',b.el.textContent);
@@ -577,13 +587,10 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
             const cell=event.target.closest('td,th');
             if(cell&&el.contains(cell)){
                 if(cell.closest('table')!==localTable(b))return;
-                const caret=document.caretRangeFromPoint?.(event.clientX,event.clientY);
-                let at=null;if(caret&&cell.contains(caret.startContainer)){
-                    const r=document.createRange();r.selectNodeContents(cell);r.setEnd(caret.startContainer,caret.startOffset);at=r.toString().length;
-                }
-                if(editInsertedCell(b,cell,at))return;
+                if(event.target.closest('button.table-value-action') && editInsertedCell(b,cell,0))return;
+                edit(b,0);return;
             }
-            if(!cell&&localTable(b)){edit(b,0);return;}
+            if(localTable(b)){edit(b,0);return;}
             const point=document.caretRangeFromPoint?.(event.clientX,event.clientY);
             let offset=0;
             if (point && el.contains(point.startContainer)) {
@@ -765,7 +772,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
                 notify(block);
             }
         }
-        else if(keepTable&&cellStart!==undefined){const cell=input.closest('td,th');input.replaceWith(document.createTextNode(input.value));if(cell)cell.setAttribute('aria-label',cellName(cell,input.value));}else paint(block);
+        else if(keepTable&&cellStart!==undefined){const cell=input.closest('td,th');input.replaceWith(document.createTextNode(input.value));if(cell){cell.setAttribute('aria-label',cellName(cell,input.value));showCellValueAction(cell);}}else paint(block);
         // An empty, newly split paragraph is only a caret position until the user types.
         if ((!block.raw || block.raw===block.placeholder) && block.group.blocks.length>1) {
             const g=block.group,index=g.blocks.indexOf(block);
@@ -1423,7 +1430,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
         const target=destination?.b??ordered().find(b=>b.el===event.target.closest('[data-live-id]'));
         const owner=target?.el.dataset.entryPart?null:metadataOwner(event.target);
         const ownerLine=owner?Number(owner.dataset.metadataLine):null;
-        const cell=event.target.closest('td,th');
+        const cell=event.target.closest('button.table-value-action')?.closest('td,th');
         let offset=destination?.pos??null;
         if(cell){offset=null;if(caret&&cell.contains(caret.startContainer)){
             const range=document.createRange();range.selectNodeContents(cell);range.setEnd(caret.startContainer,caret.startOffset);offset=range.toString().length;
