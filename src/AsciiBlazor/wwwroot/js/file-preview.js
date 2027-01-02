@@ -226,7 +226,7 @@ export async function prepareDocument(source, visual = false, live = false, imag
             quotes.fill(quoteResults);
             return Array.from(code, ([node, format]) => ({ text:node.textContent, ...format, ...quotes.codePlacement(node) }));
         },
-        async render(results, quoteResults = [], editFragment = false, colored = [], drawn = [], smallFigures = []) {
+        async render(results, quoteResults = [], editFragment = false, colored = [], drawn = [], editableFigures = []) {
             quotes.fill(quoteResults);
             for (const [index, image] of images.entries()) {
                 const value = results[index];
@@ -238,7 +238,7 @@ export async function prepareDocument(source, visual = false, live = false, imag
                         for (const key of ['width', 'height'])
                             if (/^[1-9]\d{0,3}$/.test(image[key])) element[key] = Number(image[key]);
                         image.placeholder.replaceWith(element);
-                        image.element=element;mapping?.rememberImage(element,image.target,smallFigures.includes(image.target));
+                        image.element=element;mapping?.rememberImage(element,image.target,editableFigures.includes(image.target));
                         continue;
                     } catch { reason = '画像の内容を表示できません。'; }
                 }
@@ -281,7 +281,7 @@ export async function prepareDocument(source, visual = false, live = false, imag
                 const originals=clean.querySelectorAll('img');
                 clone.querySelectorAll('img').forEach((el,i)=>{
                     const target=targets.get(originals[i]);
-                    if(target){el.dataset.editImageTarget=target;if(smallFigures.includes(target))el.dataset.smallDiagram='';}
+                    if(target){el.dataset.editImageTarget=target;if(editableFigures.includes(target))el.dataset.editableDiagram='';}
                 });
                 body=clone.innerHTML;
             }

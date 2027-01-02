@@ -117,7 +117,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
     const cellName=(cell,value)=>value||'空のセル ('+(cell.parentElement.rowIndex+1)+' 行 '+(cell.cellIndex+1)+' 列)';
     function syncFigureHandle(image){
         const existing=image.nextElementSibling?.matches('button.drawio-handle')?image.nextElementSibling:null;
-        if(!figuresAvailable||!image.hasAttribute('data-small-diagram')){existing?.remove();return;}
+        if(!figuresAvailable||!image.hasAttribute('data-editable-diagram')){existing?.remove();return;}
         if(existing)return;
         const button=document.createElement('button');
         button.type='button';button.className='drawio-handle';button.textContent='図を編集';image.after(button);
@@ -130,7 +130,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
             button.onclick=e=>{e.stopPropagation();edit(b,0);};
             b.el.append(button);
         }
-        for(const image of b.el.querySelectorAll('img[data-small-diagram]'))syncFigureHandle(image);
+        for(const image of b.el.querySelectorAll('img[data-editable-diagram]'))syncFigureHandle(image);
         // A newly restored block must not reuse a picture allocated by an older document quota.
         if(port)for(const node of b.el.querySelectorAll('[data-diagram-line]')){
             if(node.querySelector('img'))updateDiagram(node,b.raw,'作図を更新中…');
@@ -598,14 +598,14 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
                 return src===image.dataset.editImageTarget&&alt===image.alt;
             });
             const idx=candidates.length===1?candidates[0].i:null;
-            if(figuresAvailable && image && /\.(?:dio|drawio)\.svg$/i.test(image.dataset.editImageTarget??'')){
+            if(figuresAvailable && event.target.closest('button.drawio-handle') && image?.hasAttribute('data-editable-diagram')){
                 const target=image.dataset.editImageTarget;
                 const result=await editFigure(target);
                 if(!result?.ordinary){
                     if(result?.image){
                         function update(node){
                             if(node.dataset.editImageTarget!==target)return false;
-                            node.src=result.image;node.toggleAttribute('data-small-diagram',!!result.needsEditHandle);
+                            node.src=result.image;node.toggleAttribute('data-editable-diagram',!!result.needsEditHandle);
                             if(node.isConnected)syncFigureHandle(node);
                             return true;
                         }
@@ -1407,7 +1407,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
     function metadataOwner(target){
         if(target.closest('textarea,input,button,summary,details[data-source-drawer],.table-cell-menu'))return null;
         if(target.closest('[data-diagram-line],.drawio-handle') ||
-            target.closest('img[data-edit-image-target]')?.closest('[data-live-id]'))return null;
+            target.closest('img[data-edit-image-target]')?.closest('[data-live-id]') && target.closest('[data-block-origin]')?.dataset.originContext!=='image')return null;
         let block=target.closest('[data-block-origin]');
         if(block?.dataset.originContext==='paragraph' && block.dataset.metadataLine==null)
             {
@@ -1590,7 +1590,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
         if(figuresAvailable){
             const option=helper?.querySelector('option[value="insert:drawing"]');
             if(option)option.disabled=false;
-            for(const image of document.querySelectorAll('img[data-small-diagram]'))syncFigureHandle(image);
+            for(const image of document.querySelectorAll('img[data-editable-diagram]'))syncFigureHandle(image);
         }
         port.onmessage=({data,ports})=>{
             if(data?.type==='appearance'){ports[0]?.postMessage(replaceAppearance(data.layout));return;}

@@ -25,7 +25,7 @@ public partial class FilePreview : IAsyncDisposable
             await controller.InvokeVoidAsync("insertElement", kind);
     }
 
-    public sealed record LiveImages(string[] Values, string[] SmallEditableFigures);
+    public sealed record LiveImages(string[] Values, string[] EditableFigures);
 
     [JSInvokable]
     public async Task<LiveImages> ReadLiveImages(int session, string[] targets)
@@ -35,7 +35,7 @@ public partial class FilePreview : IAsyncDisposable
         var resolver = new DocumentImages(path);
         var result = new List<string>(targets.Length);
         foreach (var target in targets) result.Add(await resolver.ReadAsync(target));
-        return session == visualSession ? new(result.ToArray(), resolver.SmallEditableFigures.Count != 0 && FigureEditor is not null ? [.. resolver.SmallEditableFigures] : []) : new([], []);
+        return session == visualSession ? new(result.ToArray(), resolver.EditableFigures.Count != 0 && FigureEditor is not null ? [.. resolver.EditableFigures] : []) : new([], []);
     }
 
     /// <summary>編集中のコードだけを現在有効なプラグインで色分けします。</summary>

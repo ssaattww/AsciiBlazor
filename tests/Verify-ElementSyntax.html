@@ -16,7 +16,7 @@ async function fixture(source,assets={},listEntries=[]){
     const {html,slots}=view.editable(true), f=document.createElement('iframe');
     f.allow='focus-without-user-activation *';f.style='width:800px;height:450px';f.sandbox.add('allow-scripts','allow-same-origin');document.body.append(f);
     const calls=[];const ctrl=mountVisual(f,html,{invokeMethodAsync:async(method,...args)=>{
-        if(method==='ReadLiveImages')return {values:args[1].map(t=>assets[t]),smallEditableFigures:[]};
+        if(method==='ReadLiveImages')return {values:args[1].map(t=>assets[t]),editableFigures:[]};
         calls.push([method,...args]);return false;
     }},1,false,listEntries);
     await ctrl.read();ctrl.resume();const d=f.contentDocument;

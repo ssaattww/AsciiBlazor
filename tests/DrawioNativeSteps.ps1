@@ -12,8 +12,8 @@ function Save-DrawioWindow([string]$name) {
     } finally { $graphics.Dispose();$bitmap.Dispose() }
 }
 function Open-ExistingFigure {
-    $image=Wait-Until -Description 'Draw.io image in document' -Condition { Find-VisibleName '温度の作図例' }
-    Click-VisibleButton $image -Pointer
+    $handle=Wait-Until -Description 'Draw.io edit button in document' -Condition { Find-VisibleName '図を編集' }
+    Click-VisibleButton $handle -Pointer
 }
 function Wait-DiagramReady {
     $button=Wait-Until -Description 'Official editor loaded its model' -Condition { $b=Find-VisibleName '図を保存';if ($b -and $b.Current.IsEnabled) { $b } }

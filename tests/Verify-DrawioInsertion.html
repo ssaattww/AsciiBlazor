@@ -32,7 +32,7 @@ async function insert(source,line,dir,{typed=null,earlier=null,cancel=false,smal
                 check(small&&args[1]===expected&&draft===null,'existing unsaved figure target');
                 if(nextImage===null)return null;
                 images[expected]=nextImage;
-                return {ordinary:false,image:nextImage,needsEditHandle:nextImage===tiny};
+                return {ordinary:false,image:nextImage,needsEditHandle:true};
             }
             check(args[1]===null&&/^figure-[a-f0-9]{32}\.drawio\.svg$/.test(draft.name),'new figure name');
             macro='image::'+draft.name+'[図]';
@@ -42,9 +42,9 @@ async function insert(source,line,dir,{typed=null,earlier=null,cancel=false,smal
             check(candidate.imageTargets().join()===expected,'candidate image directory differs from expected: '+candidate.imageTargets().join());
             if(cancel)return null;
             images[expected]=small?tiny:svg;
-            return {reference:draft.name,image:images[expected],target:expected,needsEditHandle:small};
+            return {reference:draft.name,image:images[expected],target:expected,needsEditHandle:true};
         }
-        if(method==='ReadLiveImages')return {values:args[1].map(target=>images[target]),smallEditableFigures:images[expected]===tiny?[expected]:[]};
+        if(method==='ReadLiveImages')return {values:args[1].map(target=>images[target]),editableFigures:[expected]};
         return false;
     }},1,true);
     try{
@@ -78,13 +78,13 @@ async function insert(source,line,dir,{typed=null,earlier=null,cancel=false,smal
         if(small){
             const handle=()=>visible()?.nextElementSibling?.matches('button.drawio-handle');
             async function picture(data){
-                await until(()=>visible()?.src===data&&!!handle()===(data===tiny),'updated picture/handle incorrect');
+                await until(()=>visible()?.src===data&&!!handle(),'updated picture/handle incorrect');
                 const block=visible().closest('.live-block');
                 block.focus();block.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
                 const input=block.querySelector('textarea');
                 check(input?.value===macro,'opening figure source changed its reference');
                 input.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
-                check(visible()?.src===data&&!!handle()===(data===tiny),'raw Enter/Esc restored stale inserted picture');
+                check(visible()?.src===data&&!!handle(),'raw Enter/Esc restored stale inserted picture');
             }
             async function save(data){
                 nextImage=data;
@@ -114,7 +114,7 @@ async function insert(source,line,dir,{typed=null,earlier=null,cancel=false,smal
         ctrl.resume();await until(()=>!doc.body.inert,'locked after redo');
         doc.querySelector('textarea')?.blur();
         await until(visible,'redo lost correct image directory');
-        if(small)await until(()=>visible()?.src===images[expected]&&!visible().nextElementSibling?.matches('button.drawio-handle'),'redo restored an obsolete figure');
+        if(small)await until(()=>visible()?.src===images[expected]&&visible().nextElementSibling?.matches('button.drawio-handle'),'redo restored an obsolete figure');
     }finally{ctrl.close();frame.remove();}
 }
 async function reopenSmall(enabled){
@@ -122,15 +122,15 @@ async function reopenSmall(enabled){
     const source='= T\n:imagesdir: ./assets/\n\nimage::blank.drawio.svg[図]\n\nimage::pixel.drawio.svg[通常画像]';
     const view=await prepareDocument(source,true,true);
     const shared=await view.render([tiny,tiny],[],false,[],[],[target]);
-    check(!shared.includes('data-small-diagram')&&!shared.includes('図を編集'),'sharing includes editing affordance');
+    check(!shared.includes('data-editable-diagram')&&!shared.includes('図を編集'),'sharing includes editing affordance');
     const {html}=view.editable(true,[],enabled),frame=document.createElement('iframe');frame.allow='focus-without-user-activation *';frame.style='width:800px;height:450px';frame.sandbox.add('allow-scripts','allow-same-origin');document.body.append(frame);
     const calls=[];let current=tiny,nextImage=null;
     const ctrl=mountVisual(frame,html,{invokeMethodAsync:async(method,...args)=>{
         if(method==='EditFigure'){
             calls.push(args[1]);if(nextImage===null)return null;
-            current=nextImage;return {ordinary:false,image:current,needsEditHandle:current===tiny};
+            current=nextImage;return {ordinary:false,image:current,needsEditHandle:true};
         }
-        if(method==='ReadLiveImages')return {values:args[1].map(t=>t===target?current:tiny),smallEditableFigures:current===tiny?[target]:[]};
+        if(method==='ReadLiveImages')return {values:args[1].map(t=>t===target?current:tiny),editableFigures:[target]};
         return false;
     }},1,enabled);
     try{
@@ -145,18 +145,18 @@ async function reopenSmall(enabled){
         check(calls[0]===target&&button()&&!d.querySelector('textarea'),'cancel changed source or removed empty diagram handle');
         nextImage=svg;
         button().click();await until(()=>calls.length===2&&!d.body.inert,'blank diagram did not reopen');
-        check(!button()&&getImage(target).src===svg,'saving visible drawing did not replace blank handle');
+        check(button()&&getImage(target).src===svg,'saving visible drawing did not replace blank handle');
         function checkRaw(data){
             const block=getImage(target).closest('.live-block');
-            block.focus();block.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
+            getImage(target).click();
             const input=block.querySelector('textarea');check(input?.value==='image::blank.drawio.svg[図]','existing figure source changed');
             input.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
-            check(getImage(target)?.src===data&&!!button()===(data===tiny),'raw Enter/Esc restored stale existing picture');
+            check(getImage(target)?.src===data&&!!button(),'raw Enter/Esc restored stale existing picture');
             check(getImage(ordinary)?.src===tiny&&!getImage(ordinary).nextElementSibling?.matches('button.drawio-handle'),'figure update changed another image');
         }
         checkRaw(svg);
         nextImage=tiny;
-        getImage(target).click();await until(()=>calls.length===3&&!d.body.inert,'visible figure did not reopen');
+        button().click();await until(()=>calls.length===3&&!d.body.inert,'visible figure did not reopen');
         checkRaw(tiny);
         nextImage=null;button().click();await until(()=>calls.length===4&&!d.body.inert,'cancel did not close existing figure');
         checkRaw(tiny);
