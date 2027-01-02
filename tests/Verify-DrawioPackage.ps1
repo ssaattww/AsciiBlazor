@@ -18,7 +18,13 @@ try {
     foreach ($bridge in @('index.html','surface.js','editor.csp')) {
         Copy-Item -LiteralPath (Join-Path $plugins "$module/bridge/$bridge") -Destination $payload
     }
-    Copy-Item -LiteralPath $setup -Destination (Split-Path -Parent $payload)
+    $moduleDir=Split-Path -Parent $payload
+    Copy-Item -LiteralPath $setup -Destination $moduleDir
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../LICENSE') -Destination (Join-Path $moduleDir 'LICENSE.txt')
+    # Native AOT links the .NET runtime into setup; carry the runtime's notices with that binary.
+    $dotnetDir=Split-Path -Parent (Get-Command dotnet -CommandType Application | Select-Object -First 1).Source
+    Copy-Item -LiteralPath (Join-Path $dotnetDir 'LICENSE.txt') -Destination (Join-Path $moduleDir 'DOTNET-LICENSE.txt')
+    Copy-Item -LiteralPath (Join-Path $dotnetDir 'ThirdPartyNotices.txt') -Destination (Join-Path $moduleDir 'DOTNET-ThirdPartyNotices.txt')
     Compress-Archive -LiteralPath @((Join-Path $package "$module.dll"),(Join-Path $package $module)) -DestinationPath $zip
 
     # Start with an actual host but no Draw.io DLL/bridge. Restore both solely from the independent ZIP.
