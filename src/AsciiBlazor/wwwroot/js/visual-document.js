@@ -592,6 +592,7 @@ export function editableDocument(sourceTree, baseCss, policy, mapping, syntax = 
 }
 
 const mounts = new WeakMap();
+const keyboardHandoffs = new WeakMap();
 export function initializeSourceEditor(editor,offset){
     let composing=false;
     editor.addEventListener('compositionstart',()=>{composing=true;});
@@ -758,16 +759,37 @@ export function mountVisual(frame, html, dotnet, generation, figures = false, li
     frame.srcdoc = html;
     let recoverySent;
     const recoveryReady = restorePending ? new Promise(resolve=>recoverySent=resolve) : Promise.resolve();
+    function cancelKeyboardHandoff() {
+        const handoff = keyboardHandoffs.get(frame);
+        handoff?.cancel();
+        return handoff;
+    }
     function returnKeyboard(owner) {
+        const handoff = cancelKeyboardHandoff();
         if (!document.hasFocus()) return false;
-        if (document.activeElement === owner) frame.focus({preventScroll:true});
+        const active = document.activeElement;
+        // Native accessibility/iframe replacement can release DOM focus to BODY
+        // without a user leaving the editor. Only a retained handoff may recover it.
+        if (active === owner || active === document.body && handoff?.owner === owner)
+            frame.focus({preventScroll:true});
         return document.activeElement === frame;
     }
     const controller = {
         holdKeyboard(owner) {
+            cancelKeyboardHandoff();
             const active = document.activeElement;
-            if (document.hasFocus() && (active === frame || owner.contains(active) && active.matches('textarea.element-metadata-editor')))
-                owner.focus({preventScroll:true});
+            if (!document.hasFocus() || !(active === frame || active === owner ||
+                owner.contains(active) && active.matches('textarea.element-metadata-editor'))) return;
+            const abort = new AbortController();
+            const cancel = () => { abort.abort(); keyboardHandoffs.delete(frame); };
+            keyboardHandoffs.set(frame,{owner,cancel});
+            const options = {capture:true,signal:abort.signal};
+            document.addEventListener('pointerdown', e=>{if(e.target!==frame)cancel();}, options);
+            document.addEventListener('focusin', e=>{
+                if(e.target!==owner&&e.target!==frame&&e.target!==document.body)cancel();
+            }, options);
+            document.addEventListener('keydown', e=>{if(e.key==='Tab')cancel();}, options);
+            owner.focus({preventScroll:true});
         },
         returnKeyboard,
         read() {
@@ -799,7 +821,8 @@ export function mountVisual(frame, html, dotnet, generation, figures = false, li
         resume() { port1.postMessage('resume'); },
         metadataSpace(height,line,token,focus,part=null) { return ready.then(()=>port1.postMessage({type:'metadata-space',height,line,token,focus,part})); },
         metadataScroll(scroll) { return ready.then(()=>port1.postMessage({type:'metadata-scroll',scroll})); },
-        close() {
+        close(preserveKeyboard = false) {
+            if (!preserveKeyboard) cancelKeyboardHandoff();
             window.removeEventListener('message', connect);
             port1.close();
             if (mounts.get(frame)?.controller === controller) mounts.delete(frame);

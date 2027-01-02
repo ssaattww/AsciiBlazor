@@ -347,7 +347,7 @@ public partial class FilePreview : IAsyncDisposable
         {
             var previous = controller;
             controller = null;
-            await previous.InvokeVoidAsync("close");
+            await previous.InvokeVoidAsync("close", preserveListHistory && visualKeyboardHandoff);
             await previous.DisposeAsync();
         }
     }

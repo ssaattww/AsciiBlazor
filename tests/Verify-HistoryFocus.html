@@ -37,8 +37,8 @@ try{
     const [file,save]=nav.querySelectorAll('button');let saves=0;save.onclick=()=>saves++;
     const openFile=()=>{file.focus();file.click();};
     const replacement=await prepareDocument(initial,true,true);
-    for (const phase of ['before-handoff','in-transit','inside-editor']) {
-        owner.focus();controller.close();
+    for (const phase of ['before-handoff','in-transit','passive-release','outside-pointer']) {
+        frame.focus();controller.holdKeyboard(owner);controller.close(true);
         const oldDocument=frame.contentDocument;
         controller=mountVisual(frame,replacement.editable(true,[],false,true).html,priorHost,++session,false,[],true);
         await until(()=>frame.contentDocument!==oldDocument&&frame.contentDocument.querySelector("[data-live-line]"));
@@ -47,13 +47,18 @@ try{
         if(active()===target)throw Error("未復元の項目を編集できる");
         if(!frame.contentDocument.body.inert)throw Error("履歴の復元前に編集が有効");
         if (phase==='before-handoff') openFile();
+        if (phase==='outside-pointer') document.body.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}));
+        if (phase==='passive-release'||phase==='outside-pointer') owner.blur();
         // Restore not just the selection but the text and undo stack captured before indentation.
         await controller.focusListItem({line:1,offset:1},null,savedBefore,owner);
         if (phase==='in-transit') openFile();
         // A read on the same channel acknowledges all preceding messages.
         await verifySource('* A1\n* B2');
-        if (phase==='inside-editor') {
-            if (document.activeElement!==frame || field()?.value!=='* B2') throw Error('項目の選択復元');
+        if (phase==='passive-release') {
+            if (document.activeElement!==frame || field()?.value!=='* B2') throw Error('受動的なフォーカス解除後の項目選択復元');
+        } else if(phase==='outside-pointer'){
+            if(document.activeElement!==document.body||field())throw Error('外部操作後にフォーカスを奪った');
+            frame.focus();
         } else {
             if(document.activeElement!==file || !save.getClientRects().length) throw Error('履歴復元でファイルメニューを閉じた: '+phase);
             save.focus();save.click();

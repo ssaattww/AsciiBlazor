@@ -1352,8 +1352,20 @@ try {
         (Read-ListEditor $siblingLabel) -ceq '* Sibling' -and (Get-ListEditorLeft $siblingLabel) -lt ($outerLeft+4)
     }
     Send-OwnedMenuKey '^y'
-    $null=Wait-Until -Description 'Redo marker restores nested position' -Condition {
-        (Read-ListEditor $siblingLabel) -ceq '** Sibling' -and (Get-ListEditorLeft $siblingLabel) -gt ($outerLeft+4)
+    try {
+        $null=Wait-Until -Description 'Redo marker restores nested position' -Condition {
+            (Read-ListEditor $siblingLabel) -ceq '** Sibling' -and (Get-ListEditorLeft $siblingLabel) -gt ($outerLeft+4)
+        }
+    } catch {
+        try {
+            $focused=[System.Windows.Automation.AutomationElement]::FocusedElement
+            $redoValue=Read-ListEditor $siblingLabel
+            $redoLeft=Get-ListEditorLeft $siblingLabel
+            Write-Host "Redo marker: value=[$redoValue] left=$redoLeft expectedLeftGreaterThan=$($outerLeft+4) focus=$($focused.Current.Name) type=$($focused.Current.ControlType.ProgrammaticName)"
+        } catch { Write-Host "Redo marker diagnostic unavailable: $_" }
+        try { $null=Assert-PreviewFillsWindow 'retag-redo-failure' '文書のプレビュー' }
+        catch { Write-Host "Redo marker screenshot unavailable: $_" }
+        throw
     }
     Send-OwnedMenuKey '^y'
     $null=Wait-Until -Description 'Redo body keeps nested position and closes raw editor' -Condition {
