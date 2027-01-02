@@ -497,6 +497,10 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
             const id=++formatId,rect=cell.getBoundingClientRect(),caption=table.caption?.textContent??'';
             selectedTableCell={id,b,cell,raw:b.raw,caption};
             cell.setAttribute('data-table-selected','');
+            if(pair&&!range){
+                rangeStart=cell;rangeEnd=pair;
+                cell.setAttribute('data-span-selection','');pair.setAttribute('data-span-selection','');
+            }
             port.postMessage({type:'table-selection',id,raw:b.raw,signature:tableSignature(table),row:(range?rangeStart:cell).parentElement.rowIndex,column:logicalColumn(table,range?rangeStart:cell),
                 endRow:(range?rangeEnd:pair??cell).parentElement.rowIndex,endColumn:logicalColumn(table,range?rangeEnd:pair??cell),split:!range&&!pair&&(cell.colSpan>1||cell.rowSpan>1),
                 x:rect.left,y:rect.bottom,context:b.group.tableContext,tableCaption:b.group.tableCaption,caption});

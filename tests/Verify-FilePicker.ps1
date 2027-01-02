@@ -1685,11 +1685,11 @@ try {
 
     # Use a physical right click. The commands are rendered outside the document
     # frame by Razor; the final byte comparison also checks the source after both edits.
-    function Open-SelectedCellMenu([string]$Value) {
+    function Open-SelectedCellMenu([string]$Value, [switch]$RightEdge) {
         $cell=Get-GridCell $Value
         $r=$cell.Current.BoundingRectangle
         $p=[AppSmokeInput+POINT]::new()
-        $p.X=[int]($r.Left+$r.Width/2)
+        $p.X=if ($RightEdge) { [int]($r.Right-2) } else { [int]($r.Left+$r.Width/2) }
         $p.Y=[int]($r.Top+$r.Height/2)
         $area=(Find-VisibleName '文書のプレビュー').Current.BoundingRectangle
         $pids=@($process.Id)+@(Get-CimInstance Win32_Process -Filter "Name = 'msedgewebview2.exe'" | Where-Object { $_.CommandLine -like "*$userData*" } | ForEach-Object { $_.ProcessId })
@@ -1781,6 +1781,39 @@ try {
     $null=Get-GridCell '空のセル (2 行 2 列)'
     if ($ExportEvidencePath) { (Capture-GridPreview $area 'span-06-reopened').Dispose() }
     Write-Host 'PASS: native pointer rectangle, join all four values, split, exact original document bytes and reopen.'
+
+    # Exercise the shared boundary and both directions on the catalog’s actual table.
+    $catalogStart=[Array]::IndexOf($sample,'.結合セル')
+    if ($catalogStart -lt 0) { throw 'The catalog table is missing.' }
+    $open=[Array]::IndexOf($sample,'|===',$catalogStart)
+    $close=[Array]::IndexOf($sample,'|===',$open+1)
+    $body=$sample[$catalogStart..$close] -join "`n"
+    foreach ($op in @('左右に分割','上下に分割','セルを結合')) {
+        $gridPath=Join-Path $fixtures.FullName ("catalog-span-"+$op+".adoc")
+        $source="= Catalog`n`n"+$body+"`n`nNeighbor`n"
+        [IO.File]::WriteAllText($gridPath,$source,$withBom)
+        Use-FilePicker $gridPath
+        $null=Get-GridCell '左'
+        $area=(Find-VisibleName '文書のプレビュー').Current.BoundingRectangle
+        $edge=$op -eq 'セルを結合'
+        Open-SelectedCellMenu '左' -RightEdge:$edge
+        $button=Wait-Until -Description "Catalog menu: $op" -Condition { Find-VisibleName $op }
+        if ($ExportEvidencePath) { (Capture-GridPreview $area ("catalog-span-menu-"+$op)).Dispose() }
+        Click-VisibleButton $button -Pointer
+        switch ($op) {
+            '左右に分割' { $want=$source.Replace('cols="1,1"','cols="1,1,2"').Replace('2+|両方の列','3+|両方の列').Replace('|左 |右','|左 | |右'); $cell='空のセル (2 行 2 列)' }
+            '上下に分割' { $want=$source.Replace('|左 |右',"|左 .2+|右`n|"); $cell='空のセル (3 行 1 列)' }
+            'セルを結合' { $want=$source.Replace('|左 |右','2+|左 / 右 '); $cell='左 / 右' }
+        }
+        $null=Get-GridCell $cell
+        Open-MenuCommand 'ファイル' '文書を保存'
+        Assert-GridBytes $want
+        Use-FilePicker $gridPath
+        $null=Get-GridCell $cell
+        $null=Get-GridCell '両方の列'
+        if ($ExportEvidencePath) { (Capture-GridPreview $area ("catalog-span-reopened-"+$op)).Dispose() }
+    }
+    Write-Host 'PASS: catalog boundary merge and both ordinary-cell splits save and reopen with exact bytes.'
 
     # The special table is second in the document. While the preceding
     # paragraph owns focus, a native hover and click must commit it without

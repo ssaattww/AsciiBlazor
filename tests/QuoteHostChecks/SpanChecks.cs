@@ -44,6 +44,12 @@ internal static class SpanChecks
         if (down?.Edit.Raw != catalog.Replace("|左 |右","|左 .2+|右\n|") ||
             down.Expected[1].Cells[1] != Cell("右",1,2) || down.Expected[2].Cells.Single() != Cell(""))
             throw new Exception("Split top/bottom must keep the neighboring cell across the new row.");
+        var weighted = FormattedTable.ChangeSpan(source.Replace("1,1,1","2,3,5"),rows,1,1,1,1,SplitLeftRight).Candidate;
+        if (weighted is null || !weighted.Edit.Raw.Contains("[cols=\"4,3,3,10\",role=custom]"))
+            throw new Exception("A single split must preserve relative widths and custom table attributes.");
+        if (FormattedTable.ChangeSpan(source, [rows[0] with { Section = "THEAD" },rows[1]],0,1,0,1,SplitTopBottom).Candidate is not null ||
+            FormattedTable.ChangeSpan(source.Replace("1,1,1","<1,>1,1"),rows,1,1,1,1,SplitLeftRight).Candidate is not null)
+            throw new Exception("Preserve the header or mixed column formatting when the split cannot be represented.");
         Console.WriteLine("PASS PSV span: joins nonempty values, rectangle, split, header and markup refusal, ordinary cell division on both axes");
     }
 }

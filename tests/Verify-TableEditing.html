@@ -287,9 +287,12 @@ try{
     // A physical secondary click on the visible plus must use both sides of
     // the edge. The primary click is still the insertion command tested above.
     for (const [side,expected] of [['right',[1,0,1,1]],['bottom',[1,0,2,0]]]) {
-        let coords;
+        let coords,highlighted;
         x=await fixture(prefix+bodyTable+tail,async(method,session,raw,signature,row,col,x,y,context,caption,expectedCaption,endRow,endCol)=>{
-            if(method==='SelectTableOperation')coords=[row,col,endRow,endCol];
+            if(method==='SelectTableOperation'){
+                coords=[row,col,endRow,endCol];
+                highlighted=[...t.querySelectorAll('[data-span-selection]')].map(c=>[c.parentElement.rowIndex,c.cellIndex]);
+            }
         });
         t=first(x.d);
         const cell=t.rows[1].cells[0],plus=hover(cell,side),r=plus.getBoundingClientRect();
@@ -297,7 +300,8 @@ try{
         check(target===plus,'plus is not the boundary target');
         target.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,button:2,clientX:px,clientY:py}));
         await until(()=>coords,'boundary context did not reach table menu '+side);
-        check(coords.join()===expected.join(),'wrong adjacent cells on '+side+': '+coords);x.close();
+        check(coords.join()===expected.join(),'wrong adjacent cells on '+side+': '+coords);
+        check(highlighted.flat().join()===expected.join(),'boundary failed to highlight both selected cells: '+side);x.close();
     }
     // Standalone fragment reparse must retain the original parser-assigned
     // document-wide caption prefix, not number the second table as Table 1.
