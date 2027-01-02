@@ -71,17 +71,27 @@ export async function verifyInsertions({page,frame,action,pick,evidence,temp,mea
     await pencil.click();
     const value=frame().getByRole("textbox",{name:"2 行 3 列のセル",exact:true});
     await value.waitFor();assert.equal(await value.inputValue(),"セル2・3");
-    await value.press("Enter");
+    await value.fill("右セル");
+    // Leave the first editor active: a physical hover/click on the next pencil
+    // must commit that cell, without opening or replacing the whole table.
+    const next=frame().getByRole("cell",{name:"セル2・2",exact:true});
+    await next.hover();
+    await next.getByRole("button",{name:"2 行 2 列の値を編集",exact:true}).click();
+    const nextValue=frame().getByRole("textbox",{name:"2 行 2 列のセル",exact:true});
+    await nextValue.waitFor();assert.equal(await nextValue.inputValue(),"セル2・2");
+    await frame().getByRole("cell",{name:"右セル",exact:true}).waitFor();
+    await nextValue.fill("中央セル");await nextValue.press("Enter");
     await page.screenshot({path:join(evidence,"inserted-table.png")});
     const [saved]=await Promise.all([page.waitForEvent("download"),action("ファイル","編集した文書のコピーをダウンロード")]);
     const copy=join(temp,"inserted-copy.adoc");await saved.saveAs(copy);
-    const expected=source.replace("LeftRight","Left\r\n\r\n"+table+"\r\n\r\nRight");
+    const expected=source.replace("LeftRight","Left\r\n\r\n"+table.replace("セル2・2 |セル2・3","中央セル |右セル")+"\r\n\r\nRight");
     assert.deepEqual(await readFile(copy),Buffer.from(expected));
     assert.deepEqual(await readFile(file),Buffer.from(source));
     await page.getByRole("button",{name:"コピーを取得できたことを確認",exact:true}).click();
     await action("ファイル","文書を閉じる");
     await pick("文書を開く",copy);
-    await frame().getByText("セル2・3",{exact:true}).waitFor();
+    await frame().getByText("中央セル",{exact:true}).waitFor();
+    await frame().getByText("右セル",{exact:true}).waitFor();
     await page.screenshot({path:join(evidence,"insertion-reopened.png")});
     await action("ファイル","文書を閉じる");
     if(measure)console.log("INSERTION_TIMES "+JSON.stringify(times));

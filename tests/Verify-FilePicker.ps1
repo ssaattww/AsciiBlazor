@@ -1197,6 +1197,18 @@ try {
         }
         Write-Host "Native mouse move: requested=$($point.X),$($point.Y) actual=$($actual.X),$($actual.Y)"
     }
+    function Click-GridPencil([string]$value, [string]$label) {
+        $r=(Get-GridCell $value).Current.BoundingRectangle
+        $p=[AppSmokeInput+POINT]::new()
+        $p.X=[int]($r.Left+$r.Width/2);$p.Y=[int]($r.Top+$r.Height/2)
+        $area=(Find-VisibleName '文書のプレビュー').Current.BoundingRectangle
+        $pids=@($process.Id)+@(Get-CimInstance Win32_Process -Filter "Name = 'msedgewebview2.exe'" | Where-Object { $_.CommandLine -like "*$userData*" } | ForEach-Object { $_.ProcessId })
+        Move-GridPointer $p $area $pids
+        $button=Wait-Until -Description "Hover reveals $label" -Condition { Get-PickerItem $label }
+        $image=Capture-GridPreview $area ("grid-pencil-"+($label -replace '[^0-9]+','-')+"hover")
+        $image.Dispose()
+        Click-VisibleButton $button -Pointer
+    }
     function Capture-GridPreview($area,[string]$Name) {
         if ([AppSmokeInput]::GetForegroundWindow() -ne $AppHandle) { throw 'Grid screenshot lost foreground.' }
         $bitmap=[Drawing.Bitmap]::new([int]$area.Width,[int]$area.Height)
@@ -1338,8 +1350,7 @@ try {
     $gridEmpty=$gridBefore.Replace('cols="1,1"','cols="1,1,1"').Replace('|Name|Value','|Name||Value').Replace('|Left|Right',"|||`r`n|Left||Right")
     Assert-GridBytes $gridEmpty
     Use-FilePicker $gridPath
-    (Get-GridCell '空のセル (2 行 2 列)').SetFocus()
-    Click-VisibleButton (Wait-Until -Description 'Edit value action for exact empty cell' -Condition { Get-PickerItem '2 行 2 列の値を編集' }) -Pointer
+    Click-GridPencil '空のセル (2 行 2 列)' '2 行 2 列の値を編集'
     $null=Wait-Until -Description 'Empty center opens its own editor, not the adjacent plus' -Condition {
         $edit=Get-PickerItem '2 行 2 列のセル' $true
         $edit -and $edit.Current.HasKeyboardFocus -and $edit.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -ceq ''
@@ -1350,8 +1361,7 @@ try {
         $edit -and $edit.Current.HasKeyboardFocus -and $edit.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -ceq 'New'
     }
     # Distinct header/body text proves the exact cell still owns input after an empty column reopens.
-    (Get-GridCell 'Right').SetFocus()
-    Click-VisibleButton (Wait-Until -Description 'Edit value action for original neighboring cell' -Condition { Get-PickerItem '3 行 3 列の値を編集' }) -Pointer
+    Click-GridPencil 'Right' '3 行 3 列の値を編集'
     $null=Wait-Until -Description 'Click opened the original neighboring cell' -Condition {
         $edit=Get-PickerItem '3 行 3 列のセル' $true
         $edit -and $edit.Current.HasKeyboardFocus -and $edit.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -ceq 'Right'
