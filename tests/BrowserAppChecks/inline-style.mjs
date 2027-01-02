@@ -101,7 +101,7 @@ export async function verifyStyleKeys({page,frame,pick,temp},mode="razor"){
 }
 
 // These physical clicks use the pre-open coordinates, without waiting for the option list.
-export async function verifyStyleHandoff({page,frame,pick,temp},above){
+export async function verifyStyleHandoff({page,frame,action,pick,temp},above){
     const file=join(temp,"style-handoff-"+above+".adoc"), body=frame().locator("body");
     await writeFile(file,"= Handoff\n\n"+(above?"Neighbor\n\nLeft *Value* right.":"Left *Value* right.\n\nNeighbor")+"\n");await pick("文書を開く",file);
     const word=decorated(frame,"Value","strong"), neighbor=frame().getByText("Neighbor",{exact:true}).last(), raw=input(frame);
@@ -127,6 +127,9 @@ export async function verifyStyleHandoff({page,frame,pick,temp},above){
     await decorated(frame,"Value","em").waitFor();await page.keyboard.press("Escape");
     await decorated(frame,"Value","em").click();assert.equal(await raw.inputValue(),"_Value_");await page.keyboard.press("Escape");
     assert.equal(await body.evaluate(()=>window.styleTrips),0);
+    // This fixture intentionally changes both pieces of source. Close it before the next case.
+    page.once("dialog",d=>d.accept());await action("ファイル","文書を閉じる");
+    await page.getByRole("status").filter({hasText:"文書を閉じました"}).waitFor();
     console.log("PASS: native one-click handoff "+(above?"above":"below")+", typed in neighbor, applied while helper transport held.");
 }
 export async function verifyVisibleStyleKeys({page,frame,pick,temp}){

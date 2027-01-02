@@ -51,7 +51,7 @@ try {
     const pick=async(name,file)=>{const [chooser]=await Promise.all([page.waitForEvent("filechooser"),action("ファイル",name)]);await chooser.setFiles(file);};
     const frame=()=>page.frameLocator("iframe");
     if(process.argv[4]==="visible-keys")await verifyVisibleStyleKeys({page,frame,pick,temp});
-    else if(process.argv[4]==="handoff")await verifyStyleHandoff({page,frame,pick,temp},process.argv[5]==="above");
+    else if(process.argv[4]==="handoff")await verifyStyleHandoff({page,frame,action,pick,temp},process.argv[5]==="above");
     else if(process.argv[4]==="style-test")await verifyInlineStyle({page,frame,action,pick,evidence,temp});
     else if(process.argv[4]==="style-keys")await verifyStyleKeys({page,frame,pick,temp},process.argv[5]);
     else if(process.argv[4]==="style")await measureInlineStyle({page,frame,pick,temp},process.argv[5]);

@@ -161,8 +161,8 @@ try {
     await verifyQuoteRanges({page,frame,action,pick,evidence,temp});
     await verifyQuoteColor({page,frame,action,pick,evidence,temp});
     await verifyVisibleStyleKeys({page,frame,pick,temp});
-    await verifyStyleHandoff({page,frame,pick,temp},false);
-    await verifyStyleHandoff({page,frame,pick,temp},true);
+    await verifyStyleHandoff({page,frame,action,pick,temp},false);
+    await verifyStyleHandoff({page,frame,action,pick,temp},true);
     await verifyInlineStyle({page,frame,action,pick,evidence,temp});
     await verifyStyleKeys({page,frame,pick,temp});
     await verifyImageEditing({page,frame,action,pick,evidence,temp});
