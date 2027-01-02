@@ -88,6 +88,19 @@ export async function verifyInsertions({page,frame,action,pick,evidence,temp,mea
     await openLayout();await rows.fill("2");await cols.fill("3");
     await layout.getByRole("checkbox").check();await apply.click();
     await expectRaw(beforeLayout);
+    // h before an existing separator styles the following cell. Preserve the exact raw table.
+    const styled=beforeLayout.replace("セル1・1 |セル1・2","残す h|消す");
+    await raw.fill(styled);await raw.press("Shift+F10");await context.waitFor();
+    assert.equal(await layout.count(),0);assert.equal(await raw.inputValue(),styled);
+    await context.press("Escape");await expectRaw(styled);
+    // The same h at the end of a line is text; refuse only the column increase that reinterprets it.
+    const literalTail=beforeLayout.replace("セル1・3\n","末尾 h\n");
+    await raw.fill(literalTail);await openLayout();await cols.fill("4");
+    await layout.getByRole("status").filter({hasText:"セル末尾の文字"}).waitFor();
+    assert(await apply.isDisabled());await page.screenshot({path:join(evidence,"table-layout-literal-tail.png")});
+    await cols.fill("3");await rows.fill("3");assert(await apply.isEnabled());
+    await page.keyboard.press("Escape");await expectRaw(literalTail);
+    await raw.fill(beforeLayout);
     const insertedRaw=await raw.inputValue();
     await raw.fill(insertedRaw.replace("セル1・1","追加直後"));await raw.press("Escape");
     await frame().getByRole("cell",{name:"追加直後",exact:true}).waitFor();
