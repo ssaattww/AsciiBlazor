@@ -48,8 +48,18 @@ export async function verifyQuoteRanges({page,frame,action,pick,evidence,temp,me
     const missing="［Reading.cs: lines、tag、tags のいずれか一つで引用範囲を指定してください。］";
     await shown("FIRST-ONLY");
     await page.screenshot({path:join(evidence,"quote-ranges-original.png")});
-    await rendered.click();
     const sourceEditor=page.getByRole("textbox",{name:"属性を含む要素の AsciiDoc 構文"});
+    await select("lines=2");
+    const excerpt=frame().getByRole("group",{name:"引用内容（読み取り専用）"});
+    await excerpt.click();
+    assert.equal(await editor.inputValue(),directive("lines=2"));
+    assert(await excerpt.isVisible() && !await sourceEditor.isVisible());
+    // Send to the element that actually received the pointer, without refocusing the editor.
+    await page.keyboard.press("Escape");
+    await editor.waitFor({state:"hidden"});
+    await shown("FIRST-ONLY");
+    assert(!await sourceEditor.isVisible());
+    await rendered.click();
     await sourceEditor.waitFor();
     assert.equal(await sourceEditor.inputValue(),"[source,text]\n----\n"+directive("lines=2")+"\n----");
     await page.screenshot({path:join(evidence,"quote-block-source.png")});

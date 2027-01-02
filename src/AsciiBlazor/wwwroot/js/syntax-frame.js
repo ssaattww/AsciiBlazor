@@ -1441,6 +1441,8 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
     }
     function metadataOwner(target){
         if(target.closest('textarea,input,button,summary,details[data-source-drawer],.table-cell-menu'))return null;
+        // An open range editor owns its excerpt as well as its directive input.
+        if(active?.quoteView && active.block.el.contains(target))return null;
         if(target.closest('[data-diagram-line],.drawio-handle') ||
             target.closest('img[data-edit-image-target]')?.closest('[data-live-id]') && target.closest('[data-block-origin]')?.dataset.originContext!=='image')return null;
         let block=target.closest('[data-block-origin]');
