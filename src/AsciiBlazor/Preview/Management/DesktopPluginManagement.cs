@@ -27,7 +27,8 @@ internal sealed class DesktopPluginManagement(string directory) : IPluginManagem
     {
         lock (gate)
         {
-            CheckRoot();
+            CheckDirectory();
+            CheckManifest();
             var enabled = ReadManifest().Select(s => s.Trim()).Where(IsId).ToHashSet(StringComparer.OrdinalIgnoreCase);
             var ids = new HashSet<string>(enabled, StringComparer.OrdinalIgnoreCase);
             if (Directory.Exists(directory))
@@ -54,7 +55,7 @@ internal sealed class DesktopPluginManagement(string directory) : IPluginManagem
 
     public async Task<string> InstallAsync(string fileName, Stream content)
     {
-        CheckRoot();
+        CheckDirectory();
         Directory.CreateDirectory(directory);
         var stage = Directory.CreateDirectory(Path.Combine(directory, ".install-" + Guid.NewGuid().ToString("N")));
         try
@@ -62,8 +63,8 @@ internal sealed class DesktopPluginManagement(string directory) : IPluginManagem
             var id = await PluginPackage.StageAsync(stage.FullName, fileName, content);
             lock (gate)
             {
-                CheckRoot();
                 using var write = BeginUpdate();
+                CheckManifest();
                 var target = Dll(id);
                 var dependencies = Path.Combine(directory,id);
                 if (Exists(target) || Exists(dependencies))
@@ -92,8 +93,9 @@ internal sealed class DesktopPluginManagement(string directory) : IPluginManagem
     {
         lock (gate)
         {
-            RequireId(id); CheckRoot();
+            RequireId(id);
             using var write = BeginUpdate();
+            CheckManifest();
             var lines = ReadManifest();
             if (enabled)
             {
@@ -120,8 +122,9 @@ internal sealed class DesktopPluginManagement(string directory) : IPluginManagem
     {
         lock (gate)
         {
-            RequireId(id); CheckRoot();
+            RequireId(id);
             using var write = BeginUpdate();
+            CheckManifest();
             if (registered.Contains(id) || ReadManifest().Any(s => s.Trim().Equals(id,StringComparison.OrdinalIgnoreCase)))
                 throw new InvalidDataException("無効化し、再起動してから削除してください。");
             var dll = Dll(id);
@@ -163,6 +166,7 @@ internal sealed class DesktopPluginManagement(string directory) : IPluginManagem
     // Keeping the zero-byte lock file avoids deleting/recreating its identity while another process has it open.
     private FileStream BeginUpdate()
     {
+        CheckDirectory();
         var path = Path.Combine(directory,".manager.lock");
         if (IsLink(path)) throw new InvalidDataException("プラグインの管理ロックがリンクです。");
         try { return new FileStream(path,FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None); }
@@ -174,6 +178,7 @@ internal sealed class DesktopPluginManagement(string directory) : IPluginManagem
     private static bool IsLink(string path) => new FileInfo(path).LinkTarget is not null ||
         ((Directory.Exists(path) || File.Exists(path)) && File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint));
     private static bool Exists(string path) => IsLink(path) || Directory.Exists(path) || File.Exists(path);
-    private void CheckRoot() { if (IsLink(directory) || IsLink(Manifest)) throw new InvalidDataException("プラグインの保存先がリンクです。"); }
+    private void CheckDirectory() { if (IsLink(directory)) throw new InvalidDataException("プラグインの保存先がリンクです。"); }
+    private void CheckManifest() { if (IsLink(Manifest)) throw new InvalidDataException("プラグインの保存先がリンクです。"); }
     private string[] ReadManifest() => File.Exists(Manifest) ? File.ReadAllLines(Manifest) : [];
 }
