@@ -548,6 +548,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
             if(g.originalNode.dataset.metadataLine)el.dataset.metadataLine=g.originalNode.dataset.metadataLine;
             if(g.originalNode.dataset.blockSource)el.dataset.blockSource='true';
             el.dataset.originContext=g.originalNode.dataset.originContext??'';
+            el.dataset.originLines=g.originalNode.dataset.originLines??'0';
             if(g.originalNode.dataset.metadataChildren)el.dataset.metadataChildren=g.originalNode.dataset.metadataChildren;
         }
         g.blocks.splice(at,0,b);refreshSourceOwners(g);paint(b);
@@ -1376,7 +1377,8 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
     }
     function metadataOwner(target){
         if(target.closest('textarea,input,button,summary,details[data-source-drawer],.table-cell-menu'))return null;
-        if(target.closest('[data-quote-directive],[data-diagram-line],.drawio-handle'))return null;
+        if(target.closest('[data-quote-directive],[data-diagram-line],.drawio-handle') ||
+            target.closest('img[data-edit-image-target]')?.closest('[data-live-id]'))return null;
         let block=target.closest('[data-block-origin]');
         if(block?.dataset.originContext==='paragraph' && block.dataset.metadataLine==null)
             {
@@ -1406,10 +1408,19 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
         const caret=document.caretRangeFromPoint(event.clientX,event.clientY);
         const n=caret?.startContainer;
         if(n?.nodeType!==Node.TEXT_NODE || !owner.contains(n))return null;
-        const at=caret.startOffset,from=n.data.lastIndexOf('\n',Math.max(0,at-1))+1;
-        const stop=n.data.indexOf('\n',at);
-        const line=Number(n.parentElement.closest('[data-block-origin]')?.dataset.blockOrigin??-1);
-        return {line,text:n.data.slice(from,stop<0?n.length:stop),column:at-from};
+        const parent=n.parentElement, paragraph=parent.closest('[data-origin-context="paragraph"]');
+        let scope='metadata', target=parent, line=-1, count=0;
+        if(paragraph && owner.contains(paragraph)){
+            scope='paragraph';target=parent.closest('p')??paragraph;
+            line=Number(paragraph.dataset.blockOrigin);count=Number(paragraph.dataset.originLines);
+        }else{
+            const body=parent.closest('pre,[data-stem-body]') ??
+                (owner.dataset.originContext==='pass'?parent.closest('[data-origin-context="pass"]'):null);
+            if(body && owner.contains(body)){scope='body';target=body;}
+        }
+        const prefix=document.createRange();prefix.selectNodeContents(target);
+        prefix.setEnd(n,caret.startOffset);
+        return {line,text:target.textContent,column:prefix.toString().length,count,scope};
     }
     function openListEntry(el,offset){
         const last=undo.at(-1);

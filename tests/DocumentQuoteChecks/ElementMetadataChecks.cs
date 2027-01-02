@@ -64,10 +64,36 @@ internal static class ElementMetadataChecks
         var blockOwners = ElementMetadata.Resolve(edge,ElementMetadata.Prepare(edge,blockNodes),blockNodes,[]);
         var block = blockOwners[2];
         Require(block.BlockSource && block.Start==2 && block.End==7 && !blockOwners.ContainsKey(8),"Unattributed quote owns exactly its delimited source");
-        Require(ElementMetadata.Caret(edge,block,5,"Repeat",2)=="_____\nRepeat\n\n".Length+2 &&
-                ElementMetadata.Caret(edge,block,2,"Repeat",2) is null,"Caret must follow the clicked parser line, not identical text in the first paragraph");
+        Require(ElementMetadata.Caret(edge,block,5,"Repeat",2,1,"paragraph")=="_____\nRepeat\n\n".Length+2 &&
+                ElementMetadata.Caret(edge,block,2,"Repeat",2,1,"paragraph") is null,"Caret must follow the clicked parser line, not identical text in the first paragraph");
         var editedBlock = ElementMetadata.Read(edge,block).Replace("\n\nRepeat","\n\nEdited");
         Require(ElementMetadata.Replace(edge,block,editedBlock)==edge.Replace("\n\nRepeat","\n\nEdited"),"Surrounding and mixed line endings must round-trip");
+        foreach (var (raw, body, context, rendered, column, expected, hint, count, scope) in
+            new (string, int, string, string, int, int?, int, int, string)[]
+            {
+                ("[stem]\n++++\nx^2 + y^2 = r^2\n++++",1,"stem","\n\\$x^2 + y^2 = r^2\\$\n",15,24,-1,0,"body"),
+                ("____\n*同じ* と *同じ*\n____",0,"quote","同じ と 同じ",6,14,1,1,"paragraph"),
+                ("____\n同じ。\n同じ。\n____",0,"quote","同じ。\n同じ。",5,10,1,2,"paragraph"),
+                ("[verse]\n____\nあ\nあ\n____",1,"verse","あ\nあ",2,15,-1,0,"body"),
+                ("----\nあ\nあ\n----",0,"listing","あ\nあ",2,7,-1,0,"body"),
+                ("++++\nplain text only\n++++",0,"pass","plain text only",6,11,-1,0,"body"),
+                ("++++\n<strong>左</strong><em>右</em>\n++++",0,"pass","左右",1,27,-1,0,"body"),
+                ("[quote]\n--\n同じ。\n同じ。\n--",1,"quote","同じ。\n同じ。",4,15,2,2,"paragraph"),
+                ("____\nlink:https://example.com[example] と example\n____",0,"quote",
+                    "example［参照先の読み込みは後続対応］ と example",0,30,1,1,"paragraph"),
+                ("____\nAAA\n____",0,"quote","AA",1,null,1,1,"paragraph")
+            })
+        {
+            var source = raw+"\n\nNeighbor";
+            ElementMetadata.Node[] parsed = scope == "paragraph" ?
+                [new(body,context,null), new(hint,"paragraph",null,count,0)] : [new(body,context,null)];
+            var probe = ElementMetadata.Prepare(source,parsed);
+            ElementMetadata.Node[] marked = body == 0 ? [] : [new(Array.IndexOf(probe.Map,body),context,0)];
+            var owner = ElementMetadata.Resolve(source,probe,parsed,marked)[body];
+            Require(owner.BlockSource && ElementMetadata.Read(source,owner)==raw,"Delimited block range: "+context);
+            var actual = ElementMetadata.Caret(source,owner,hint,rendered,column,count,scope);
+            Require(actual==expected,$"Caret {context}: expected {expected}, actual {actual}");
+        }
         const string setting = "[.before]\n:station: North\n[custom=\"x\"]\nUnique";
         ElementMetadata.Node[] settingParsed = [new(3, "paragraph", null, 1)];
         var settingProbe = ElementMetadata.Prepare(setting, settingParsed);

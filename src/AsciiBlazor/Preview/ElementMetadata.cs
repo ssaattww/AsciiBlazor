@@ -31,32 +31,102 @@ internal static class ElementMetadata
     }
 
     private static bool IsBlock(Node node, string opener) => !node.Citation.HasValue && node.Style != "mermaid" &&
-        (node.Context, Fence(opener)) is ("quote" or "verse", '_') or ("open" or "listing", '-')
-        or ("literal", '.') or ("sidebar", '*') or ("admonition" or "example", '=') or ("pass" or "stem", '+');
+        ((node.Context, Fence(opener)) is ("quote" or "verse", '_') or ("open" or "listing", '-')
+        or ("literal", '.') or ("sidebar", '*') or ("admonition" or "example", '=') or ("pass" or "stem", '+')
+        || opener.TrimEnd(' ', '\t') == "--" && node.Context is "quote" or "verse" or "literal" or "admonition" or "example" or "sidebar" or "pass" or "stem");
 
-    internal static int? Caret(string source, Range range, int hint, string? text, int column)
+    // Use the complete rendered scope and its UTF-16 position. Equal words/lines
+    // are distinguished by their actual order, not by finding a clicked word.
+    internal static int? Caret(string source, Range range, int hint, string? text, int column, int count, string? scope)
     {
-        if (!range.BlockSource || string.IsNullOrEmpty(text)) return null;
+        if (!range.BlockSource || string.IsNullOrEmpty(text) || column < 0 || column > text.Length) return null;
         var lines = Lines(source);
-        // Prefer the physical line supplied by the parser. For generated labels and
-        // verbatim content, accept only a single matching span inside this block.
-        var offset = 0;
-        int? only = null;
-        var matches = 0;
-        for (int line=range.Start; line<range.End; line++)
+        var first = scope switch { "paragraph" => hint, "body" => range.Body + 1, "metadata" => range.Start, _ => -1 };
+        var end = scope switch { "paragraph" => hint + count, "body" => range.End - 1, "metadata" => range.Body, _ => -1 };
+        if (first < range.Start || first >= end || end > range.End ||
+            scope == "paragraph" && (first <= range.Body || end >= range.End)) return null;
+        var raw = string.Join('\n', lines[first..end]);
+        var offset = lines[range.Start..first].Sum(line => line.Length + 1);
+
+        // The HTML converter adds layout whitespace and, for STEM, math wrappers.
+        // Strip only known generated content, adjusting the DOM caret with it.
+        var leading = text.Length - text.TrimStart('\n', '\r').Length;
+        column -= leading;
+        text = text.Trim('\n', '\r');
+        if (range.Context == "stem" && scope == "body")
         {
-            var value = lines[line];
-            var first = value.IndexOf(text, StringComparison.Ordinal);
-            if (first >= 0)
-            {
-                var unique = value.IndexOf(text, first + 1, StringComparison.Ordinal) < 0;
-                only = offset + first + Math.Clamp(column, 0, text.Length);
-                if (unique && line == hint) return only;
-                matches += unique ? 1 : 2;
-            }
-            offset += value.Length + 1;
+            foreach (var (open, close) in new[] { ("\\$", "\\$"), ("\\[", "\\]") })
+                if (text.StartsWith(open, StringComparison.Ordinal) && text.EndsWith(close, StringComparison.Ordinal) &&
+                    text.Length >= open.Length + close.Length && !(raw.StartsWith(open, StringComparison.Ordinal) && raw.EndsWith(close, StringComparison.Ordinal)))
+                {
+                    text = text[open.Length..^close.Length];
+                    column -= open.Length;
+                    break;
+                }
         }
-        return matches==1?only:null;
+        if (scope == "metadata" && text.StartsWith("— ", StringComparison.Ordinal) && !raw.Contains("— ", StringComparison.Ordinal))
+        {
+            text = text[2..];
+            column -= 2;
+        }
+        const string linkNotice = "［参照先の読み込みは後続対応］";
+        if (!raw.Contains(linkNotice, StringComparison.Ordinal))
+        {
+            for (int i = text.IndexOf(linkNotice, StringComparison.Ordinal); i >= 0; i = text.IndexOf(linkNotice, i, StringComparison.Ordinal))
+            {
+                if (column >= i && column < i + linkNotice.Length) return null;
+                if (column >= i + linkNotice.Length) column -= linkNotice.Length;
+                text = text.Remove(i, linkNotice.Length);
+            }
+        }
+        if (text.Length == 0 || column < 0 || column > text.Length) return null;
+        if (scope == "paragraph")
+        {
+            // The renderer exposes a labelled link as its label, not the URI.
+            // Project this specific macro form before aligning the whole paragraph.
+            // Keep all original positions; unknown substitutions fail closed.
+            var links = System.Text.RegularExpressions.Regex.Matches(raw, @"(?:link:)?https?://[^\s\[\]]+\[(?<label>[^\[\]\n]+)\]");
+            if (links.Count > 0)
+            {
+                var positions = new List<int>();
+                int cursor = 0;
+                foreach (System.Text.RegularExpressions.Match link in links)
+                {
+                    var label = link.Groups["label"];
+                    for (; cursor < link.Index; cursor++) positions.Add(cursor);
+                    for (int i = label.Index; i < label.Index + label.Length; i++) positions.Add(i);
+                    cursor = link.Index + link.Length;
+                }
+                for (; cursor < raw.Length; cursor++) positions.Add(cursor);
+                var projected = new string(positions.Select(i => raw[i]).ToArray());
+                if (AlignedCaret(projected, text, column) is int site)
+                    return offset + (site == positions.Count ? positions[^1] + 1 : positions[site]);
+            }
+        }
+        return AlignedCaret(raw, text, column) is int position ? offset + position : null;
+    }
+
+    private static int? AlignedCaret(string raw, string visible, int column)
+    {
+        // A complete monotonic alignment has a unique clicked character only if
+        // scanning from both ends agrees there. Neither an ambiguous nor a
+        // generated character is silently attributed to the first occurrence.
+        var selected = Math.Min(column, visible.Length - 1);
+        int left = -1, right = raw.Length, earliest = -1, latest = -1;
+        for (int i = 0; i < visible.Length; i++)
+        {
+            left = raw.IndexOf(visible[i], left + 1);
+            if (left < 0) return null;
+            if (i == selected) earliest = left;
+        }
+        for (int i = visible.Length - 1; i >= 0; i--)
+        {
+            if (right == 0) return null;
+            right = raw.LastIndexOf(visible[i], right - 1);
+            if (right < 0) return null;
+            if (i == selected) latest = right;
+        }
+        return earliest == latest ? earliest + (column == visible.Length ? 1 : 0) : null;
     }
 
     internal static Probe Prepare(string source, Node[] parsed)

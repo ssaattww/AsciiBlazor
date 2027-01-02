@@ -40,10 +40,10 @@ export function visualMapping(source, live = false, quoteLine = ()=>undefined, u
     const lines = source.split(/\r\n|\r|\n/);
     const structure = { headerLine: null, bodyStartLine: 0, empty: source.trim() === '' };
     const key = 'data-ab-' + crypto.randomUUID();
-    const slots = new Map(), anchors = new Map(), anchorNodes = new Map(), listItems = [], definitions = [], listOwnership = [];
+    const slots = new Map(), anchors = new Map(), anchorNodes = new Map(), stemBodies = new Set(), listItems = [], definitions = [], listOwnership = [];
     let completeListStructure = true;
     const incompleteListRoots=new Set();
-    const anchorKey=key+'-block';
+    const anchorKey=key+'-block', stemKey=key+'-stem';
     const allowed = /^[\p{L}\p{N}（「『(][\p{L}\p{M}\p{N} （）「」『』()、。！？・，．,.!?]*$/u;
     function local(node) {
         if (node.sourceLocation?.file || node.document.isNested()) return false;
@@ -136,8 +136,22 @@ export function visualMapping(source, live = false, quoteLine = ()=>undefined, u
             if(!live||transform && transform!==node.nodeName||node.document.isNested()||node.sourceLocation?.file&&directive===undefined||!node.sourceLocation
                 ||!['admonition','audio','colist','dlist','example','floating_title','image','listing','literal','stem','toc','olist','open','paragraph','pass','quote','sidebar','table','thematic_break','ulist','verse','video','page_break'].includes(node.context))return html;
             const id=anchors.size;
-            anchors.set(id,{line:node.sourceLocation.lineno-1,context:node.context,directive});
-            return Promise.resolve(html).then(value=>mapLiteralBody(value,node)?.replace(/^<[a-z][a-z0-9]*\b/i,m=>m+' '+anchorKey+'="'+id+'"'));
+            anchors.set(id,{line:node.sourceLocation.lineno-1,context:node.context,directive,count:node.lines?.length??0});
+            return Promise.resolve(html).then(value=>{
+                // Pass produces arbitrary sibling markup or bare text. The live
+                // frame needs a single owner; the exported converter is untouched.
+                if(node.context==='pass'){
+                    const tpl=document.createElement('template');tpl.innerHTML=value;
+                    const owner=document.createElement('div');owner.setAttribute(anchorKey,String(id));
+                    owner.append(tpl.content);return owner.outerHTML;
+                }
+                if(node.context==='stem'){
+                    const tpl=document.createElement('template');tpl.innerHTML=value;
+                    tpl.content.firstElementChild?.querySelector(':scope > .content')?.setAttribute(stemKey,'');
+                    value=tpl.innerHTML;
+                }
+                return mapLiteralBody(value,node)?.replace(/^<[a-z][a-z0-9]*\b/i,m=>m+' '+anchorKey+'="'+id+'"');
+            });
         }
         async convert_embedded(n) {
             if (n.hasHeader()) {
@@ -388,6 +402,7 @@ export function visualMapping(source, live = false, quoteLine = ()=>undefined, u
         rememberDiagram(node,line){if(line!==null)diagramLines.set(node,line);},
         rememberImage(node,target,small){resolvedImages.set(node,{target,small});},
         remember(input, output) {
+            if(input.hasAttribute(stemKey))stemBodies.add(output);
             if(input.hasAttribute(anchorKey)){
                 const loc=anchors.get(Number(input.getAttribute(anchorKey)));if(loc)anchorNodes.set(output,loc);
             }
@@ -420,6 +435,7 @@ export function visualMapping(source, live = false, quoteLine = ()=>undefined, u
                     if(small)clone.dataset.smallDiagram='';
                 }
                 if(anchorNodes.has(original))editableAnchors.set(clone,anchorNodes.get(original));
+                if(stemBodies.has(original))clone.dataset.stemBody='true';
             }
             // Add an editor only to the live clone; exported markup and native <dt>/<em>
             // retain their original structure, and a checkbox stays outside the input.
@@ -432,6 +448,7 @@ export function visualMapping(source, live = false, quoteLine = ()=>undefined, u
                 if(owner?.context!==mark.context&&!childBoundaries.has(mark.line+":"+mark.context))continue;
                 node.dataset.blockOrigin=String(mark.line);
                 node.dataset.originContext=mark.context;
+                node.dataset.originLines=String(mark.count);
                 if(owner?.context===mark.context){
                     node.dataset.metadataLine=String(owner.body);
                     if(owner.blockSource)node.dataset.blockSource='true';
