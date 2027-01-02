@@ -1831,7 +1831,16 @@ try {
     Use-FilePicker $liveQuoteFile
     Assert-PreviewText @('READ-THREE') @('READ-FOUR','READ-FIVE')
     $null=Assert-PreviewFillsWindow 'live-quote-normal' '文書のプレビュー'
-    $renderedQuote=Wait-Until -Description 'Rendered local excerpt' -Condition {Find-RevealedName 'READ-THREE' ([System.Windows.Automation.ControlType]::Text) $true}
+    $renderedQuote=Wait-Until -Description 'Rendered local excerpt' -Condition {
+        $group=Find-RevealedName '原文 6 行目' ([System.Windows.Automation.ControlType]::Group) $true
+        if (!$group) { return }
+        # Syntax highlighting can expose one visible line as several UIA text runs.
+        $runs=@(foreach ($child in $group.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)) {
+            if ($child.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button) { break }
+            if ($child.Current.ControlType -eq [System.Windows.Automation.ControlType]::Text -and !$child.Current.IsOffscreen) { $child }
+        })
+        if ($runs.Count -gt 0 -and (($runs | ForEach-Object { $_.Current.Name }) -join '') -ceq 'READ-THREE') { $runs[0] }
+    }
     Click-VisibleButton $renderedQuote -Pointer
     $null=Wait-Until -Description 'Whole local quote source' -Condition {
         $raw=Get-PickerItem '属性を含む要素の AsciiDoc 構文' $true
