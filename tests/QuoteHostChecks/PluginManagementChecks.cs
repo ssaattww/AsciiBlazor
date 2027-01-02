@@ -14,6 +14,8 @@ internal static class PluginManagementChecks
         var manager = new DesktopPluginManagement(folder.FullName);
         try
         {
+            var host = typeof(PluginManagementChecks).Assembly.Location;
+            await Reject(Path.GetFileName(host),await File.ReadAllBytesAsync(host)); // references the contract but provides no module
             await Reject("wrong.txt",dll);
             await Reject("ordinary.dll","ordinary"u8.ToArray());
             await Reject("two.zip",Zip((id+".dll",dll),("Other.dll",dll)));
@@ -26,8 +28,18 @@ internal static class PluginManagementChecks
             if (Directory.EnumerateFileSystemEntries(folder.FullName).Count()!=1 || File.ReadAllText(manifest)!=original)
                 throw new Exception("Invalid packages changed prior state.");
             await manager.InstallAsync(id+".dll",new MemoryStream(dll));
+            Require((await File.ReadAllBytesAsync(Path.Combine(folder.FullName,id+".dll"))).SequenceEqual(dll),"selected DLL bytes");
             Require(!Item().Enabled && Item().CanRemove && !string.IsNullOrWhiteSpace(Item().Version),"installed DLL");
             await Reject("duplicate.zip",Zip((id+".dll",dll)));
+            File.Move(manifest,manifest+".saved");
+            Directory.CreateDirectory(manifest); // a directory at the manifest path prevents the atomic rename
+            try
+            {
+                try { manager.SetEnabled(id,true); throw new Exception("Manifest write unexpectedly succeeded."); }
+                catch(Exception ex) when(ex is IOException or UnauthorizedAccessException) {}
+                Require(File.ReadAllText(manifest+".saved")==original && !Directory.EnumerateFiles(folder.FullName,".enabled-*").Any(),"manifest failure preserves prior data");
+            }
+            finally { Directory.Delete(manifest); File.Move(manifest+".saved",manifest); }
             manager.SetEnabled(id,true);
             Require(Item().Enabled && !Item().Loaded && Item().Status.Contains("再起動"),"pending activation");
             manager.Registered(id);
@@ -41,7 +53,20 @@ internal static class PluginManagementChecks
             var data=Zip((id+".dll",dll),(id+"/docs/notice.txt","notice"u8.ToArray()));
             await manager.InstallAsync("release.zip",new MemoryStream(data));
             Require(File.ReadAllText(Path.Combine(folder.FullName,id,"docs","notice.txt"))=="notice","ZIP dependencies");
-            manager.Remove(id);
+            var notice = Path.Combine(folder.FullName,id,"docs","notice.txt");
+            if (OperatingSystem.IsWindows()) File.SetAttributes(notice,FileAttributes.ReadOnly);
+            else File.SetUnixFileMode(Path.GetDirectoryName(notice)!, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+            var leftover=manager.Remove(id);
+            Require(!manager.List().Any(p=>p.Name==id),"logical removal on cleanup failure");
+            if (leftover is not null)
+            {
+                var kept = Path.Combine(folder.FullName,leftover,id,"docs","notice.txt");
+                Require(File.Exists(kept),"recoverable residue");
+                if (OperatingSystem.IsWindows()) File.SetAttributes(kept,FileAttributes.Normal);
+                else File.SetUnixFileMode(Path.GetDirectoryName(kept)!,UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute);
+                Directory.Delete(Path.Combine(folder.FullName,leftover),true);
+            }
+            else if (OperatingSystem.IsWindows() || Environment.UserName!="root") throw new Exception("Expected cleanup notice for protected file.");
             Require(!Directory.Exists(Path.Combine(folder.FullName,id)),"remove own files");
             Console.WriteLine("PASS: plugin management lists assembly version, installs selected DLL/ZIP, toggles next-start state, removes inactive copies and preserves existing state on rejected input.");
         }

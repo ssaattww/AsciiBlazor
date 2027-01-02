@@ -64,8 +64,8 @@
 
     private Task Remove(PluginEntry item) => Run(() =>
     {
-        Manager!.Remove(item.Name);
-        return Task.FromResult(item.Name + " を削除しました。");
+        var residue = Manager!.Remove(item.Name);
+        return Task.FromResult(item.Name + " を削除しました。" + (residue is null ? "" : $"アプリ終了後、plugins/{residue} を片付けてください。"));
     });
 
     private async Task Run(Func<Task<string>> action)

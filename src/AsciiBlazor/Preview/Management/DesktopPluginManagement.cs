@@ -10,7 +10,7 @@ internal sealed class DesktopPluginManagement(string directory) : IPluginManagem
     private readonly HashSet<string> failed = new(StringComparer.OrdinalIgnoreCase);
     private string Manifest => Path.Combine(directory, "enabled.txt");
 
-    internal void Registered(string id) { lock (gate) registered.Add(id); }
+    internal void Registered(string id) { lock (gate) { failed.Remove(id); registered.Add(id); } }
     internal void Failed(string id) { lock (gate) failed.Add(id); }
 
     internal static bool IsId(string id) => id.Length is > 0 and <= 100 && char.IsAsciiLetter(id[0]) &&
@@ -39,7 +39,7 @@ internal sealed class DesktopPluginManagement(string directory) : IPluginManagem
                 var next = enabled.Contains(id);
                 string state = !usable ? "DLL がないか、形式が不正です。" :
                     loaded && !next ? "再起動後に無効" : failed.Contains(id) ? "読み込み失敗（依存ファイル・登録内容を確認）" :
-                    loaded ? "読み込み済み" : next ? "再起動後に読み込み（既に再起動した場合は登録内容を確認）" : "無効";
+                    loaded ? "読み込み済み" : next ? "再起動後に読み込み" : "無効";
                 return new PluginEntry(id, assembly?.Version?.ToString() ?? "版不明", next, loaded, state, !next && !loaded);
             }).ToArray();
         }
@@ -49,7 +49,7 @@ internal sealed class DesktopPluginManagement(string directory) : IPluginManagem
     {
         CheckRoot();
         Directory.CreateDirectory(directory);
-        var stage = Directory.CreateTempSubdirectory("AsciiBlazor-package-");
+        var stage = Directory.CreateDirectory(Path.Combine(directory, ".install-" + Guid.NewGuid().ToString("N")));
         try
         {
             var id = await PluginPackage.StageAsync(stage.FullName, fileName, content);
@@ -60,34 +60,24 @@ internal sealed class DesktopPluginManagement(string directory) : IPluginManagem
                 var dependencies = Path.Combine(directory,id);
                 if (Exists(target) || Exists(dependencies))
                     throw new InvalidDataException("同名のプラグインまたは専用フォルダーが存在します。既存の内容を確認してください。");
-                // Cross-volume copies stay private until both the dependency folder and DLL are ready.
-                var local = Directory.CreateDirectory(Path.Combine(directory,".install-" + Guid.NewGuid().ToString("N"))).FullName;
-                var installedDependencies = false;
-                try
+                // Publish the root DLL last: the startup loader ignores a staged package.
+                var sourceDependencies = Path.Combine(stage.FullName,id);
+                var moved = Directory.Exists(sourceDependencies);
+                if (moved) Directory.Move(sourceDependencies,dependencies);
+                try { File.Move(Path.Combine(stage.FullName,id+".dll"),target); }
+                catch (Exception failure) when (moved && failure is (IOException or UnauthorizedAccessException))
                 {
-                    foreach (var source in Directory.EnumerateFiles(stage.FullName, "*", SearchOption.AllDirectories))
+                    try { Directory.Move(dependencies,sourceDependencies); }
+                    catch (Exception rollback) when (rollback is IOException or UnauthorizedAccessException)
                     {
-                        var dest = Path.Combine(local,Path.GetRelativePath(stage.FullName,source));
-                        Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
-                        File.Copy(source,dest);
+                        throw new InvalidDataException("DLL の追加に失敗しました。追加途中の専用フォルダー「" + id + "」を確認してください。",new AggregateException(failure,rollback));
                     }
-                    if (Directory.Exists(Path.Combine(local,id)))
-                    {
-                        Directory.Move(Path.Combine(local,id),dependencies);
-                        installedDependencies = true;
-                    }
-                    File.Move(Path.Combine(local,id+".dll"),target);
-                }
-                catch
-                {
-                    if (installedDependencies) Directory.Move(dependencies,Path.Combine(local,id));
                     throw;
                 }
-                finally { Directory.Delete(local,true); }
             }
             return id;
         }
-        finally { stage.Delete(true); }
+        finally { TryClean(stage.FullName); }
     }
 
     public void SetEnabled(string id, bool enabled)
@@ -115,7 +105,7 @@ internal sealed class DesktopPluginManagement(string directory) : IPluginManagem
         }
     }
 
-    public void Remove(string id)
+    public string? Remove(string id)
     {
         lock (gate)
         {
@@ -139,10 +129,16 @@ internal sealed class DesktopPluginManagement(string directory) : IPluginManagem
                 Directory.Delete(holding);
                 throw;
             }
-            Directory.Delete(holding,true);
+            // At this point the module cannot load. A locked residue is cleanup, not a failed uninstall.
+            return TryClean(holding) ? null : Path.GetFileName(holding);
         }
     }
 
+    private static bool TryClean(string directory)
+    {
+        try { Directory.Delete(directory,true); return true; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
+    }
     private string Dll(string id) => Path.Combine(directory,id+".dll");
     private static void RequireId(string id) { if (!IsId(id)) throw new InvalidDataException("プラグイン名が不正です。"); }
     private static bool IsLink(string path) => new FileInfo(path).LinkTarget is not null ||

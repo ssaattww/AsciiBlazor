@@ -89,6 +89,7 @@ internal static class PluginPackage
         var visited=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var deps=Path.Combine(root,id);
         Check(dll,true);
+        InstalledQuotePlugins.CheckEntry(dll,deps);
 
         void Check(string file,bool entry)
         {

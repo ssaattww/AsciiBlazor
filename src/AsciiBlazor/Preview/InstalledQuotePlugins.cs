@@ -28,8 +28,8 @@ internal static class InstalledQuotePlugins
 
         foreach (var id in entries.Select(line => line.Trim()).Distinct(StringComparer.OrdinalIgnoreCase))
         {
-            if (id.Length is 0 or > 100 || !char.IsAsciiLetter(id[0]) || id.EndsWith('.') ||
-                !id.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '-' or '_')) continue;
+            if (!DesktopPluginManagement.IsId(id)) continue;
+            manager.Failed(id); // Cleared only after registration succeeds.
 
             var path = Path.Combine(directory, id + ".dll");
             try
@@ -42,8 +42,7 @@ internal static class InstalledQuotePlugins
                     : AssemblyLoadContext.Default.LoadFromAssemblyPath(path);
                 var contract = typeof(IQuotePluginModule).Assembly.GetName();
                 if (!assembly.GetReferencedAssemblies().Any(a => a.Name == contract.Name && a.Version == contract.Version)) continue;
-                var entry = assembly.GetExportedTypes().SingleOrDefault(t =>
-                    !t.IsAbstract && typeof(IQuotePluginModule).IsAssignableFrom(t));
+                var entry = FindEntry(assembly);
                 if (entry is null || Activator.CreateInstance(entry) is not IQuotePluginModule module) continue;
                 // Publish registrations only after the entire module initializes.
                 IServiceCollection staged = new ServiceCollection();
@@ -90,7 +89,26 @@ internal static class InstalledQuotePlugins
         return plugins.AsReadOnly();
     }
 
-    private sealed class ModuleLoadContext(string directory) : AssemblyLoadContext
+    private static Type? FindEntry(Assembly assembly) => assembly.GetExportedTypes().SingleOrDefault(t =>
+        !t.IsAbstract && typeof(IQuotePluginModule).IsAssignableFrom(t));
+
+    // Inspect the same registration entry without constructing it. Read streams keep the selected DLLs unlocked.
+    internal static void CheckEntry(string dll, string dependencies)
+    {
+        var inspection = new ModuleLoadContext(dependencies, inspect: true);
+        try
+        {
+            using var stream = File.OpenRead(dll);
+            var entry = FindEntry(inspection.LoadFromStream(stream));
+            if (entry?.GetConstructor(Type.EmptyTypes) is null || entry.ContainsGenericParameters)
+                throw new InvalidDataException("起動可能なプラグイン登録型を一つ含む DLL を選んでください。");
+        }
+        catch (Exception ex) when (ex is ReflectionTypeLoadException or TypeLoadException or InvalidOperationException)
+        { throw new InvalidDataException("プラグインの登録型または依存 DLL を確認してください。",ex); }
+        finally { inspection.Unload(); }
+    }
+
+    private sealed class ModuleLoadContext(string directory, bool inspect = false) : AssemblyLoadContext(isCollectible: inspect)
     {
         protected override Assembly? Load(AssemblyName name)
         {
@@ -99,8 +117,10 @@ internal static class InstalledQuotePlugins
                 (id.StartsWith("Microsoft.Extensions.",StringComparison.Ordinal) && id != "Microsoft.Extensions.ObjectPool") || id.IndexOfAny(Path.GetInvalidFileNameChars())>=0)
                 return null;
             var candidate=Path.Combine(directory,id+".dll");
-            return File.Exists(candidate) && !IsLink(directory) && !IsLink(candidate) &&
-                AssemblyName.GetAssemblyName(candidate).Name==id ? LoadFromAssemblyPath(candidate) : null;
+            if (!File.Exists(candidate) || IsLink(directory) || IsLink(candidate) || AssemblyName.GetAssemblyName(candidate).Name!=id) return null;
+            if (!IsCollectible) return LoadFromAssemblyPath(candidate);
+            using var stream = File.OpenRead(candidate);
+            return LoadFromStream(stream);
         }
     }
 

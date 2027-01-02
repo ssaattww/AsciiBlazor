@@ -9,5 +9,5 @@ internal interface IPluginManagement
     IReadOnlyList<PluginEntry> List();
     Task<string> InstallAsync(string fileName, Stream content);
     void SetEnabled(string name, bool enabled);
-    void Remove(string name);
+    string? Remove(string name);
 }
