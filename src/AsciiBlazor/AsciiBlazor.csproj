@@ -38,7 +38,6 @@
     <ProjectReference Include="../AsciiBlazor.SyntaxHighlighting/AsciiBlazor.SyntaxHighlighting.csproj" ReferenceOutputAssembly="false" Private="false" OutputItemType="BundledQuotePlugin" GlobalPropertiesToRemove="RuntimeIdentifier;SelfContained;RuntimeIdentifierOverride" />
     <ProjectReference Include="../AsciiBlazor.Diagrams/AsciiBlazor.Diagrams.csproj" ReferenceOutputAssembly="false" Private="false" OutputItemType="BundledQuotePlugin" GlobalPropertiesToRemove="RuntimeIdentifier;SelfContained;RuntimeIdentifierOverride" />
     <ProjectReference Include="../AsciiBlazor.Drawio/AsciiBlazor.Drawio.csproj" ReferenceOutputAssembly="false" Private="false" OutputItemType="BundledQuotePlugin" GlobalPropertiesToRemove="RuntimeIdentifier;SelfContained;RuntimeIdentifierOverride" />
-    <Content Include="../../tools/InstallDrawio.cs" Link="tools/InstallDrawio.cs" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="../AsciiBlazor.Drawio/bridge/**/*" Link="plugins/AsciiBlazor.Drawio/bridge/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="plugins/enabled.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>

@@ -1,4 +1,4 @@
-// .NET 10 ファイルベースアプリ: dotnet run --file InstallDrawio.cs -- <アプリフォルダ> [公式アーカイブ]
+#:property PublishAot=true
 using System.Formats.Tar;
 using System.IO.Compression;
 using System.Security.Cryptography;
@@ -6,7 +6,12 @@ using System.Security.Cryptography;
 const string version = "33.0.9";
 const string source = "https://codeload.github.com/jgraph/drawio/tar.gz/refs/tags/v" + version;
 const string expected = "21E68F4E4D480C6913541CA11021229D6647D9EB64CD18FB19E8E88B48E33B53";
-if (args.Length is < 1 or > 2) { Console.Error.WriteLine("引数: AsciiBlazor のフォルダ [取得済みの公式 .tar.gz]"); return 2; }
+if (args.Length is < 2 or > 3 || args[1] != "--accept-upstream-terms")
+{
+    Console.Error.WriteLine("公式の利用条件を確認してください: https://github.com/jgraph/drawio/blob/v33.0.9/README.md#license");
+    Console.Error.WriteLine("InstallDrawio.exe <AsciiBlazor のフォルダ> --accept-upstream-terms [取得済みの公式 .tar.gz]");
+    return 2;
+}
 var app = Path.GetFullPath(args[0]);
 var plugins = Path.Combine(app, "plugins");
 if (!File.Exists(Path.Combine(plugins, "AsciiBlazor.Drawio.dll")))
@@ -23,7 +28,7 @@ var stage = Directory.CreateDirectory(Path.Combine(parent, ".install-" + Guid.Ne
 var archive = Path.Combine(stage, "download.tar.gz");
 try
 {
-    if (args.Length == 2) File.Copy(Path.GetFullPath(args[1]), archive);
+    if (args.Length == 3) File.Copy(Path.GetFullPath(args[2]), archive);
     else
     {
         using var client = new HttpClient { Timeout = TimeSpan.FromMinutes(5) };
@@ -62,5 +67,10 @@ try
     Directory.Move(stage, target);
     Console.WriteLine("ローカルに導入しました: "+target);
     return 0;
+}
+catch (Exception error) when (error is IOException or InvalidDataException or HttpRequestException or UnauthorizedAccessException or OperationCanceledException)
+{
+    Console.Error.WriteLine("導入できませんでした: " + error.Message);
+    return 1;
 }
 finally { if (Directory.Exists(stage)) Directory.Delete(stage,true); }

@@ -82,6 +82,21 @@ try {
         page.off("dialog",watch);
         assert.deepEqual(dialogs,[]);
     };
+    // With no document, arrows skip disabled Save/Export. An outside click dismisses the popup.
+    const fileMenu = page.getByRole("button",{name:"ファイル",exact:true});
+    const openCommand = page.getByRole("button",{name:"文書を開く",exact:true});
+    await fileMenu.click();
+    await fileMenu.press("ArrowUp");
+    await page.waitForFunction(()=>document.activeElement?.textContent==="フォルダを開く");
+    await page.keyboard.press("ArrowDown");
+    await page.waitForFunction(()=>document.activeElement?.textContent==="文書を開く");
+    await page.keyboard.press("Escape");
+    await openCommand.waitFor({state:"hidden"});
+    await page.waitForFunction(()=>document.activeElement?.textContent==="ファイル");
+    await fileMenu.click();
+    await openCommand.waitFor();
+    await page.mouse.click(600,300);
+    await openCommand.waitFor({state:"hidden"});
     const catalog = fileURLToPath(new URL("../../samples/element-catalog/",import.meta.url));
     const selected = join(temp,"catalog");
     await cp(catalog,selected,{recursive:true});
