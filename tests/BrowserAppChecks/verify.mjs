@@ -1,3 +1,4 @@
+import { verifyListEntries } from "./list-entries.mjs";
 import { verifyListScroll } from "./list-scroll.mjs";
 import { verifyQuoteColor, verifyQuoteLimit } from "./quote-color.mjs";
 import { verifyInsertions, verifyDelayedInsertions } from "./insertions.mjs";
@@ -98,12 +99,18 @@ try {
     await frame().getByText(/public record Reading/).first().scrollIntoViewIfNeeded();
     await page.screenshot({path:join(evidence,"catalog-quote.png")});
     console.log("PASS: published app under /app/, actual catalog with decoded image and tagged local quote");
+    for(const [label,raw] of [["摂氏で記録します。","温度:: 摂氏で記録します。"],["毎朝です。","いつ測りますか？:: 毎朝です。"],["項目に属する二つ目の段落です。","+\n項目に属する二つ目の段落です。"]]){
+        await frame().getByText(label,{exact:true}).last().click();
+        const input=page.locator("textarea.element-metadata-editor:focus");await input.waitFor();
+        assert.equal(await input.inputValue(),raw);await input.press("Escape");await input.waitFor({state:"hidden"});
+    }
 
     await verifyAdmonitions({page, frame, action, evidence, browser});
     await verifyQuoteRanges({page,frame,action,pick,evidence,temp});
     await verifyQuoteColor({page,frame,action,pick,evidence,temp});
     await verifyInsertions({page,frame,action,pick,evidence,temp});
     await verifyListScroll({page,frame,action,pick,evidence,temp});
+    await verifyListEntries({page,frame,action,pick,evidence,temp,catalog});
     await verifyDelayedInsertions({page,frame,action,pick,evidence,temp});
 
     const source = join(temp,"entry.adoc");

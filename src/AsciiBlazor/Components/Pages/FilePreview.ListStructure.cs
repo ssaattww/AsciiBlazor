@@ -185,9 +185,10 @@ public partial class FilePreview
         listRedo.Clear();
     }
 
-    private async Task RemountListAsync(string source, ListFocus focus)
+    private async Task RemountListAsync(string source, ListFocus focus, Action<VisualDocument>? verify = null)
     {
         var rendered = await RenderAsync(path, source, visualEditing: true, syntax: true);
+        verify?.Invoke(rendered.Visual!);
         await LeaveVisualAsync(preserveListHistory: true);
         buffer!.AcceptVisual(source);
         (preview, quoteCount, requiresExportWarning) = (rendered.Html, rendered.Count, rendered.RequiresWarning);

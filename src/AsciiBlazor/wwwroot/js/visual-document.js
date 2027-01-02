@@ -530,7 +530,9 @@ export function editableDocument(sourceTree, baseCss, policy, mapping, syntax = 
 }
 
 const mounts = new WeakMap();
-export function mountVisual(frame, html, dotnet, generation, figures = false) {
+export function setSourceCaret(editor,offset){editor.setSelectionRange(offset,offset);}
+
+export function mountVisual(frame, html, dotnet, generation, figures = false, listEntries = []) {
     const existing = mounts.get(frame);
     if (existing?.generation === generation) return existing.controller;
     existing?.controller.close();
@@ -646,6 +648,10 @@ export function mountVisual(frame, html, dotnet, generation, figures = false) {
                     Math.round(box.top+frame.clientTop+v.y),Math.round(v.width),Math.round(v.height),
                     Math.round(box.top+frame.clientTop),Math.round(box.top+frame.clientTop+frame.clientHeight),Math.round(v.scroll)).catch(()=>{});return;
             }
+            if(e.data?.type==='edit-list-entry'){
+                const {line,part,offset}=e.data;
+                dotnet.invokeMethodAsync('OpenListEntry',generation,line,part,offset,frame.clientHeight,e.data.beforeFrame).catch(()=>{});return;
+            }
             if(e.data?.type==='edit-element-metadata'){
                 dotnet.invokeMethodAsync('OpenElementMetadata',generation,e.data.line,frame.clientHeight).catch(()=>{});return;
             }
@@ -675,7 +681,7 @@ export function mountVisual(frame, html, dotnet, generation, figures = false) {
     function connect(e) {
         if (e.source !== frame.contentWindow || e.data !== 'ascii-visual-ready') return;
         window.removeEventListener('message', connect);
-        frame.contentWindow.postMessage({type:'ascii-visual-connect',figures}, '*', [port2]);
+        frame.contentWindow.postMessage({type:'ascii-visual-connect',figures,listEntries}, '*', [port2]);
     }
     window.addEventListener('message', connect);
     frame.srcdoc = html;
@@ -701,7 +707,7 @@ export function mountVisual(frame, html, dotnet, generation, figures = false) {
             });
         },
         resume() { port1.postMessage('resume'); },
-        metadataSpace(height,line,token,focus) { return ready.then(()=>port1.postMessage({type:'metadata-space',height,line,token,focus})); },
+        metadataSpace(height,line,token,focus,part=null) { return ready.then(()=>port1.postMessage({type:'metadata-space',height,line,token,focus,part})); },
         metadataScroll(scroll) { return ready.then(()=>port1.postMessage({type:'metadata-scroll',scroll})); },
         close() {
             window.removeEventListener('message', connect);

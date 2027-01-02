@@ -39,6 +39,7 @@
     <Compile Include="../../src/AsciiBlazor/Preview/ListStructure.cs" />
     <Compile Include="../../src/AsciiBlazor/Preview/FolderWorkspace.cs" />
     <Compile Include="../../src/AsciiBlazor/Preview/VisualTextEdit.cs" />
+    <Compile Include="../../src/AsciiBlazor/Preview/ListEntrySource.cs" />
     <Compile Include="../../src/AsciiBlazor/Preview/SourceRegions.cs" />
     <Compile Include="../../src/AsciiBlazor/Preview/ElementMetadata.cs" />
     <Compile Include="../../src/AsciiBlazor/Preview/FormattedTable*.cs" />

@@ -2,6 +2,29 @@ using AsciiBlazor.Preview;
 ElementMetadataChecks.Run();
 
 {
+    const string raw = "\uFEFF温度:: 摂氏。末尾::\r\n気圧:: 朝\n朝の気圧::: 起床時\n* 継続\r\n+\r\n二行目\n";
+    VisualSlot[] entrySlots = [
+        new(0, "", "温度::", 1, Kind:"list-text", TermDelimiter:"::"), new(0,"","摂氏。末尾::",2,5,"list-text"),
+        new(1, "", "気圧::", 1, Kind:"list-text", TermDelimiter:"::"), new(1,"","朝",2,5,"list-text"),
+        new(2, "", "朝の気圧:::", 1, Kind:"list-text", TermDelimiter:":::", ListParentLine:1), new(2,"","起床時",2,8,"list-text"),
+        new(3,"","継続",1,2,"list-text",ListPrefix:"* ",ListMarker:"*",ListHasContinuation:true,ListAttachedThrough:5),
+        new(5,"","二行目",1,0,"list-text")];
+    var entries=ListEntrySource.Find(raw,entrySlots);
+    if(entries.Length!=7 || entries[0].Start!=entries[1].Start || entries[0].Line!=entries[1].Line ||
+        entries[1].Offset!=5 || entries[^1].Offset!=2 ||
+        ElementMetadata.Read(raw,entries[^1].Range)!="+\n二行目" ||
+        ElementMetadata.Replace(raw,entries[1].Range,"温度;; 摂氏。末尾::")!=raw.Replace("温度::","温度;;"))
+        throw new Exception("The source entry lost its actual delimiter, bytes, or neighboring rows.");
+    var range=entries[2].Range;
+    if(!ListEntrySource.PreservesNeighbors(entrySlots,entrySlots,i=>i,range,"気圧;; 朝") ||
+        ListEntrySource.PreservesNeighbors(entrySlots,[..entrySlots[..4],entrySlots[4] with {ListParentLine=null},..entrySlots[5..]],i=>i,range,"気圧;; 朝") ||
+        ListEntrySource.Find(raw,[entrySlots[0],entrySlots[1] with{Offset=100}]).Length!=0)
+        throw new Exception("An unproven description or changed nested-item owner was accepted.");
+    Console.WriteLine("PASS: whole source rows, nested description, delimiter-like suffix, mixed newlines, owned continuation and neighbor guard.");
+}
+
+
+{
     var baseDirectory = Path.GetFullPath(Path.GetTempPath());
     var document = Path.Combine(baseDirectory, "with spaces", "sample.ADOC");
     if (new StartupDocument([], baseDirectory).Take() != (null, null))

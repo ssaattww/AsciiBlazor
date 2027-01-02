@@ -146,7 +146,7 @@ else if (visual is not null)
     <article class="document-panel" aria-label="選択した文書" inert="@(panel == Panel.Settings)" tabindex="-1" @ref="visualKeyboardTarget" @onkeydown="VisualKeyAsync">
         @if (metadataEdit is { Position: not null } meta)
         {
-            <ElementMetadataEditor @key="meta" Text="@meta.Draft" TextChanged="text => UpdateMetadataDraft(meta, text)" PositionStyle="@meta.Position.Style" Commit="exit => CommitMetadataAsync(meta, exit)" />
+            <ElementMetadataEditor @key="meta" @ref="elementEditor" Text="@meta.Draft" InitialOffset="@meta.InitialOffset" Label="@(meta.EntryPart is int part ? $"項目本文 {meta.FrameLine+1} 行目 {part} 番目の AsciiDoc 構文" : "属性を含む要素の AsciiDoc 構文")" TextChanged="text => UpdateMetadataDraft(meta, text)" PositionStyle="@meta.Position.Style" Commit="exit => CommitMetadataAsync(meta, exit)" />
         }
         @if (tableMenu is { } menu)
         {
@@ -490,6 +490,7 @@ else if (preview is not null)
                 view = await document.InvokeAsync<VisualDocument>("editable", syntax, owners.Values.ToArray(), insertions);
             }
             view.Metadata = owners;
+            view.ListEntries = ListEntrySource.Find(source, view.Slots);
         }
         var scope = opening ? grant : appearanceFolder;
         var docinfo = scope is null ? null : await document.InvokeAsync<DocinfoOptions?>("docinfoOptions");

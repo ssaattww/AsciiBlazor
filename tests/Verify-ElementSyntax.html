@@ -9,7 +9,7 @@ import {mountVisual} from './InsertionFixture.js';
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
 function check(value,msg){if(!value)throw Error(msg);}
 async function until(test,msg){for(let i=0;i<200;i++){if(test())return;await wait(10);}throw Error(msg);}
-async function fixture(source,assets={}){
+async function fixture(source,assets={},listEntries=[]){
     const view=await prepareDocument(source,true,true);
     const plain=await view.render(view.imageTargets().map(t=>assets[t]),['External']);
     check(!plain.includes('live-block')&&!plain.includes('data-live-raw'),'export contains editor');
@@ -18,7 +18,7 @@ async function fixture(source,assets={}){
     const calls=[];const ctrl=mountVisual(f,html,{invokeMethodAsync:async(method,...args)=>{
         if(method==='ReadLiveImages')return {values:args[1].map(t=>assets[t]),smallEditableFigures:[]};
         calls.push([method,...args]);return false;
-    }},1);
+    }},1,false,listEntries);
     await ctrl.read();ctrl.resume();const d=f.contentDocument;
     await until(()=>!d.body.inert,'locked at startup');
     const at=(line,n=0)=>d.querySelectorAll('[data-live-line="'+line+'"]')[n];
@@ -207,7 +207,8 @@ try {
     }
     {
         const src='* [x] 済\n** 子\n\n温度:: 摂氏';
-        const x=await fixture(src);
+        // No managed source bindings: isolated fallback/history protocol for a source mapping the host declines.
+        let x=await fixture(src);
         function click(line,n,text){
             const host=x.at(line,n);host.scrollIntoView({block:'center'});
             const w=x.d.createTreeWalker(host,NodeFilter.SHOW_TEXT);let t;
@@ -231,6 +232,15 @@ try {
         x.key('y',{ctrlKey:true});check((await x.read()).length===2,'definition redo lost the marker');
         const reopened=await fixture(updated);reopened.focus(3);check(reopened.input().value==='温度;;','reopened term did not preserve its delimiter');
         reopened.ctrl.close();reopened.f.remove();x.ctrl.close();x.f.remove();
+        // With managed bindings, either rendered half routes to the same physical row.
+        x=await fixture(src,{},[{line:3,part:1},{line:3,part:2}]);
+        for(const [index,label] of [[0,'温度'],[1,'摂氏']]){
+            click(3,index,label);
+            await until(()=>x.calls.some(c=>c[0]==='OpenListEntry'&&c[2]===3&&c[3]===index+1&&c[4]===0),
+                'clicked list half did not send its raw caret: '+label);
+            check(!x.input(),'a detached field opened instead of the source row');
+        }
+        x.ctrl.close();x.f.remove();
     }
     {
         const svg='data:image/svg+xml;base64,'+btoa('<svg xmlns="http://www.w3.org/2000/svg" width="16" height="8"/>');

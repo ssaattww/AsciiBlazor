@@ -1028,6 +1028,11 @@ try {
     }
     function Read-ListEditor([string]$Label,[switch]$RequireKeyboardFocus) {
         foreach ($root in @(Get-PreviewRoots)) {
+            $entry=Find-DialogControl $root ([System.Windows.Automation.AutomationElement]::NameProperty) ("${Label}の AsciiDoc 構文")
+            if ($entry -and !$entry.Current.IsOffscreen -and $entry.Current.ControlType -eq [System.Windows.Automation.ControlType]::Edit -and
+                (!$RequireKeyboardFocus -or $entry.Current.HasKeyboardFocus)) {
+                return $entry.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value.Replace("`r`n","`n")
+            }
             $g=Find-DialogControl $root ([System.Windows.Automation.AutomationElement]::NameProperty) $Label
             if (!$g) { continue }
             $field=Find-DialogControl $g ([System.Windows.Automation.AutomationElement]::NameProperty) '要素の AsciiDoc 構文'
@@ -1044,13 +1049,8 @@ try {
         }
         Click-VisibleButton $item -Pointer
         $null=Wait-Until -Description "Inline source focused in $Label" -Condition {
-            $current=Find-RevealedName $Label ([System.Windows.Automation.ControlType]::Group) $true
-            if (!$current) { return $false }
-            $input = Find-DialogControl $current ([System.Windows.Automation.AutomationElement]::NameProperty) '要素の AsciiDoc 構文'
-            if (!$input -or $input.Current.IsOffscreen -or $input.Current.ControlType -ne [System.Windows.Automation.ControlType]::Edit) { return $false }
-            $value=$input.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
-            if ($Raw -and $value -cne $Raw) { return $false }
-            return $true
+            $value=Read-ListEditor $Label
+            return $null -ne $value -and (!$Raw -or $value -ceq $Raw)
         }
     }
     Select-LiveLine '段落 3 行目'
@@ -1122,12 +1122,12 @@ try {
         $label = "項目本文 $line 行目 $part 番目"
         $row=$listLines[$line-1]
         $delimiter=[regex]::Match($row,'(?::{2,4}|;;)(?=\s)').Value
-        $raw=if($part -eq 2){$before}elseif($delimiter){$before+$delimiter}else{$row}
+        $raw=if($line -eq 26){"+`n"+$row}else{$row}
         $visible=if($row -match '^\* \[[xX*]\] '){'✓ '+$before}elseif($row -match '^\* \[ \] '){'❏ '+$before}else{$before}
         Select-LiveLine $label $visible -RenderedText -Raw $raw
         # Focus evidence is the result of real input inside this exact row/part,
         # even across duplicate provider roots. No programmatic value assignment.
-        if($delimiter -and $part -eq 1){Send-OwnedMenuKey ('{END}{LEFT '+$delimiter.Length+'}X')}else{Send-OwnedMenuKey '{END}X'}
+        if($delimiter -and $part -eq 1){Send-OwnedMenuKey ('{HOME}{RIGHT '+$before.Length+'}X')}else{Send-OwnedMenuKey '{END}X'}
         $after=$raw.Replace($before,$before+'X')
         $null = Wait-Until -Description "Physical input reached $label" -Condition { (Read-ListEditor $label) -ceq $after }
         Write-Host "PASS: real click, focus and keyboard text in $label."
@@ -1136,6 +1136,10 @@ try {
             Write-Host 'PASS: the same text in the other row fails the row-specific focus check.'
         }
         $listLines[$line-1] = $listLines[$line-1].Replace($before,${before}+'X')
+        if ($delimiter -or $line -eq 26) {
+            Send-OwnedMenuKey '{ESC}'
+            $null=Wait-Until -Description "Return to preview from $label" -Condition { $null -eq (Read-ListEditor $label) }
+        }
     }
     Send-OwnedMenuKey '^z'
     Select-LiveLine '項目本文 32 行目 1 番目' '*** Same'

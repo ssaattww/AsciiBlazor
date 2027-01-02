@@ -1,11 +1,14 @@
 @namespace AsciiBlazor.Components.Pages
 @using Microsoft.AspNetCore.Components.Web
+@inject IJSRuntime JS
 
-<textarea class="element-metadata-editor" aria-label="属性を含む要素の AsciiDoc 構文"
+<textarea class="element-metadata-editor" aria-label="@Label"
           style="@PositionStyle"
           @ref="editor" spellcheck="false" @bind:get="draft" @bind:set="UpdateDraft" @bind:event="oninput" @onblur="Finish" @onkeydown="Key"></textarea>
 
 @code {
+    [Parameter] public string Label { get; set; } = "";
+    [Parameter] public int? InitialOffset { get; set; }
     [Parameter] public string Text { get; set; } = "";
     [Parameter] public EventCallback<string> TextChanged { get; set; }
     [Parameter] public string PositionStyle { get; set; } = "";
@@ -21,7 +24,17 @@
         draft = text;
         return TextChanged.InvokeAsync(text);
     }
-    protected override async Task OnAfterRenderAsync(bool first) { if(first) await editor.FocusAsync(preventScroll:true); }
+    protected override async Task OnAfterRenderAsync(bool first)
+    {
+        if (!first) return;
+        await editor.FocusAsync(preventScroll: true);
+        if (InitialOffset is int offset)
+        {
+            await using var module = await JS.InvokeAsync<IJSObjectReference>("import","./js/visual-document.js");
+            await module.InvokeVoidAsync("setSourceCaret", editor, offset);
+        }
+    }
+    internal ValueTask Refocus() => editor.FocusAsync(preventScroll: true);
     private Task Finish() => Close(Exit.Blur);
     private Task Key(KeyboardEventArgs e) => e.Key == "Escape" ? Close(Exit.Escape) : Task.CompletedTask;
     private async Task Close(Exit exit) {
