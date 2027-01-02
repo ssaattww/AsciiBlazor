@@ -1591,6 +1591,8 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
                     window.scrollTo({top:data.focus.viewportY,behavior:'instant'});
                     active.input.scrollIntoView({block:'nearest',inline:'nearest',behavior:'instant'});
                 };
+                // The host may receive another click or Tab while this message is in transit.
+                const canFocus = !data.guardFocus || data.keepFocus && document.hasFocus();
                 if(data.redo)restoreSteps(redo,data.redo);
                 if(data.beforeFrame){
                     const prior=data.beforeFrame;
@@ -1598,12 +1600,13 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
                     for(const {group,state} of prior.current)rebuild(groups[group],Object.assign(state.map(s=>s.raw),{states:state}));
                     layoutLists();
                     const b=groups[prior.focus.group]?.blocks[prior.focus.index];
-                    if(b){
+                    if(b && canFocus){
                         b.el.scrollIntoView({block:'nearest'});
                         edit(b,prior.focus.offset);restoreViewport();
                     }
                     dirty();return;
                 }
+                if(!canFocus)return;
                 const f=data.focus;
                 const g=groups.find(g=>g.line===f.line&&(f.rawOffset||f.displayOnly?g.part===f.part:g.listPrefix||g.kind==='paragraph'&&g.original==='{empty}'));
                 const b=g?.blocks[0];if(!b){

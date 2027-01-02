@@ -164,7 +164,8 @@ public partial class FilePreview
                 {
                     EndVisualRemount();
                     await ResumeVisualAsync();
-                    await visualFrame.FocusAsync(preventScroll: true);
+                    if (controller is not null)
+                        await controller.InvokeVoidAsync("returnKeyboard", visualKeyboardTarget);
                     await CompleteVisualCommandsAsync();
                 }
                 StateHasChanged();

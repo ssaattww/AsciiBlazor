@@ -18,7 +18,7 @@ export async function verifyListEntries({page,frame,action,pick,evidence,temp,ca
         // Match the actual catalog, including the parent of the nested entry and the Q&A-owned continuation.
         const [definitions,qanda,tail]=lists.slice(lists.indexOf("温度::")).split(/\n\n/);
         const related=id==="delimiter"?definitions.split("\n")[0]:["nested","outdent","definition"].includes(id)?definitions:qanda+"\n\n"+tail;
-        const document="\uFEFF= 観測記録\r\n\r\n"+related.replaceAll("\n","\r\n")+"\r\n";
+        const document="\uFEFF= 観測記録\r\n\r\n"+related.replaceAll("\n","\r\n")+(id==="delimiter"?"\n":"\r\n");
         const original=join(temp,"list-entry-"+id+".adoc");
         await writeFile(original,document);
         await pick("文書を開く",original);
@@ -58,11 +58,32 @@ export async function verifyListEntries({page,frame,action,pick,evidence,temp,ca
             await shown.last().click();await editor.waitFor();assert.equal(await editor.inputValue(),line);
             await editor.press("Escape");await editor.waitFor({state:"hidden"});
         }
+        const downloadName="編集した文書のコピーをダウンロード";
+        // Hold the new frame's handshake, not its contents. :: and ;; look identical.
+        const gate=id==="delimiter"?await page.evaluateHandle(()=>{
+            const gate={release:null};
+            window.addEventListener("message",function hold(event){
+                if(event.data!=="ascii-visual-ready" || event.source!==document.querySelector("iframe")?.contentWindow)return;
+                window.removeEventListener("message",hold,true);event.stopImmediatePropagation();
+                gate.release=()=>window.dispatchEvent(new MessageEvent("message",{source:event.source,data:event.data,origin:event.origin}));
+            },true);
+            return gate;
+        }):null;
         await page.keyboard.press("Control+y");
-        await shown.last().waitFor();
-        // Redo can render identical words. Saving immediately must wait for the new
-        // frame; the downloaded bytes and reopening below prove the actual delimiter.
-        const [dl]=await Promise.all([page.waitForEvent("download"),action("ファイル","編集した文書のコピーをダウンロード")]);
+        const save=async()=>{
+            if(!gate){await shown.last().waitFor();return action("ファイル",downloadName);}
+            await page.waitForFunction(g=>g.release!==null,gate);
+            const file=page.getByRole("button",{name:"ファイル",exact:true});
+            await file.click();
+            await gate.evaluate(g=>g.release());await gate.dispose();
+            // Keyboard navigation must stay in the open menu even as the new frame connects.
+            await frame().locator('[data-entry-part="2"]').waitFor();
+            assert.equal(await file.getAttribute("aria-expanded"),"true");
+            await page.keyboard.press("Tab");
+            assert.equal(await page.locator(":focus").textContent(),"文書を開く");
+            await page.getByRole("button",{name:downloadName,exact:true}).click();
+        };
+        const [dl]=await Promise.all([page.waitForEvent("download"),save()]);
         const path=join(temp,id+"-saved.adoc");await dl.saveAs(path);
         const crlf=s=>s.replaceAll("\n","\r\n");
         assert.equal(await readFile(path,"utf8"),document.replace(crlf(line),crlf(updated)));

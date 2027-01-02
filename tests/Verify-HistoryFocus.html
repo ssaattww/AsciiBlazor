@@ -1,0 +1,60 @@
+<!doctype html><html lang="ja"><meta charset="utf-8"><title>履歴復帰とファイルメニュー</title>
+<link rel="stylesheet" href="../src/AsciiBlazor/wwwroot/app.css"><script type="module" src="../src/AsciiBlazor/wwwroot/js/menu-bar.js"></script><output>RUNNING</output><body><script type="module">
+import {prepareDocument} from './PreviewFixture.js';
+import {mountVisual} from './InsertionFixture.js';
+const frame=document.createElement('iframe');frame.sandbox.add('allow-scripts','allow-same-origin');frame.allow='focus-without-user-activation *';const owner=document.createElement('article');owner.tabIndex=-1;document.body.append(owner);owner.append(frame);
+const until=async fn=>{for(let n=0;n<100;n++){if(fn())return;await new Promise(r=>setTimeout(r,15));}throw Error('timeout: '+fn);};
+try{
+    const initial='* A\n* B';let controller,savedBefore,session=0;
+    const priorHost={async invokeMethodAsync(method,generation,...args){
+        if(method==='EditLiveList' && generation===session) savedBefore=args.at(-1);
+        return false;
+    }};
+    const initialDoc=await prepareDocument(initial,true,true);
+    controller=mountVisual(frame,initialDoc.editable(true).html,priorHost,++session);
+    await controller.focusListItem({line:0,offset:1});
+    const active=()=>frame.contentDocument.activeElement;
+    const stroke=(key,args={})=>active().dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true,...args}));
+    const field=()=>frame.contentDocument.querySelector('[data-live-line="1"] textarea');
+    function append(text){
+        const input=active();input.setRangeText(text,input.value.length,input.value.length,'end');
+        input.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText',data:text}));
+    }
+    async function verifySource(expected){
+        const edits=await controller.read(),rows=initial.split('\n');
+        controller.resume();await until(()=>!frame.contentDocument.body.inert);
+        for(const edit of edits)rows[edit.line]=edit.text;
+        if(rows.join('\n')!==expected)throw Error('履歴の内容: '+JSON.stringify(rows));
+    }
+    await until(()=>active()?.tagName==='TEXTAREA');append('1');
+    frame.contentDocument.querySelector('[data-live-line="1"]').focus();stroke('Enter');append('2');
+    stroke('Tab');await until(()=>savedBefore);
+    // Delay either the host handoff or the iframe message until after the user opens File.
+    const nav=document.createElement('nav'); nav.className='app-menu';
+    nav.innerHTML='<div class="menu-group"><button class="menu-title" aria-expanded="false">ファイル</button><div class="menu-dropdown"><button>保存</button></div></div>';
+    owner.before(nav);
+    const [file,save]=nav.querySelectorAll('button');let saves=0;save.onclick=()=>saves++;
+    const openFile=()=>{file.focus();file.click();};
+    const replacement=await prepareDocument(initial,true,true);
+    for (const phase of ['before-handoff','in-transit','inside-editor']) {
+        owner.focus();controller.close();
+        controller=mountVisual(frame,replacement.editable(true).html,priorHost,++session);
+        if (phase==='before-handoff') openFile();
+        // Restore not just the selection but the text and undo stack captured before indentation.
+        await controller.focusListItem({line:1,offset:1},null,savedBefore,owner);
+        if (phase==='in-transit') openFile();
+        // A read on the same channel acknowledges all preceding messages.
+        await verifySource('* A1\n* B2');
+        if (phase==='inside-editor') {
+            if (document.activeElement!==frame || field()?.value!=='* B2') throw Error('項目の選択復元');
+        } else {
+            if(document.activeElement!==file || !save.getClientRects().length) throw Error('履歴復元でファイルメニューを閉じた: '+phase);
+            save.focus();save.click();
+            if(saves!==(phase==='before-handoff'?1:2)) throw Error('保存メニューを操作できない');
+            frame.focus();
+        }
+        stroke('z',{ctrlKey:true});await verifySource('* A1\n* B');
+    }
+    document.querySelector('output').textContent='PASS';
+}catch(e){document.querySelector('output').textContent='FAIL: '+e.message;}
+</script></body></html>

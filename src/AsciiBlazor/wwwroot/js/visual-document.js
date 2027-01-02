@@ -756,7 +756,18 @@ export function mountVisual(frame, html, dotnet, generation, figures = false, li
     }
     window.addEventListener('message', connect);
     frame.srcdoc = html;
+    function returnKeyboard(owner) {
+        if (!document.hasFocus()) return false;
+        if (document.activeElement === owner) frame.focus({preventScroll:true});
+        return document.activeElement === frame;
+    }
     const controller = {
+        holdKeyboard(owner) {
+            const active = document.activeElement;
+            if (document.hasFocus() && (active === frame || owner.contains(active) && active.matches('textarea.element-metadata-editor')))
+                owner.focus({preventScroll:true});
+        },
+        returnKeyboard,
         read() {
             return new Promise((resolve, reject) => {
                 const query = new MessageChannel();
@@ -767,7 +778,13 @@ export function mountVisual(frame, html, dotnet, generation, figures = false, li
             });
         },
         insertElement(kind) { return ready.then(()=>port1.postMessage({type:'insert-element',kind})); },
-        focusListItem(focus,redo=null,beforeFrame=null) { return ready.then(()=>port1.postMessage({type:'focus-list-item',focus,redo,beforeFrame})); },
+        focusListItem(focus,redo=null,beforeFrame=null,keyboardOwner=null) {
+            return ready.then(()=>{
+                const keepFocus = !keyboardOwner || returnKeyboard(keyboardOwner);
+                if (!keyboardOwner) frame.focus({preventScroll:true});
+                port1.postMessage({type:'focus-list-item',focus,redo,beforeFrame,guardFocus:!!keyboardOwner,keepFocus});
+            });
+        },
         applyAppearance(layout) {
             return new Promise((resolve, reject) => {
                 const query=new MessageChannel();

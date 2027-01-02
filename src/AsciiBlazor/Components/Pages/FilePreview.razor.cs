@@ -193,12 +193,10 @@ public partial class FilePreview : IAsyncDisposable
                     pendingTextRedo = null;
                     var beforeFrame = pendingBeforeFrame;
                     pendingBeforeFrame = null;
-                    // Finish the space release after the new frame is connected,
-                    // then transfer focus before asking it to restore the selected element.
+                    ElementReference? keyboardOwner = visualKeyboardHandoff ? visualKeyboardTarget : null;
                     if (visualKeyboardHandoff)
                         await mounted.InvokeVoidAsync("metadataSpace", 0, focus.Line, metadataToken, false);
-                    await visualFrame.FocusAsync(preventScroll: true);
-                    await mounted.InvokeVoidAsync("focusListItem", focus, redo, beforeFrame);
+                    await mounted.InvokeVoidAsync("focusListItem", focus, redo, beforeFrame, keyboardOwner);
                 }
                 if(pendingMetadataScroll is int scroll){pendingMetadataScroll=null;await mounted.InvokeVoidAsync("metadataScroll",scroll);}
                 if (visualRemountPending && session == visualSession && session != visualRemountFromSession)
