@@ -56,7 +56,7 @@ try {
     const snap=async()=>{await image.evaluate(e=>e.decode());return image.screenshot();};
     await page.goto(app+'/?drawio');
     await b('配布後の検証用 DLL を読み込む').click();
-    await page.locator('#dll').filter({hasText:'開始時登録=False; 後付け DLL の実コードを実行'}).waitFor();
+    await page.locator('#dll').filter({hasText:'開始時登録=False; 実DLLが編集サービスを登録; ホスト側の ILocalDiagramSurface が必要'}).waitFor();
     await page.locator('input[type=file]').setInputFiles(fixture);
     const orig=await image.getAttribute('src');
     await b('編集').click();await can().getByText('温度の図',{exact:true}).last().dblclick();
@@ -69,6 +69,7 @@ try {
     await b('編集').click();await can().getByText('保存テスト',{exact:true}).last().waitFor();
     await can().getByText('内部の図',{exact:true}).last().click();
     await can().getByText('PRIVATE-PAGE-8730',{exact:true}).last().waitFor();
+    await page.screenshot({path:join(output,'editor-second-page.png')});
     await b('取消').click();
     await b('新規').click();const canvas=can().locator('.geDiagramContainer');await canvas.waitFor();
     await b('図を保存').click();await page.locator('iframe').waitFor({state:'detached'});
@@ -99,5 +100,5 @@ try {
     const expected=await pixels('data:image/svg+xml;base64,'+(await readFile(edited)).toString('base64')), presented=await pixels(actual);
     assert.deepEqual(presented,expected);await writeFile(join(output,'product-preview.png'),presented);
     assert.deepEqual(forbidden,[]);assert.equal(seen.size,3);
-    console.log('PASS: runtime-loaded managed fixture DLL; official WASM edit/cancel, saved 2-page SVG, fresh new-document reference and SVG, product preview matches edited pixels; external HTTP requests=0.');
+    console.log('PASS: late-loaded actual DrawioModule registered ILocalDiagramEditor and needed a host surface; official WASM edit/cancel, saved 2-page SVG, fresh new-document reference and SVG, product preview matches edited pixels; external HTTP requests=0.');
 } finally { await browser?.close(); for(const s of servers) s.close(); }

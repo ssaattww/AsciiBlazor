@@ -3,7 +3,8 @@ on:
   pull_request:
     paths:
       - '.github/workflows/drawio-wasm-probe.yml'
-      - 'experiments/drawio-wasm/**'
+      - 'src/AsciiBlazor.Drawio/**'
+      - 'src/AsciiBlazor.QuotePlugins/ILocalDiagramEditor.cs'
       - 'experiments/wasm-feasibility/DrawioProbe.razor'
       - 'experiments/wasm-feasibility/wwwroot/drawio-probe.js'
       - 'tests/BrowserAppChecks/drawio-wasm.mjs'
@@ -28,8 +29,8 @@ jobs:
           dotnet publish experiments/wasm-feasibility -c Release --no-restore -p:PublishTrimmed=false -o artifacts/probe
           dotnet restore src/AsciiBlazor.Web --locked-mode
           dotnet publish src/AsciiBlazor.Web -c Release --no-restore -o artifacts/product
-          dotnet build experiments/drawio-wasm/LateProbe -c Release -o artifacts/dll
-          cp artifacts/dll/LateProbe.dll artifacts/probe/wwwroot/late-probe.bin
+          dotnet build src/AsciiBlazor.Drawio -c Release -o artifacts/dll
+          for a in AsciiBlazor.QuotePlugins AsciiBlazor.Drawio; do cp "artifacts/dll/$a.dll" "artifacts/probe/wwwroot/$a.bin"; done
       - name: Stage verified official editor for this run only
         run: |
           curl --fail --location --retry 3 https://codeload.github.com/jgraph/drawio/tar.gz/refs/tags/v33.0.9 -o "$RUNNER_TEMP/official.tgz"

@@ -2,6 +2,8 @@
 @using System.Xml
 @using System.Xml.Linq
 @using System.Reflection
+@using System.Runtime.Loader
+@using Microsoft.Extensions.DependencyInjection
 @using Microsoft.AspNetCore.Components.Forms
 @using Microsoft.AspNetCore.Components.Web
 @using Microsoft.JSInterop
@@ -86,16 +88,35 @@
         catch (Exception e) when(e is InvalidDataException or IOException or XmlException) { ready = true; status = e.Message; }
         await InvokeAsync(StateHasChanged);
     }
-    // Only a trusted fixture from this site's own origin; not an arbitrary uploaded plug-in.
+    // Fixed CI-built assemblies, never arbitrary user-provided code.
     private async Task TryDll()
     {
-        var wasLoaded = AppDomain.CurrentDomain.GetAssemblies().Any(a => a.GetName().Name == "LateProbe");
+        const string pluginName = "AsciiBlazor.Drawio";
+        var wasLoaded = AppDomain.CurrentDomain.GetAssemblies().Any(a => a.GetName().Name == pluginName);
         try {
             using var http = new HttpClient { BaseAddress = new Uri(Navigation.BaseUri) };
-            var image = await http.GetByteArrayAsync("late-probe.bin");
-            var assembly = Assembly.Load(image);
-            var value = assembly.GetType("LateProbe.Probe",true)!.GetMethod("Ping")!.Invoke(null,null);
-            dllEvidence = $"開始時登録={wasLoaded}; {value}";
+            async Task<Assembly> Load(string name) {
+                var found = AppDomain.CurrentDomain.GetAssemblies().FirstOrDefault(a => a.GetName().Name == name);
+                if (found is not null) return found;
+                using var bytes = new MemoryStream(await http.GetByteArrayAsync(name + ".bin"));
+                return AssemblyLoadContext.Default.LoadFromStream(bytes);
+            }
+            var contract = await Load("AsciiBlazor.QuotePlugins");
+            var plugin = await Load(pluginName);
+            var moduleType = contract.GetType("AsciiBlazor.Preview.IQuotePluginModule",true)!;
+            var entry = plugin.GetType("AsciiBlazor.Plugins.Drawio.DrawioModule",true)!;
+            if (!moduleType.IsAssignableFrom(entry)) throw new InvalidDataException("プラグイン契約が異なります。");
+            var services = new ServiceCollection();
+            moduleType.GetMethod("Register")!.Invoke(Activator.CreateInstance(entry),[services]);
+            var editor = contract.GetType("AsciiBlazor.Preview.ILocalDiagramEditor",true)!;
+            if (!services.Any(s => s.ServiceType == editor)) throw new InvalidDataException("エディター登録なし");
+            using var provider = services.BuildServiceProvider();
+            try { _ = provider.GetRequiredService(editor); }
+            catch (InvalidOperationException ex) when(ex.Message.Contains("ILocalDiagramSurface",StringComparison.Ordinal)) {
+                dllEvidence = $"開始時登録={wasLoaded}; 実DLLが編集サービスを登録; ホスト側の ILocalDiagramSurface が必要";
+                return;
+            }
+            dllEvidence = "想定外：ホスト Surface なしで解決";
         } catch (Exception e) { dllEvidence = $"{e.GetType().Name}: {e.Message}"; }
     }
     public async ValueTask DisposeAsync()
