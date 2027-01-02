@@ -86,15 +86,19 @@ try {
     async function openFolder() {
         const [chooser]=await Promise.all([restored.waitForEvent('filechooser'),(async()=>{await rb('ファイル').click();await rb('フォルダを開く').click();})()]);
         await chooser.setFiles(resolve(files));await rb('diagram.adoc').click();await rb('表示').click();await rb('文書のプレビュー').click();
-        const figure=restored.frameLocator('iframe').getByRole('img',{name:'作図'});await figure.evaluate(im=>im.decode());return figure;
+        // The interactive editor frame also contains the figure while ShowPreviewAsync is replacing it.
+        // Wait for the actual, static preview document, then decode and snapshot that same element.
+        const figure=restored.frameLocator('iframe[title="文書のプレビュー"][srcdoc]').getByRole('img',{name:'作図'});
+        return figure.evaluate(async im=>{await im.decode();return {width:im.naturalWidth,src:im.currentSrc};});
     }
     let figure = await openFolder();
     // Both downloaded pieces of the newly-created diagram resolve on a fresh app session.
-    assert.equal(await figure.evaluate(im=>im.naturalWidth),1);
+    assert.equal(figure.width,1);
     // Re-select a folder with the edited graph and compare its pixels without app-specific margins.
     await writeFile(outSvg,await readFile(edited));await restored.reload();
     figure=await openFolder();
-    const actual=await figure.getAttribute('src');assert.ok(actual.startsWith('data:image/svg+xml'));
+    const actual=figure.src;assert.ok(figure.width>1 && actual.startsWith('data:image/svg+xml;base64,'));
+    assert.match(Buffer.from(actual.split(',')[1],'base64').toString(),/保存テスト/);
     const picture=await fresh.newPage();await picture.setContent('<body style="margin:0"><img alt="view"></body>');
     const target=picture.getByRole('img');async function pixels(src){await target.evaluate((im,url)=>{im.src=url;return im.decode();},src);return target.screenshot();}
     const expected=await pixels('data:image/svg+xml;base64,'+(await readFile(edited)).toString('base64')), presented=await pixels(actual);
