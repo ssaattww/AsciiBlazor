@@ -1,4 +1,4 @@
-﻿param([Parameter(Mandatory)][string]$ExePath, [switch]$CheckGitHubCredential, [string]$ExportEvidencePath, [switch]$PluginUnavailable, [string[]]$StartupArguments, [string[]]$StartupExpected, [switch]$StartupEdit, [string]$StartupWorkingDirectory, [switch]$StartupFailure, [ValidateSet("missing","save","new","tail","pending-tail","reopen-new","reopen-saved","disabled")][string]$DrawioMode, [string]$DrawioEvidence)
+﻿param([Parameter(Mandatory)][string]$ExePath, [switch]$CheckGitHubCredential, [string]$ExportEvidencePath, [switch]$PluginUnavailable, [string[]]$StartupArguments, [string[]]$StartupExpected, [switch]$StartupEdit, [string]$StartupWorkingDirectory, [switch]$StartupFailure, [ValidateSet("missing","save","new","tail","pending-tail","reopen-new","reopen-saved","disabled")][string]$DrawioMode, [string]$DrawioEvidence, [ValidateSet("Structural","MixedTag")][string]$HistoryDiagnosticsCase)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
@@ -216,6 +216,10 @@ try {
     if (Find-VisibleName 'GitHub 認証設定') { throw 'GitHub settings must be inside the menu.' }
     if (Find-VisibleName '文書を開く') { throw 'File command must be inside the menu.' }
     Write-Host 'PASS: five menu headings are visible, commands are contained in the menus.'
+    if ($HistoryDiagnosticsCase) {
+        & (Join-Path $PSScriptRoot 'Verify-FilePicker.ps1') -AppHandle $AppHandle -ExportEvidencePath $ExportEvidencePath -HistoryDiagnosticsCase $HistoryDiagnosticsCase
+        return
+    }
     if ($DrawioMode) {
         . (Join-Path $PSScriptRoot "DrawioNativeSteps.ps1")
         Write-Host "PASS: native draw.io workflow ($DrawioMode)."
