@@ -1,4 +1,4 @@
-﻿param([Parameter(Mandatory)][string]$ExePath, [switch]$CheckGitHubCredential, [string]$ExportEvidencePath, [switch]$PluginUnavailable, [string[]]$StartupArguments, [string[]]$StartupExpected, [switch]$StartupEdit, [string]$StartupWorkingDirectory, [switch]$StartupFailure, [ValidateSet("missing","save","new","tail","pending-tail","reopen-new","reopen-saved","disabled","uninstalled")][string]$DrawioMode, [string]$DrawioEvidence, [ValidateSet("Structural","MixedTag")][string]$HistoryDiagnosticsCase, [ValidateSet('Disable','Reinstall','Active')][string]$PluginManagerCase, [string]$PluginArchive, [string]$ManagerEvidence)
+﻿param([Parameter(Mandatory)][string]$ExePath, [switch]$CheckGitHubCredential, [string]$ExportEvidencePath, [switch]$PluginUnavailable, [string[]]$StartupArguments, [string[]]$StartupExpected, [switch]$StartupEdit, [string]$StartupWorkingDirectory, [switch]$StartupFailure, [ValidateSet("missing","save","new","tail","pending-tail","reopen-new","reopen-saved","disabled","uninstalled")][string]$DrawioMode, [string]$DrawioEvidence, [ValidateSet("Structural","MixedTag")][string]$HistoryDiagnosticsCase, [ValidateSet('Disable','Reinstall','Active')][string]$PluginManagerCase, [string]$PluginArchive, [string]$ManagerEvidence, [string]$TrialEvidence)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
@@ -59,6 +59,21 @@ function Wait-Until {
     throw "Timed out: $Description"
 }
 
+function Get-OwnedWebViewProcesses {
+    $all = @(Get-CimInstance Win32_Process -Filter "Name = 'msedgewebview2.exe'")
+    if (!$TrialEvidence) {
+        $all | Where-Object { $_.CommandLine -like "*$userData*" }
+        return
+    }
+    # A normal launch has no test profile marker; follow only WebView2 descendants.
+    $ids = @($process.Id)
+    do {
+        $children = @($all | Where-Object { $_.ParentProcessId -in $ids -and $_.ProcessId -notin $ids })
+        $ids += @($children | ForEach-Object { $_.ProcessId })
+        $children
+    } while ($children.Count)
+}
+
 function Get-AppRoots {
     $process.Refresh()
     if ($process.HasExited) { throw "Application exited: $($process.ExitCode)" }
@@ -67,8 +82,7 @@ function Get-AppRoots {
     }
     # The WebView2 accessibility document can belong to another native HWND.
     # Only consider processes belonging to this isolated test application's WebView2.
-    $children = @(Get-CimInstance Win32_Process -Filter "Name = 'msedgewebview2.exe'" |
-        Where-Object { $_.CommandLine -like "*$userData*" })
+    $children = @(Get-OwnedWebViewProcesses)
     foreach ($child in $children) {
         $p = Get-Process -Id $child.ProcessId -ErrorAction SilentlyContinue
         if ($p -and $p.MainWindowHandle -ne [IntPtr]::Zero) {
@@ -157,8 +171,7 @@ function Click-VisibleButton {
     $point.Y = [int]($rect.Top + $rect.Height / 2)
     [uint32]$owner = 0
     $null = [AppSmokeInput]::GetWindowThreadProcessId([AppSmokeInput]::WindowFromPoint($point), [ref]$owner)
-    $ownedPids = @($process.Id) + @(Get-CimInstance Win32_Process -Filter "Name = 'msedgewebview2.exe'" |
-        Where-Object { $_.CommandLine -like "*$userData*" } | ForEach-Object { $_.ProcessId })
+    $ownedPids = @($process.Id) + @(Get-OwnedWebViewProcesses | ForEach-Object { $_.ProcessId })
     if ($owner -notin $ownedPids) { throw "Button click point is not owned by test app: PID=$owner" }
     if ([AppSmokeInput]::GetForegroundWindow() -ne $handle -or $Button.Current.IsOffscreen -or
         !$Button.Current.IsEnabled -or $Button.Current.BoundingRectangle -ne $rect) { throw 'Pointer target changed before clicking.' }
@@ -182,8 +195,7 @@ function Send-OwnedMenuKey([string]$Key, [IntPtr]$ExpectedFocus = [IntPtr]::Zero
     }
     [uint32]$owner = 0
     $null = [AppSmokeInput]::GetWindowThreadProcessId($focus, [ref]$owner)
-    $owned = @($process.Id) + @(Get-CimInstance Win32_Process -Filter "Name = 'msedgewebview2.exe'" |
-        Where-Object { $_.CommandLine -like "*$userData*" } | ForEach-Object { $_.ProcessId })
+    $owned = @($process.Id) + @(Get-OwnedWebViewProcesses | ForEach-Object { $_.ProcessId })
     $isChild = [AppSmokeInput]::IsChild($AppHandle, $focus)
     $lastForeground = [AppSmokeInput]::GetForegroundWindow()
     $lastFocus = [AppSmokeInput]::ForegroundFocus()
@@ -216,8 +228,17 @@ if ($StartupArguments) {
     # Every test argument is a file path without embedded quotation marks.
     $start.Arguments = ($StartupArguments | ForEach-Object { '"' + $_ + '"' }) -join ' '
 }
-$start.EnvironmentVariables['WEBVIEW2_USER_DATA_FOLDER'] = $userData
-$start.EnvironmentVariables['WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS'] = '--force-renderer-accessibility'
+if ($TrialEvidence) {
+    if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or !$StartupExpected) {
+        throw 'Trial ZIP checks require the startup fixture on a fresh hosted runner.'
+    }
+    foreach ($name in @('WEBVIEW2_USER_DATA_FOLDER','WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS')) {
+        if ($start.EnvironmentVariables.ContainsKey($name)) { throw "Normal launch requires $name to be unset." }
+    }
+} else {
+    $start.EnvironmentVariables['WEBVIEW2_USER_DATA_FOLDER'] = $userData
+    $start.EnvironmentVariables['WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS'] = '--force-renderer-accessibility'
+}
 $historyTracePath=$null
 if ($ExportEvidencePath -and $env:GITHUB_ACTIONS -eq 'true' -and $env:RUNNER_ENVIRONMENT -eq 'github-hosted') {
     $evidenceDir=[IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($ExportEvidencePath))
@@ -225,7 +246,7 @@ if ($ExportEvidencePath -and $env:GITHUB_ACTIONS -eq 'true' -and $env:RUNNER_ENV
     $historyTracePath=Join-Path $evidenceDir 'history-focus.jsonl'
     $start.EnvironmentVariables['ASCIIBLAZOR_HISTORY_TRACE']=$historyTracePath
 }
-Write-Host 'Launching the extracted application with an isolated WebView profile.'
+Write-Host "Launching $path (normal trial launch: $([bool]$TrialEvidence))."
 $process = [Diagnostics.Process]::Start($start)
 Write-Host "Application process started: PID=$($process.Id)."
 $checkingCredentials = $false
@@ -274,6 +295,9 @@ try {
         }
         if ($StartupFailure -and (Find-VisibleName 'Startup title')) { throw 'Rejected startup arguments unexpectedly opened a document.' }
         if (Find-VisibleName '// OUTSIDE-RANGE') { throw 'Startup quotation included text outside the requested range.' }
+        if ($TrialEvidence) {
+            & (Join-Path $PSScriptRoot 'Save-TrialEvidence.ps1') -Path $TrialEvidence
+        }
         if ($StartupEdit) {
             $paragraph=Wait-Until -Description 'Startup document rendered text' -Condition { Find-VisibleName 'Startup body' }
             Click-VisibleButton $paragraph -Pointer
