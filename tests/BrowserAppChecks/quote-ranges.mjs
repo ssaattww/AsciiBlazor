@@ -20,9 +20,9 @@ export async function verifyQuoteRanges({page,frame,action,pick,evidence,temp,me
         assert(!(await frame().locator("body").innerText()).includes("NEVER-SHOW"));
     };
     const select=async attrs=>{
-        await rendered.click();
+        await frame().getByRole("button",{name:"引用元・範囲を変更"}).click();
         await editor.waitFor();
-        // A click on a rendered quote can leave the source field read-only until the caret is chosen.
+        // Choose a caret in the directive-only editor before changing it.
         await editor.press("Home");
         assert.equal(await editor.inputValue(),directive(attrs));
     };
@@ -34,10 +34,40 @@ export async function verifyQuoteRanges({page,frame,action,pick,evidence,temp,me
         await shown(expected);
         return performance.now()-start;
     };
+    async function saveAndReopen(name,expected){
+        const [download]=await Promise.all([page.waitForEvent("download"),action("ファイル","編集した文書のコピーをダウンロード")]);
+        const path=join(dir,name);await download.saveAs(path);
+        assert.deepEqual(await readFile(path),Buffer.from(expected));
+        assert.deepEqual(await readFile(file),Buffer.from(source));
+        assert.deepEqual(await readFile(asset),Buffer.from(code));
+        await page.getByRole("button",{name:"コピーを取得できたことを確認",exact:true}).click();
+        await action("ファイル","文書を閉じる");
+        await pick("フォルダを開く",dir);
+        await page.getByRole("button",{name,exact:true}).click();
+    }
     const missing="［Reading.cs: lines、tag、tags のいずれか一つで引用範囲を指定してください。］";
     await shown("FIRST-ONLY");
     await page.screenshot({path:join(evidence,"quote-ranges-original.png")});
-    await set("lines=2","tag=second","SECOND-ONLY");
+    const sourceEditor=page.getByRole("textbox",{name:"属性を含む要素の AsciiDoc 構文"});
+    await select("lines=2");
+    const excerpt=frame().getByRole("group",{name:"引用内容（読み取り専用）"});
+    await excerpt.click();
+    assert.equal(await editor.inputValue(),directive("lines=2"));
+    assert(await excerpt.isVisible() && !await sourceEditor.isVisible());
+    // Send to the element that actually received the pointer, without refocusing the editor.
+    await page.keyboard.press("Escape");
+    await editor.waitFor({state:"hidden"});
+    await shown("FIRST-ONLY");
+    assert(!await sourceEditor.isVisible());
+    await rendered.click();
+    await sourceEditor.waitFor();
+    assert.equal(await sourceEditor.inputValue(),"[source,text]\n----\n"+directive("lines=2")+"\n----");
+    await page.screenshot({path:join(evidence,"quote-block-source.png")});
+    await sourceEditor.fill("[source,text]\n----\n"+directive("tag=second")+"\n----");
+    await sourceEditor.press("Escape");await sourceEditor.waitFor({state:"hidden"});
+    await shown("SECOND-ONLY");
+    await saveAndReopen("from-block.adoc",source.replace("lines=2","tag=second"));
+    await shown("SECOND-ONLY");await page.screenshot({path:join(evidence,"quote-block-reopened.png")});
     await set("tag=second","tags=first;second","FIRST-ONLY\nSECOND-ONLY");
     await set("tags=first;second","lines=2,tag=second",missing);
     await page.screenshot({path:join(evidence,"quote-ranges-conflict.png")});
@@ -64,14 +94,8 @@ export async function verifyQuoteRanges({page,frame,action,pick,evidence,temp,me
         console.log("QUOTE_RANGE_TIMES "+JSON.stringify(times));
     }
     assert.equal(await readFile(file,"utf8"),source);
-    const [saved]=await Promise.all([page.waitForEvent("download"),action("ファイル","編集した文書のコピーをダウンロード")]);
-    const savedPath=join(dir,"saved.adoc");await saved.saveAs(savedPath);
-    const accept=page.getByRole("button",{name:"コピーを取得できたことを確認",exact:true});
-    await accept.click();
-    assert.equal(await readFile(savedPath,"utf8"),source.replace("lines=2","tag=first"));
-    await action("ファイル","文書を閉じる");
-    await pick("フォルダを開く",dir);
-    await page.getByRole("button",{name:"saved.adoc",exact:true}).click();
+    await saveAndReopen("saved.adoc",source.replace("lines=2","tag=first"));
+    assert.deepEqual(await readFile(join(dir,"from-block.adoc")),Buffer.from(source.replace("lines=2","tag=second")));
     await shown("FIRST-ONLY");
     const [html]=await Promise.all([page.waitForEvent("download"),action("ファイル","HTML をダウンロード")]);
     const htmlPath=join(evidence,"quote-ranges-reopened.html");await html.saveAs(htmlPath);

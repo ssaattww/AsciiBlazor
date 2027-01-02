@@ -16,7 +16,7 @@ async function fixture(source,assets={},listEntries=[]){
     const {html,slots}=view.editable(true), f=document.createElement('iframe');
     f.allow='focus-without-user-activation *';f.style='width:800px;height:450px';f.sandbox.add('allow-scripts','allow-same-origin');document.body.append(f);
     const calls=[];const ctrl=mountVisual(f,html,{invokeMethodAsync:async(method,...args)=>{
-        if(method==='ReadLiveImages')return {values:args[1].map(t=>assets[t]),smallEditableFigures:[]};
+        if(method==='ReadLiveImages')return {values:args[1].map(t=>assets[t]),editableFigures:[]};
         calls.push([method,...args]);return false;
     }},1,false,listEntries);
     await ctrl.read();ctrl.resume();const d=f.contentDocument;
@@ -468,10 +468,10 @@ try {
         const table='[cols="1,1,1"]\n|===\n|セル1・1 |セル1・2 |セル1・3\n|セル2・1 |セル2・2 |セル2・3\n|===';
         const actual=await x.read();check(actual[0]?.text==='Left\n\n'+table+'\n\nRight','table missed caret: '+route+' '+JSON.stringify(actual));
         await until(()=>x.at(2,1)?.querySelectorAll('td,th').length===6,'table preview '+route);
-        const target=x.at(2,1).querySelectorAll('td,th')[4];target.click();
+        const target=x.at(2,1).querySelectorAll('td,th')[4];target.querySelector('button.table-value-action').click();
         const cell=target.querySelector('textarea');check(cell?.value==='セル2・2','inserted cell not directly editable '+route);
         cell.select();x.type('Edited');
-        const other=x.at(2,1).querySelectorAll('td,th')[5];other.click();
+        const other=x.at(2,1).querySelectorAll('td,th')[5];other.querySelector('button.table-value-action').click();
         check(other.querySelector('textarea')?.value==='セル2・3','neighbor cell did not take edit focus '+route);
         other.querySelector('textarea').blur();await wait(0);
         const changed=await x.read();check(changed[0]?.text==='Left\n\n'+table.replace('セル2・2','Edited')+'\n\nRight','inserted table edit affected neighbor '+route);
@@ -533,7 +533,7 @@ try {
     const table=await fixture('[options="header"]\n|===\n|列 |値\n|件数 |2\n|===');
     check([...table.d.querySelectorAll('tr')].map(r=>r.cells.length).join(',')==='2,2','native table cells were replaced');
     check([...table.d.querySelectorAll('th,td')].map(c=>c.getAttribute('aria-label')).join('|')==='列|値|件数|2','UIA cells lost their values');
-    table.d.querySelector('td').click();table.input().select();table.type('総数');table.input().blur();await wait(0);
+    table.d.querySelector('td button.table-value-action').click();table.input().select();table.type('総数');table.input().blur();await wait(0);
     await until(()=>table.d.querySelector('td')?.getAttribute('aria-label')==='総数','changed cell has stale accessible name');
     table.ctrl.close();
     const title=await fixture('= Title');

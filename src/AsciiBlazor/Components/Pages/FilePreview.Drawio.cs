@@ -53,7 +53,7 @@ public partial class FilePreview
             var presentation = await images.ReadAsync(target);
             if (!presentation.StartsWith("data:image/svg+xml;base64,",StringComparison.Ordinal)) throw new InvalidDataException(presentation);
             notice = "図を保存しました。";
-            return new(false, draft?.Name, presentation, target, images.SmallEditableFigures.Contains(target));
+            return new(false, draft?.Name, presentation, target, images.EditableFigures.Contains(target));
         }
         catch (InvalidDataException ex) { notice = ex.Message; return null; }
         catch (Exception ex) when (ex is not (OutOfMemoryException or AccessViolationException))

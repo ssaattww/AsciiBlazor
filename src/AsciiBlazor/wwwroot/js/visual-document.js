@@ -406,7 +406,7 @@ export function visualMapping(source, live = false, quoteLine = ()=>undefined, u
         },
         rememberCode(node,language){ codeLanguages.set(node,language); },
         rememberDiagram(node,line){if(line!==null)diagramLines.set(node,line);},
-        rememberImage(node,target,small){resolvedImages.set(node,{target,small});},
+        rememberImage(node,target,editable){resolvedImages.set(node,{target,editable});},
         rememberLinkNotice(notice,label){if(live)linkNotices.set(notice,label);},
         remember(input, output) {
             if(input.hasAttribute(stemKey))stemBodies.add(output);
@@ -445,9 +445,9 @@ export function visualMapping(source, live = false, quoteLine = ()=>undefined, u
                 if(codeLanguages.has(original))clone.dataset.codeFormat=JSON.stringify(codeLanguages.get(original));
                 if(diagramLines.has(original))clone.dataset.diagramLine=String(diagramLines.get(original));
                 if(resolvedImages.has(original)){
-                    const {target,small}=resolvedImages.get(original);
+                    const {target,editable}=resolvedImages.get(original);
                     clone.dataset.editImageTarget=target;
-                    if(small)clone.dataset.smallDiagram='';
+                    if(editable)clone.dataset.editableDiagram='';
                 }
                 if(anchorNodes.has(original))editableAnchors.set(clone,anchorNodes.get(original));
                 if(stemBodies.has(original))clone.dataset.stemBody='true';
@@ -584,6 +584,7 @@ export function editableDocument(sourceTree, baseCss, policy, mapping, syntax = 
         policy + "; script-src 'nonce-" + nonce + "'; connect-src 'none'" + '"><style>' + baseCss +
         '.live-block{position:relative;min-height:1.25em}.live-block:focus-visible{outline:1px dotted currentColor}.live-block:last-of-type:empty{min-height:1.5em}.live-input{display:block;box-sizing:border-box;width:100%;min-height:1.5em;border:0;padding:0;margin:0;resize:none;overflow:hidden;background:transparent;color:inherit;font:inherit;line-height:inherit}.live-input:focus{outline:0}.inline-raw{position:relative;display:inline;vertical-align:baseline}.inline-raw>.live-input{display:inline-block;vertical-align:middle;max-width:100%;outline:1px dotted currentColor}.inline-raw>select,.inline-raw>.image-options{position:absolute;top:100%;left:0;z-index:3;background:Canvas;color:CanvasText}.live-block:has(>select){z-index:1}.live-block>select{position:absolute;top:100%;left:0;font:menu;z-index:2}.live-block p:only-child{margin-block:.4em}' +
         'details[data-source-panel]:not([hidden]){position:absolute;inset-inline-end:.5rem;z-index:3;background:Canvas;color:CanvasText;border:1px solid GrayText;border-radius:.22rem;max-inline-size:calc(100% - 1rem)}details[data-source-panel]>summary{font:menu;cursor:pointer;padding:.15rem .35rem}details[data-source-panel][open]{inline-size:min(30rem,90%);max-block-size:45vh;overflow:auto;padding:.3rem}' +
+        ':is(td,th):has(>.table-value-action){position:relative}.table-value-action{position:absolute;inset-inline-end:4px;inset-block-start:4px;visibility:hidden;padding:0 .15em;border:1px solid ButtonText;border-radius:.2em;background:ButtonFace;color:ButtonText;cursor:pointer;font:menu}:is(td,th):is(:hover,:focus-within)>.table-value-action{visibility:visible}.table-value-action::before{content:"✎"}' +
         '.live-block.editable-table{padding:12px}.live-block td,.live-block th{height:1.5em;min-width:1.5em}.table-boundary{position:absolute;z-index:4;transform:translate(-50%,-50%);padding:0;width:1.35rem;height:1.35rem;border:1px solid ButtonText;border-radius:50%;font:menu;background:ButtonFace;color:ButtonText;line-height:1}.table-cell-menu{position:absolute;z-index:5;display:grid;padding:.22rem;background:Canvas;border:1px solid GrayText}.table-cell-menu button{text-align:start}.live-block [data-span-selection]{background:color-mix(in srgb, Highlight 18%, Canvas);outline:2px solid Highlight;outline-offset:-2px}.live-block [data-table-selected]{outline:2px solid Highlight;outline-offset:-2px}.live-block td:focus-visible,.live-block th:focus-visible{outline:2px solid Highlight}' +
         '.live-block:has(>.code-mirror){display:block}.code-mirror{position:absolute;inset:0;box-sizing:border-box;pointer-events:none;user-select:none;white-space:pre-wrap;overflow-wrap:break-word;overflow:hidden;padding:0;border:0;background:transparent}.live-input.colored-input{position:relative;color:transparent;caret-color:#233347}.live-input.colored-input::selection{color:HighlightText;background:Highlight}@media(forced-colors:active){.code-mirror{display:none}.live-input.colored-input{color:CanvasText;caret-color:CanvasText}}' +
         'body[aria-busy=true]::before{content:"履歴を復元中…";position:fixed;inset:0;z-index:10;display:grid;place-items:center;background:Canvas;color:CanvasText;cursor:progress}[contenteditable]:focus{outline:2px solid #467ab2;outline-offset:2px}</style></head><body>' + clean.innerHTML +
@@ -647,6 +648,12 @@ export function mountVisual(frame, html, dotnet, generation, figures = false, li
                 if(keyboardHandoffs.get(frame)===pendingFocus.handoff)cancelKeyboardHandoff();
                 pendingFocus=null;return;
             }
+            if (e.data?.type === 'validate-table-source' && e.ports[0]) {
+                const reply=e.ports[0];
+                dotnet.invokeMethodAsync('ValidateTableSource',generation,e.data.raw,e.data.context)
+                    .then(valid=>reply.postMessage(valid)).catch(()=>reply.postMessage(null)).finally(()=>reply.close());
+                return;
+            }
             if (e.data?.type === 'edit-figure' && e.ports[0]) {
                 const reply=e.ports[0];
                 if (!figures) { reply.postMessage(null);reply.close();return; }
@@ -681,8 +688,8 @@ export function mountVisual(frame, html, dotnet, generation, figures = false, li
                         const colors=await Promise.all(doc.codeListings(excerpts).map(listing=>
                             dotnet.invokeMethodAsync('ColorLiveCode',generation,{...listing,...site.format},hints).catch(()=>null)));
                         const targets=doc.imageTargets();
-                        const images=targets.length?await dotnet.invokeMethodAsync('ReadLiveImages',generation,targets):{values:[],smallEditableFigures:[]};
-                        const parsed=new DOMParser().parseFromString(await doc.render(images.values,excerpts,true,colors,[],images.smallEditableFigures),'text/html');
+                        const images=targets.length?await dotnet.invokeMethodAsync('ReadLiveImages',generation,targets):{values:[],editableFigures:[]};
+                        const parsed=new DOMParser().parseFromString(await doc.render(images.values,excerpts,true,colors,[],images.editableFigures),'text/html');
                         if(revision===latestQuoteRevision)port1.postMessage({type:'block-html',id:site.id,revision,html:parsed.body.innerHTML});
                     }));
                 }).catch(()=>{});
@@ -732,12 +739,12 @@ export function mountVisual(frame, html, dotnet, generation, figures = false, li
                 import('./file-preview.js').then(async ({prepareDocument,tableMatches})=>{
                     const prepared=await prepareDocument(raw,false,false,typeof e.data.imagesDir==='string'?e.data.imagesDir:'',e.data.tableContext,null,e.data.isTable?{autoCaption:e.data.tableCaption}:null);
                     const targets=prepared.imageTargets();
-                    const images=targets.length?await dotnet.invokeMethodAsync('ReadLiveImages',generation,targets):{values:[],smallEditableFigures:[]};
+                    const images=targets.length?await dotnet.invokeMethodAsync('ReadLiveImages',generation,targets):{values:[],editableFigures:[]};
                     const excerpts=[];
                     const colors=await Promise.all(prepared.codeListings(excerpts).map(listing=>
                         dotnet.invokeMethodAsync('ColorLiveCode',generation,listing,null).catch(()=>null)));
                     // Diagram images are resolved together from the entire edited document.
-                    const parsed=new DOMParser().parseFromString(await prepared.render(images.values,excerpts,true,colors,[],images.smallEditableFigures),'text/html');
+                    const parsed=new DOMParser().parseFromString(await prepared.render(images.values,excerpts,true,colors,[],images.editableFigures),'text/html');
                     if(e.data.tableExpected&&!tableMatches(parsed,e.data.tableExpected,e.data.expectedCaption)){
                         port1.postMessage({type:'table-invalid',id,revision});return;
                     }

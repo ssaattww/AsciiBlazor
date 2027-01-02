@@ -1,3 +1,4 @@
+import { verifyCatalogClicks,verifyTableOwner } from "./click-owners.mjs";
 import { verifyBlockSource } from "./block-source.mjs";
 import { verifyListEntries, verifyListOwnership } from "./list-entries.mjs";
 import { verifyListScroll } from "./list-scroll.mjs";
@@ -122,9 +123,11 @@ try {
         assert.equal(await input.inputValue(),raw);await input.press("Escape");await input.waitFor({state:"hidden"});
     }
 
+    await verifyCatalogClicks({page,frame,evidence,catalog});
     await verifyTableCaptions({page,frame,evidence});
     await verifyAdmonitions({page, frame, action, evidence, browser});
     await verifyNestedTableCaptions({page,frame,action,pick,evidence,temp,browser});
+    await verifyTableOwner({page,frame,action,pick,evidence,temp});
     // Re-select the copied folder so the browser reads the newly saved sidecar.
     const sheet = join(selected,"docinfo.html");
     await writeFile(sheet,(await readFile(sheet,"utf8")).replace("#245466","#8b4513"));
