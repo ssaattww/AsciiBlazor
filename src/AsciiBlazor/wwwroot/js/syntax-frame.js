@@ -845,7 +845,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
     function history(reverse) {
         const from=reverse?redo:undo,to=reverse?undo:redo,step=from.pop();
         if (!step){
-            if(port&&!listPending){listPending=true;document.body.inert=true;port.postMessage({type:'list-history',reverse,redo:reverse?null:exportSteps(redo),branchChanged:localBranchChanged});}
+            if(port&&!listPending){listPending=true;document.body.inert=true;port.postMessage({type:'list-history',reverse,redo:reverse?null:exportSteps(redo),branchChanged:localBranchChanged,viewportY:window.scrollY});}
             return;
         }
         if(active){const b=active.block;active=null;off();paint(b);}
@@ -1002,7 +1002,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
         listRequestFocus=focus;
         const beforeFrame=frameState(groups,undo,{group:groups.indexOf(g),index:g.blocks.indexOf(b),offset:input.selectionStart});
         event.preventDefault();listPending=true;document.body.inert=true;
-        port.postMessage({type:'list-structure',line:g.line,part:g.part,action,start,end,relativeLine,blockRaw:literal?'':b.raw,beforeFrame});
+        port.postMessage({type:'list-structure',line:g.line,part:g.part,action,start,end,relativeLine,blockRaw:literal?'':b.raw,beforeFrame,viewportY:window.scrollY});
         return true;
     }
     function edit(b,offset,imageIndex=null) {
@@ -1083,7 +1083,9 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
                 const next=add(g,right,index+1);
                 if(listPrefix && !value.slice(end) && right===listPrefix)next.placeholder=listPrefix;
                 layoutLists();record(g,old,snapshot(g),index,start);
-                edit(next,right.length-value.slice(end).length);dirty();return;
+                edit(next,right.length-value.slice(end).length);
+                if(listPrefix)active.input.scrollIntoView({block:'nearest',inline:'nearest'});
+                dirty();return;
             }
             const all=ordered().filter(block=>{
                 const drawer=block.el.closest('details[data-source-drawer]');
@@ -1515,6 +1517,13 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
             if(data?.type==='metadata-scroll'){window.scrollTo(0,data.scroll);return;}
             if(data?.type==='insert-element'){insertAtCaret(data.kind);return;}
             if(data?.type==='focus-list-item'){
+                const restoreViewport=()=>{
+                    // A replacement document starts at the top. Reveal the final editor
+                    // from the previous reading position, not from that fresh origin.
+                    if(data.focus.viewportY==null||!active)return;
+                    window.scrollTo({top:data.focus.viewportY,behavior:'instant'});
+                    active.input.scrollIntoView({block:'nearest',inline:'nearest',behavior:'instant'});
+                };
                 if(data.redo)restoreSteps(redo,data.redo);
                 if(data.beforeFrame){
                     const prior=data.beforeFrame;
@@ -1522,7 +1531,10 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
                     for(const {group,state} of prior.current)rebuild(groups[group],Object.assign(state.map(s=>s.raw),{states:state}));
                     layoutLists();
                     const b=groups[prior.focus.group]?.blocks[prior.focus.index];
-                    if(b){b.el.scrollIntoView({block:'nearest'});edit(b,prior.focus.offset);}
+                    if(b){
+                        b.el.scrollIntoView({block:'nearest'});
+                        edit(b,prior.focus.offset);restoreViewport();
+                    }
                     dirty();return;
                 }
                 const f=data.focus;
@@ -1542,6 +1554,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
                 if(active?.block===b){
                     if(f.selectAll)active.input.setSelectionRange(prefix,active.input.value.length);
                     else if(f.end!=null&&!active.input.readOnly)active.input.setSelectionRange(f.offset,f.end);
+                    restoreViewport();
                 }
                 return;
             }

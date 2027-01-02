@@ -13,7 +13,7 @@ public partial class FilePreview
     private JsonElement? pendingTextRedo, pendingBeforeFrame;
 
     [JSInvokable]
-    public async Task<bool> EditLiveList(int session, int line, int part, string action, int start, int end, int relativeLine, string blockRaw, JsonElement beforeFrame)
+    public async Task<bool> EditLiveList(int session, int line, int part, string action, int start, int end, int relativeLine, string blockRaw, double viewportY, JsonElement beforeFrame)
     {
         var accepted = false;
         await InvokeAsync(async () =>
@@ -47,7 +47,7 @@ public partial class FilePreview
                 var proof = await module.InvokeAsync<VisualSlot[]>("listStructureSlots", changed.Source.TrimStart('\uFEFF'));
                 if (!ListStructure.Verify(changed, proof))
                     throw new InvalidDataException("変更すると別の項目の階層が変わります。元の内容を保持しました。");
-                await RemountListAsync(changed.Source, changed.Focus);
+                await RemountListAsync(changed.Source, changed.Focus with { ViewportY = viewportY });
                 RememberListStep(new(before, changed.Source, new(rebased, start), changed.Focus, beforeVisual, beforeFrame));
                 accepted = true;
             }
@@ -116,7 +116,7 @@ public partial class FilePreview
     }
 
     [JSInvokable]
-    public async Task<bool> LiveListHistory(int session, bool reverse, JsonElement? textRedo, bool branchChanged)
+    public async Task<bool> LiveListHistory(int session, bool reverse, JsonElement? textRedo, bool branchChanged, double? viewportY = null)
     {
         var accepted = false;
         await InvokeAsync(async () =>
@@ -146,7 +146,9 @@ public partial class FilePreview
                 if (!await ReadVisualAsync()) return;
                 busy = true;
                 if (buffer.Current != (reverse ? step.Before : step.After)) return;
-                await RemountListAsync(reverse ? step.After : step.BeforeFrameSource, reverse ? step.AfterFocus : step.BeforeFocus);
+                var focus = reverse ? step.AfterFocus : step.BeforeFocus;
+                await RemountListAsync(reverse ? step.After : step.BeforeFrameSource,
+                    step.IsMetadata ? focus : focus with { ViewportY = viewportY });
                 pendingTextRedo = reverse ? step.AfterRedo : null;
                 pendingBeforeFrame = reverse ? null : step.BeforeFrame;
                 if (!reverse) buffer.AcceptVisual(step.Before);

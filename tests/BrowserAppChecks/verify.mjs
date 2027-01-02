@@ -1,3 +1,4 @@
+import { verifyListScroll } from "./list-scroll.mjs";
 import { verifyQuoteColor, verifyQuoteLimit } from "./quote-color.mjs";
 import { verifyInsertions, verifyDelayedInsertions } from "./insertions.mjs";
 import { verifyQuoteRanges } from "./quote-ranges.mjs";
@@ -102,6 +103,7 @@ try {
     await verifyQuoteRanges({page,frame,action,pick,evidence,temp});
     await verifyQuoteColor({page,frame,action,pick,evidence,temp});
     await verifyInsertions({page,frame,action,pick,evidence,temp});
+    await verifyListScroll({page,frame,action,pick,evidence,temp});
     await verifyDelayedInsertions({page,frame,action,pick,evidence,temp});
 
     const source = join(temp,"entry.adoc");

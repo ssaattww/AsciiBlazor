@@ -658,12 +658,12 @@ export function mountVisual(frame, html, dotnet, generation, figures = false) {
             }
             if(e.data?.type==='list-structure'){
                 const {line,part,action,start,end,relativeLine,blockRaw,beforeFrame}=e.data;
-                dotnet.invokeMethodAsync('EditLiveList',generation,line,part,action,start,end,relativeLine,blockRaw,beforeFrame)
+                dotnet.invokeMethodAsync('EditLiveList',generation,line,part,action,start,end,relativeLine,blockRaw,e.data.viewportY,beforeFrame)
                     .then(ok=>{if(ok!==true)port1.postMessage('resume');}).catch(()=>port1.postMessage('resume'));
                 return;
             }
             if(e.data?.type==='list-history'){
-                dotnet.invokeMethodAsync('LiveListHistory',generation,e.data.reverse===true,e.data.redo??null,e.data.branchChanged===true)
+                dotnet.invokeMethodAsync('LiveListHistory',generation,e.data.reverse===true,e.data.redo??null,e.data.branchChanged===true,e.data.viewportY)
                     .then(ok=>{if(ok!==true)port1.postMessage('resume');}).catch(()=>port1.postMessage('resume'));
                 return;
             }
