@@ -270,6 +270,7 @@ public partial class FilePreview : IAsyncDisposable
     // Native close intercepts a visual session even before its asynchronous dirty notification arrives.
     private async Task<bool> CheckVisualCloseAsync(Func<Task<bool>> confirmDiscard)
     {
+        EndStyleMenu(styleMenu);
         FinishImage(imageEdit,false);
         busy = true;
         try
@@ -303,6 +304,7 @@ public partial class FilePreview : IAsyncDisposable
     {
         if (visual is null) return true;
         if (busy || buffer is null || metadataEdit is not null) return false;
+        EndStyleMenu(styleMenu);
         FinishImage(imageEdit,false);
         busy = true;
         try
@@ -367,6 +369,7 @@ public partial class FilePreview : IAsyncDisposable
         CloseGuard.CheckVisualClose = null;
         CloseTableMenu();
         CloseLayout(null);
+        EndStyleMenu(styleMenu);
         FinishImage(imageEdit,true);
         visual = null;
         quoteRevision = 0;

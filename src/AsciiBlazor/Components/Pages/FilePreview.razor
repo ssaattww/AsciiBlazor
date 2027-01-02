@@ -114,6 +114,10 @@ else if (visual is not null)
         {
             <ElementMetadataEditor @key="meta" @ref="elementEditor" Text="@meta.Draft" InitialOffset="@meta.InitialOffset" Label="@(meta.EntryPart is int part ? $"項目本文 {meta.FrameLine+1} 行目 {part} 番目の AsciiDoc 構文" : "属性を含む要素の AsciiDoc 構文")" TextChanged="text => UpdateMetadataDraft(meta, text)" PositionStyle="@meta.Position.Style" Commit="exit => CommitMetadataAsync(meta, exit)" />
         }
+        @if (styleMenu is { } style)
+        {
+            <InlineStyleMenu @key="style" Marker="@style.Marker" X="style.X" Y="style.Y" Pick="value => EndStyleMenu(style,value,true)" Cancel="() => EndStyleMenu(style,restore:true)" Depart="() => EndStyleMenu(style)" />
+        }
         @if (imageEdit is { } image)
         {
             <ImageSourceEditor @key="image" Source="@image.Original" Label="@image.Label" Index="image.Index" Caret="image.Caret" FocusField="image.Field" X="image.X" Y="image.Y" Width="image.Width" Changed="s => { image.Raw=s; CloseGuard.IsDirty=Dirty; }" Close="cancel => FinishImage(image,cancel)" Accept="() => FinishImage(image,false,restoreFocus:true)" History="reverse => FinishImage(image,false,reverse)" Save="async () => { await SaveDocumentAsync(); }" />

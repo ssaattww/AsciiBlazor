@@ -648,11 +648,12 @@ export function mountVisual(frame, html, dotnet, generation, figures = false, li
                 if(keyboardHandoffs.get(frame)===pendingFocus.handoff)cancelKeyboardHandoff();
                 pendingFocus=null;return;
             }
-            if (['table-layout','image-editor'].includes(e.data?.type) && e.ports[0]) {
+            if (['table-layout','image-editor','inline-style'].includes(e.data?.type) && e.ports[0]) {
                 const reply=e.ports[0];
                 const rect=frame.getBoundingClientRect(),{raw,x,y}=e.data;
                 const left=x==null?null:Math.round(rect.left+frame.clientLeft+x),top=y==null?null:Math.round(rect.top+frame.clientTop+y);
-                const args=e.data.type==='image-editor'?['EditImageSource',generation,raw,e.data.index,e.data.caret,e.data.label,left,top,Math.round(e.data.width),e.data.field]:['EditTemplateTable',generation,raw,left,top];
+                const args=e.data.type==='image-editor'?['EditImageSource',generation,raw,e.data.index,e.data.caret,e.data.label,left,top,Math.round(e.data.width),e.data.field]:
+                    e.data.type==='inline-style'?['ChooseInlineStyle',generation,raw,e.data.marker,e.data.opening,e.data.closing,left,top]:['EditTemplateTable',generation,raw,left,top];
                 dotnet.invokeMethodAsync(...args)
                     .then(result=>reply.postMessage(result)).catch(()=>reply.postMessage(null)).finally(()=>reply.close());
                 return;

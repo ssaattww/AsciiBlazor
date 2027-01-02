@@ -190,3 +190,6 @@ section h2 { margin: 0 0 .25rem; font-size: 1rem; }
 .image-source-editor input { max-width:10em; }
 .image-source-editor input[inputmode=numeric] { width:4em; }
 .image-source-editor input[aria-invalid=true] { outline:2px solid #b22; }
+
+.inline-style-menu { position:fixed; inset:auto; margin:0; padding:.2rem; box-sizing:border-box; max-width:100vw; max-height:100dvh; border:1px solid GrayText; color:CanvasText; background:Canvas; }
+.inline-style-menu select { width:min(10rem,90vw); max-height:calc(100dvh - 1rem); font:inherit; }

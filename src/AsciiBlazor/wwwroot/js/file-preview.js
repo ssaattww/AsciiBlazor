@@ -357,9 +357,9 @@ export async function verifyTableRanges({candidate,placements,ranges,units}){
 export function showTableMenu(dialog) { dialog.showModal(); }
 export function showInlineEditor(dialog,caret=null,field=true) {
     dialog.show();
-    const input=dialog.querySelector(field?'input':'textarea');
+    const input=dialog.querySelector(field?'input,select':'textarea');
     input.focus({preventScroll:true});
-    if(field)input.select();else input.setSelectionRange(caret,caret);
+    if(field)input.select?.();else input.setSelectionRange(caret,caret);
     dialog.addEventListener('focusout',e=>{if(dialog.isConnected && !dialog.contains(e.relatedTarget))dialog.close();});
 }
 

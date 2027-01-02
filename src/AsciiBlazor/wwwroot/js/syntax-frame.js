@@ -358,22 +358,22 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
         input.focus({preventScroll:true});const caret=Math.min(original.length,Math.max(0,(offset??start)-start));
         input.setSelectionRange(caret,caret);width();
     }
-    function inlineStyleMenu(b,input){
-        const part=active.inline, marker=part.marker;
-        const sel=document.createElement('select');helper=sel;sel.setAttribute('aria-label','文字の装飾');
-        for(const [m,n] of [['','通常'],['*','太字'],['**','太字（語中）'],['_','斜体'],['__','斜体（語中）'],[tick,'等幅'],[tick+tick,'等幅（語中）'],['#','目印'],['##','目印（語中）'],['~','下付き'],['^','上付き'],['.underline','下線'],['.line-through','取消線']])sel.add(new Option(n,m));
-        sel.value=marker;sel.size=8;part.holder.append(sel);sel.focus();
-        sel.addEventListener('change',()=>{
-            const value=input.value;
-            const {opening,closing}=part;
-            if(!value.startsWith(opening)||!value.endsWith(closing)||value.length<opening.length+closing.length){off();input.focus();return;}
-            const inner=value.slice(opening.length,closing.length?-closing.length:undefined), next=sel.value;
-            part.opening=next.startsWith('.')?'['+next+']#':next;
-            part.closing=next.startsWith('.')?'#':next;
-            setText(part.opening+inner+part.closing,part.opening.length);part.marker=next;off();input.focus();
-        });
-        sel.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();off();input.focus();}});
-        sel.addEventListener('blur',()=>queueMicrotask(()=>{if(helper===sel){off();finishUnfocused();}}));
+    async function inlineStyleMenu(input){
+        if(composing||layoutOwner===active)return;
+        const owner=layoutOwner=active, part=owner.inline, raw=input.value;
+        if(!port)await connected;
+        if(active!==owner||!input.isConnected||input.value!==raw){if(layoutOwner===owner)layoutOwner=null;return;}
+        const channel=new MessageChannel(), rect=input.getBoundingClientRect();
+        channel.port1.onmessage=({data})=>{
+            channel.port1.close();
+            if(layoutOwner!==owner)return;
+            layoutOwner=null;
+            if(active!==owner||!input.isConnected||input.value!==raw)return;
+            if(!data?.restoreFocus){finishUnfocused();return;}
+            if(data.change){const {marker,opening,closing,raw:next}=data.change;Object.assign(part,{marker,opening,closing});setText(next,opening.length);}
+            input.focus({preventScroll:true});
+        };
+        port.postMessage({type:'inline-style',raw,marker:part.marker,opening:part.opening,closing:part.closing,x:rect.left,y:rect.bottom},[channel.port2]);
     }
 
     let boundary, formatRequest, formatId=0;
@@ -1318,7 +1318,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
         let {block:b,input}=active;
         if(active.cellStart!==undefined){finish();edit(b,0);input=active.input;}
         off();
-        if(active.inline&&active.inline.marker!==null){inlineStyleMenu(b,input);return;}
+        if(active.inline&&active.inline.marker!==null){inlineStyleMenu(input);return;}
         const macros=imageMacros(input.value);
         const index=macros.findIndex(m=>m.index<=input.selectionStart&&input.selectionStart<=m.index+m[0].length);
         if(index>=0){imageFields(input,index,true);return;}
