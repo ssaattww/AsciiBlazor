@@ -37,6 +37,7 @@
     <Compile Include="../../src/AsciiBlazor/Preview/EditableDiagramSvg.cs" />
     <Compile Include="../../src/AsciiBlazor/Preview/DocumentImages.cs" />
     <Compile Include="../../src/AsciiBlazor/Preview/ImageMacro.cs" />
+    <Compile Include="../../src/AsciiBlazor/Preview/ImageInputTrace.cs" />
     <Compile Include="../../src/AsciiBlazor/Preview/ElementSyntax.cs" />
     <Compile Include="../../src/AsciiBlazor/Preview/InsertionCatalog.cs" />
     <RazorComponent Include="../../src/AsciiBlazor/Components/Pages/MenuBar.razor" Link="MenuBar.razor" />
