@@ -7,6 +7,11 @@ export function bindMenu(nav, receiver) {
     });
     nav.addEventListener('focusout', event => {
         const group = event.target.closest('.menu-group');
-        if (group && !group.contains(event.relatedTarget)) receiver.invokeMethodAsync('LeaveGroup', group.dataset.menu);
+        if (!group || group.contains(event.relatedTarget)) return;
+        // Hiding a focused command dispatches focusout during a WASM render. Notify after that render unlocks the heap.
+        queueMicrotask(() => {
+            if (nav.isConnected && !group.contains(group.ownerDocument.activeElement))
+                receiver.invokeMethodAsync('LeaveGroup', group.dataset.menu);
+        });
     });
 }
