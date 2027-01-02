@@ -8,3 +8,11 @@
 4. 実行時の Windows トークンとランタイム、対象 ZIP と照合結果、アプリ画面を証拠に残す。途中で失敗した場合はその操作を特定できる形で CI を失敗させる。
 
 GitHub-hosted Windows には開発 SDK がある。SDK のない一般利用者 PC での確認、正式版のタグ・配布の判断は親 #37 で扱う。
+
+## 試用 ZIP を使った実測（PR 先端 `46d2921`）
+
+[Windows run 53274915457](https://github.com/ssaattww/AsciiBlazor/actions/runs/53274915457) の PR 検証用 checkout は `eba012a`。試用 artifact `18457300635` の SHA-256 は `0ae5038aed4f40374467ee62a9d4cd2ba68fac8f56d05368031c09d7f31282b8` で、別ランナーが取得した ZIP と一致した。
+
+- [試用 ZIP ジョブ](https://github.com/ssaattww/AsciiBlazor/actions/runs/53274915457/job/164988809030) 成功。PID 1252 で開いて編集・保存した資料を PID 9196 で再読込。証拠 artifact `18457281711` の2枚の画面で本文が「Startup body」から「Saved body」へ変わり、相対 SVG が両方とも赤い 30 × 10 px として表示された。
+- 両プロセスの実行トークンは昇格済み。ZIP に同梱した CoreCLR（ファイル版 10,0,1626,57010）とシステムの WebView2 158.0.4370.61 を使用。ランナーには SDK が12本あり、一般権限または SDK 未導入環境での動作は親 #37 の確認事項。
+- 同 run の既存 Edge 履歴フォーカステストは失敗したため、Windows 全体の結果は失敗。試用 ZIP ジョブの合格と区別する。
