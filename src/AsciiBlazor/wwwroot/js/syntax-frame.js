@@ -632,7 +632,10 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
                 if(event.key==='Enter'||event.key==='F2'){event.preventDefault();if(!editInsertedCell(b,cell,0))edit(b,0);return;}
             }
             if (event.target!==el) return;
-            if (event.key==='Enter'||event.key==='F2') {event.preventDefault();edit(b,0);}
+            if (event.key==='Enter'||event.key==='F2') {
+                event.preventDefault();
+                if(el.dataset.entryPart)openListEntry(el,0);else edit(b,0);
+            }
         });
         el.addEventListener('contextmenu',event=>{
             event.preventDefault();
@@ -1337,22 +1340,30 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
             port?.postMessage({type:'metadata-position',token:metadataToken,x,y,width,height,scroll:scrollY});
         });
     }
+    let hiddenEntryParts=[];
     function releaseMetadataSpace(){
+        for(const el of hiddenEntryParts)el.hidden=false;
+        hiddenEntryParts=[];
         metadataObserver?.disconnect();metadataObserver=null;
         window.removeEventListener('scroll',notifyMetadataPosition);
         window.removeEventListener('resize',notifyMetadataPosition);
         if(metadataSpace){metadataSpace.remove();metadataAnchor.style.display=metadataDisplay;metadataSpace=null;}
     }
-    function reserveMetadataSpace(height,line,token){
+    function reserveMetadataSpace(height,line,token,part){
         releaseMetadataSpace();metadataToken=token;
-        if(!metadataAnchor?.isConnected||Number(metadataAnchor.dataset.metadataLine)!==line)
+        if(part!=null){
+            const row=ordered().filter(b=>b.group.line===line&&b.el.dataset.entryPart);
+            metadataAnchor=row.find(b=>b.group.part===part)?.el;
+            hiddenEntryParts=row.filter(b=>b.el!==metadataAnchor).map(b=>b.el);
+            for(const el of hiddenEntryParts)el.hidden=true;
+        }else if(!metadataAnchor?.isConnected||Number(metadataAnchor.dataset.metadataLine)!==line)
             metadataAnchor=document.querySelector('[data-metadata-line="'+line+'"]');
         if(!metadataAnchor){port?.postMessage({type:'metadata-position',token,x:0,y:0,width:0,height:0,scroll:scrollY});return;}
         const rect=metadataAnchor.getBoundingClientRect();
         metadataDisplay=metadataAnchor.style.display;
         metadataSpace=document.createElement('div');
         metadataSpace.style.height=height+'px';
-        metadataSpace.style.width=rect.width+'px';metadataSpace.style.maxWidth='100%';
+        metadataSpace.style.width=(part==null?rect.width:Math.max(rect.width,innerWidth-rect.left-16))+'px';metadataSpace.style.maxWidth='100%';
         metadataSpace.setAttribute('aria-hidden','true');
         metadataAnchor.before(metadataSpace);metadataAnchor.style.display='none';
         metadataSpace.scrollIntoView({block:"nearest"});
@@ -1371,7 +1382,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
         const caret=document.caretRangeFromPoint(event.clientX,event.clientY);
         const destination=caret&&point(caret.startContainer,caret.startOffset);
         const target=destination?.b??ordered().find(b=>b.el===event.target.closest('[data-live-id]'));
-        const owner=metadataOwner(event.target);
+        const owner=target?.el.dataset.entryPart?null:metadataOwner(event.target);
         const ownerLine=owner?Number(owner.dataset.metadataLine):null;
         const cell=event.target.closest('td,th');
         let offset=destination?.pos??null;
@@ -1380,8 +1391,20 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
         }}
         port?.postMessage({type:'metadata-destination',token:metadataToken,ownerLine,line:target?.group.line??-1,part:target?.group.part??0,offset,row:cell?.parentElement.rowIndex??null,column:cell?.cellIndex??null});
     },true);
+    function openListEntry(el,offset){
+        const last=undo.at(-1);
+        const beforeFrame=last?frameState(groups,undo,{group:groups.indexOf(last.changes[0].g),index:last.index,offset:last.caret}):null;
+        port?.postMessage({type:'edit-list-entry',line:Number(el.dataset.liveLine),part:Number(el.dataset.entryPart),offset,beforeFrame});
+    }
     document.addEventListener('click',event=>{
         if(event.button || event.detail>1 || getSelection()?.toString())return;
+        const label=event.target.closest('[data-entry-part]');
+        if(label && !event.target.closest('textarea,button,input')){
+            const caret=document.caretRangeFromPoint(event.clientX,event.clientY);
+            const at=caret&&point(caret.startContainer,caret.startOffset);
+            event.stopPropagation();
+            openListEntry(label,at?.b.el===label?at.pos:0);return;
+        }
         const block=metadataOwner(event.target);if(!block)return;
         const line=block.dataset.metadataLine;
         event.stopPropagation();
@@ -1490,6 +1513,10 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
     window.addEventListener('message',function connect(e){
         if(e.source!==parent||e.data?.type!=='ascii-visual-connect'||!e.ports[0])return;
         window.removeEventListener('message',connect);port=e.ports[0];
+        for(const site of e.data.listEntries||[]){
+            const b=groups.find(g=>g.line===site.line&&g.part===site.part)?.blocks[0];
+            if(b)b.el.dataset.entryPart=String(site.part);
+        }
         figuresAvailable=e.data.figures===true&&insertions.has('drawing');
         if(figuresAvailable){
             const option=helper?.querySelector('option[value="insert:drawing"]');
@@ -1510,7 +1537,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
                 return;
             }
             if(data?.type==='metadata-space'){
-                if(data.height>0)reserveMetadataSpace(data.height,data.line,data.token);
+                if(data.height>0)reserveMetadataSpace(data.height,data.line,data.token,data.part);
                 else {releaseMetadataSpace();if(data.focus)(metadataAnchor?.closest('[data-live-id]')??metadataAnchor)?.focus({preventScroll:true});}
                 return;
             }
