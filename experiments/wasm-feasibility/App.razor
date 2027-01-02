@@ -5,6 +5,13 @@
 @inject IJSRuntime JS
 @implements IAsyncDisposable
 
+@inject NavigationManager Navigation
+@if (new Uri(Navigation.Uri).Query == "?drawio")
+{
+    <DrawioProbe />
+}
+else
+{
 <h1>AsciiBlazor ブラウザー成立試作</h1>
 <p>単一文書の閲覧と HTML 持ち出しの試作です。</p>
 <div class="actions">
@@ -21,6 +28,7 @@
     <iframe id="preview" title="文書のプレビュー" sandbox="" referrerpolicy="no-referrer" srcdoc="@html"></iframe>
 }
 
+}
 @code {
     private const long MaxBytes = 1024 * 1024;
     private const string Sample = """
