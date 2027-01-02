@@ -4,6 +4,12 @@ internal static class TemplateTableLayoutChecks
 {
     internal static void Run()
     {
+        const string one = "[cols=\"1\"]\n|===\n|セル1・1\n|===";
+        var empty = TemplateTableLayout.Empty;
+        if (empty.Resize(1, 1, false) != one || empty.Resize(33, 1, false) is not null ||
+            empty.Resize(1, 0, false) is not null || empty.Resize(32, 32, false) is not { } full ||
+            TemplateTableLayout.Parse(full) is not { Rows: 32, Columns: 32 } || !full.EndsWith("|セル32・32\n|===", StringComparison.Ordinal))
+            throw new Exception("new table source or bounds");
         const string raw = "[cols=\"1,1\",options=\"header\"]\n|===\n|  温度  ||\n| |  値\n|===";
         var source = raw.Replace("温度  ||", "温度  |");
         var table = TemplateTableLayout.Parse(source) ?? throw new Exception("template not recognized");

@@ -9,6 +9,7 @@ import {mountVisual} from './InsertionFixture.js';
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
 function check(value,msg){if(!value)throw Error(msg);}
 async function until(test,msg){for(let i=0;i<200;i++){if(test())return;await wait(10);}throw Error(msg);}
+const defaultTable='[cols="1,1"]\n|===\n|セル1・1 |セル1・2\n|セル2・1 |セル2・2\n|===';
 async function fixture(source,assets={},listEntries=[],layoutAnswer){
     const view=await prepareDocument(source,true,true);
     const plain=await view.render(view.imageTargets().map(t=>assets[t]),['External']);
@@ -16,7 +17,7 @@ async function fixture(source,assets={},listEntries=[],layoutAnswer){
     const {html,slots}=view.editable(true), f=document.createElement('iframe');
     f.allow='focus-without-user-activation *';f.style='width:800px;height:450px';f.sandbox.add('allow-scripts','allow-same-origin');document.body.append(f);
     const calls=[];const ctrl=mountVisual(f,html,{invokeMethodAsync:async(method,...args)=>{
-        if(method==='EditTemplateTable')return layoutAnswer?.(...args)??null;
+        if(method==='EditTemplateTable')return layoutAnswer?layoutAnswer(...args):args[1]===null?{raw:defaultTable}:null;
         if(method==='ReadLiveImages')return {values:args[1].map(t=>assets[t]),editableFigures:[]};
         calls.push([method,...args]);return false;
     }},1,false,listEntries);
@@ -406,10 +407,6 @@ try {
         const panel=x.d.querySelector('[data-source-panel]');
         x.focus(3);x.input().setSelectionRange(x.input().value.length,x.input().value.length);
         await x.ctrl.insertElement(kind);
-        if(kind==='table'){
-            await until(()=>x.d.querySelector('fieldset.insert-table'),'insert table options');
-            x.d.querySelector('fieldset.insert-table button').click();
-        }
         await until(()=>x.at(3,1),'inserted element absent: '+kind);
         x.at(3,1).focus();x.key('Enter',{altKey:true});
         check(panel.hidden&&!panel.open,'independent inserted element inherited image caption: '+kind);
@@ -434,10 +431,6 @@ try {
         check(JSON.stringify(options.map(o=>[o.value,o.textContent]))===JSON.stringify(insertions.map(([k,l])=>['insert:'+k,l+'を挿入'])),'wrong context insertions');
         check(x.calls.length===calls,'opening context insertion made a host request');
         select.value='insert:'+kind;select.dispatchEvent(new Event('change'));
-        if(kind==='table'){
-            await until(()=>x.d.querySelector('fieldset.insert-table'),'insert table options');
-            x.d.querySelector('fieldset.insert-table button').click();
-        }
         await until(()=>x.at(2,1),'context insertion missing '+label);
         const expected=raw??'[cols="1,1"]\n|===\n|セル1・1 |セル1・2\n|セル2・1 |セル2・2\n|===';
         check((await x.read())[0]?.text==='Left\n\n'+expected+'\n\nRight','context changed source: '+kind);
@@ -456,19 +449,18 @@ try {
         x.ctrl.close();x.f.remove();
     }
     for(const route of ['menu','context']){
-        const x=await fixture('= Title\n\nLeftRight\n\nNeighbor');
+        const table='[cols="1,1,1"]\n|===\n|セル1・1 |セル1・2 |セル1・3\n|セル2・1 |セル2・2 |セル2・3\n|===';
+        const x=await fixture('= Title\n\nLeftRight\n\nNeighbor',{},[],(session,raw,x,y)=>{
+            check(session===1 && raw===null && Number.isInteger(x) && Number.isInteger(y),'new table anchor missing');
+            return {raw:table};
+        });
         x.focus(2);x.input().setSelectionRange(4,4);
         if(route==='context'){
             x.key('ContextMenu');const sel=x.d.querySelector('select');sel.value='insert:table';sel.dispatchEvent(new Event('change'));
         }else{
             x.input().blur();await wait(0);await x.ctrl.insertElement('table');
         }
-        await until(()=>x.d.querySelector('fieldset.insert-table'),'table dimensions '+route);
-        const form=x.d.querySelector('fieldset.insert-table'),[rows,cols]=form.querySelectorAll('input');
-        rows.value='2';cols.value='3';const ok=form.querySelector('button');
-        ok.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}));rows.blur();await Promise.resolve();
-        check(ok.isConnected,'table form closed before button activation');ok.focus();ok.dispatchEvent(new PointerEvent('pointerup',{bubbles:true}));ok.click();
-        const table='[cols="1,1,1"]\n|===\n|セル1・1 |セル1・2 |セル1・3\n|セル2・1 |セル2・2 |セル2・3\n|===';
+        await until(()=>x.at(2,1)?.querySelectorAll('td,th').length===6,'table inserted '+route);
         const actual=await x.read();check(actual[0]?.text==='Left\n\n'+table+'\n\nRight','table missed caret: '+route+' '+JSON.stringify(actual));
         await until(()=>x.at(2,1)?.querySelectorAll('td,th').length===6,'table preview '+route);
         const target=x.at(2,1).querySelectorAll('td,th')[4];target.querySelector('button.table-value-action').click();

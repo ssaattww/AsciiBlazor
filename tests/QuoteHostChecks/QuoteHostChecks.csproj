@@ -23,6 +23,7 @@
     <RazorComponent Include="../../src/AsciiBlazor/Components/Pages/HtmlExport.razor" Link="HtmlExport.razor" />
     <RazorComponent Include="../../src/AsciiBlazor/Components/Pages/FilePreview.razor" Link="FilePreview.razor" />
     <RazorComponent Include="../../src/AsciiBlazor/Components/Pages/TableSelectionMenu.razor" Link="TableSelectionMenu.razor" />
+    <RazorComponent Include="../../src/AsciiBlazor/Components/Pages/TableInsertionEditor.razor" Link="TableInsertionEditor.razor" />
     <RazorComponent Include="../../src/AsciiBlazor/Components/Pages/TableLayoutEditor.razor" Link="TableLayoutEditor.razor" />
     <RazorComponent Include="../../src/AsciiBlazor/Components/Pages/ElementMetadataEditor.razor" Link="ElementMetadataEditor.razor" />
     <Compile Include="../../src/AsciiBlazor/Components/Pages/FilePreview*.cs" />

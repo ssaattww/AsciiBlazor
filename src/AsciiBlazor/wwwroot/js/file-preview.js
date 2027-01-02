@@ -355,6 +355,11 @@ export async function verifyTableRanges({candidate,placements,ranges,units}){
 }
 
 export function showTableMenu(dialog) { dialog.showModal(); }
+export function showTableInsertion(dialog) {
+    dialog.show();
+    dialog.querySelector('input')?.select();
+    dialog.addEventListener('focusout',e=>{if(dialog.isConnected && !dialog.contains(e.relatedTarget))dialog.close();});
+}
 
 // Return only physical positions from the bundled parser; never fetch includes from a probe.
 export async function metadataNodes(source, key) {
