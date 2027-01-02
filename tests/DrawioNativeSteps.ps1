@@ -19,7 +19,7 @@ function Wait-DrawioLabelFocus {
     # The double-click creates a contenteditable in the embedded editor. Observe
     # its actual keyboard focus; a visible edit box alone is insufficient.
     $class = [System.Windows.Automation.PropertyCondition]::new(
-        [System.Windows.Automation.AutomationElement]::ClassNameProperty, 'mxCellEditor geContentEditable')
+        [System.Windows.Automation.AutomationElement]::ClassNameProperty, 'mxCellEditor geContentEditable notranslate')
     $clock = [Diagnostics.Stopwatch]::StartNew()
     $previousReadyFocus = [IntPtr]::Zero
     do {
