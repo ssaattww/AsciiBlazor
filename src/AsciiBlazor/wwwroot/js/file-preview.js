@@ -211,6 +211,7 @@ export async function prepareDocument(source, visual = false, live = false, imag
     return {
         editable: (syntax = false, owners = [], insertions = []) => ({ ...editableDocument(clean, css, policy, mapping, syntax, owners, insertions), quoteLines:quotes.lines }),
         docinfoOptions: () => docinfo,
+        listOwnership: () => mapping.listOwnership(),
         listItems: () => mapping.listItems(),
         listTagSites: changed => mapping.listTagSites(changed),
         imageTargets: () => images.map(image => image.target),

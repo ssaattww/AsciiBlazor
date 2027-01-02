@@ -85,25 +85,36 @@ public partial class FilePreview
             visualCommands.Enqueue(command);
     }
 
+    private async Task<bool> QueuePendingVisualSaveAsync()
+    {
+        if (metadataEdit is { } active)
+        {
+            QueueVisualCommand(VisualCommand.Save);
+            if (!busy) await CommitMetadataAsync(active, ElementMetadataEditor.Exit.Save);
+            return true;
+        }
+        if (!visualRemountPending) return false;
+        QueueVisualCommand(VisualCommand.Save);
+        return true;
+    }
+
     private async Task VisualKeyAsync(KeyboardEventArgs key)
     {
         if (!(key.CtrlKey || key.MetaKey)) return;
         if (key.Key.Equals("s", StringComparison.OrdinalIgnoreCase))
+            await QueuePendingVisualSaveAsync();
+        else if (metadataEdit is null && (key.Key.Equals("z", StringComparison.OrdinalIgnoreCase) ||
+            key.Key.Equals("y", StringComparison.OrdinalIgnoreCase)))
         {
-            if (metadataEdit is { } active)
+            // The host keeps keyboard ownership until the browser accepts focus in the frame.
+            var reverse = key.ShiftKey || key.Key.Equals("y", StringComparison.OrdinalIgnoreCase);
+            if (visualRemountPending)
             {
-                QueueVisualCommand(VisualCommand.Save);
-                if (!busy) await CommitMetadataAsync(active, ElementMetadataEditor.Exit.Save);
+                if (visualMetadataHistory) QueueVisualCommand(reverse ? VisualCommand.Redo : VisualCommand.Undo);
             }
-            else if (visualRemountPending) QueueVisualCommand(VisualCommand.Save);
-        }
-        else if (visualRemountPending && visualMetadataHistory && metadataEdit is null)
-        {
-            // The replacement metadata frame has no local text history to intercept.
-            if (key.Key.Equals("z", StringComparison.OrdinalIgnoreCase))
-                QueueVisualCommand(key.ShiftKey ? VisualCommand.Redo : VisualCommand.Undo);
-            else if (key.Key.Equals("y", StringComparison.OrdinalIgnoreCase))
-                QueueVisualCommand(VisualCommand.Redo);
+            else if (!busy && controller is not null &&
+                (reverse ? listRedo : listUndo).TryPeek(out var step) && step.IsMetadata)
+                await LiveListHistory(visualSession, reverse, null, false);
         }
     }
 
@@ -279,9 +290,19 @@ public partial class FilePreview
                 var after = new ListFocus(active.Range.Start, null, DisplayOnly: true);
                 pendingMetadataScroll = scroll;
                 var beforeFrameSource = active.PriorFrame.HasValue ? visualSource : source;
+                var ownership = previous.ListOwnership;
+                if (active.EntryPart.HasValue && source != visualSource)
+                {
+                    // Prior live edits have already been accepted into the buffer.
+                    await using var module = await JS.InvokeAsync<IJSObjectReference>("import", "./js/file-preview.js");
+                    await using var document = await module.InvokeAsync<IJSObjectReference>("prepareDocument", source.TrimStart('\uFEFF'), true, true);
+                    ownership = await document.InvokeAsync<ListOwnership[]>("listOwnership");
+                }
                 await RemountListAsync(next, after, candidate =>
                 {
-                    if (active.EntryPart.HasValue && !ListEntrySource.PreservesNeighbors(previous.Slots, candidate.Slots, active.SourceLine, active.Range, active.Draft))
+                    if (active.EntryPart.HasValue &&
+                        (!ListEntrySource.KeepsOwnership(ownership, candidate.ListOwnership, active.Range, active.Draft) ||
+                         !ListEntrySource.PreservesNeighbors(previous.Slots, candidate.Slots, active.SourceLine, active.Range, active.Draft)))
                         throw new InvalidDataException("この編集で別のリスト項目の所属が変わります。元の項目と区切りを確認してください。");
                 });
                 var owner = visual!.Metadata.Values.SingleOrDefault(o => o.Start == active.Range.Start && o.Context == active.Range.Context);
@@ -294,7 +315,10 @@ public partial class FilePreview
             else
             {
                 if (exit is ElementMetadataEditor.Exit.Escape or ElementMetadataEditor.Exit.Scroll or ElementMetadataEditor.Exit.Save)
+                {
+                    await visualKeyboardTarget.FocusAsync(preventScroll: true);
                     await visualFrame.FocusAsync(preventScroll: true);
+                }
                 if (controller is not null)
                     await controller.InvokeVoidAsync("metadataSpace", 0, active.FrameLine, active.Token, exit == ElementMetadataEditor.Exit.Escape);
                 await ResumeVisualAsync();

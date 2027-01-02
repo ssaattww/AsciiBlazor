@@ -28,15 +28,12 @@
     {
         if (!first) return;
         await editor.FocusAsync(preventScroll: true);
-        if (InitialOffset is int offset)
-        {
-            await using var module = await JS.InvokeAsync<IJSObjectReference>("import","./js/visual-document.js");
-            await module.InvokeVoidAsync("setSourceCaret", editor, offset);
-        }
+        await using var module = await JS.InvokeAsync<IJSObjectReference>("import","./js/visual-document.js");
+        await module.InvokeVoidAsync("initializeSourceEditor", editor, InitialOffset);
     }
     internal ValueTask Refocus() => editor.FocusAsync(preventScroll: true);
     private Task Finish() => Close(Exit.Blur);
-    private Task Key(KeyboardEventArgs e) => e.Key == "Escape" ? Close(Exit.Escape) : Task.CompletedTask;
+    private Task Key(KeyboardEventArgs e) => e.Key == "Escape" && !e.IsComposing ? Close(Exit.Escape) : Task.CompletedTask;
     private async Task Close(Exit exit) {
         if(closing) return;
         closing=true;

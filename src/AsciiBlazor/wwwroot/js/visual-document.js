@@ -40,7 +40,7 @@ export function visualMapping(source, live = false, quoteLine = ()=>undefined, u
     const lines = source.split(/\r\n|\r|\n/);
     const structure = { headerLine: null, bodyStartLine: 0, empty: source.trim() === '' };
     const key = 'data-ab-' + crypto.randomUUID();
-    const slots = new Map(), anchors = new Map(), anchorNodes = new Map(), listItems = [], definitions = [];
+    const slots = new Map(), anchors = new Map(), anchorNodes = new Map(), listItems = [], definitions = [], listOwnership = [];
     let completeListStructure = true;
     const incompleteListRoots=new Set();
     const anchorKey=key+'-block';
@@ -59,6 +59,15 @@ export function visualMapping(source, live = false, quoteLine = ()=>undefined, u
             if (!n.parent) return false;
         }
         return true;
+    }
+    // Parser ownership is independent of whether a rendered label can expose an edit slot.
+    function rememberListOwner(item,parent,group=null) {
+        if(!item.sourceLocation?.file&&Number.isInteger(item.sourceLocation?.lineno))
+            listOwnership.push({line:item.sourceLocation.lineno-1,context:item.context,marker:item.marker??null,parentLine:parent,groupLine:group});
+    }
+    function rememberListAttachments(item,parent) {
+        for(const child of item.getBlocks())
+            if(!['ulist','olist','dlist'].includes(child.context))rememberListOwner(child,parent);
     }
     function oneText(node) {
         return node?.childNodes.length===1 && node.firstChild.nodeType===Node.TEXT_NODE;
@@ -171,6 +180,8 @@ export function visualMapping(source, live = false, quoteLine = ()=>undefined, u
             const incomplete=()=>{completeListStructure=false;incompleteListRoots.add(root.sourceLocation?.lineno-1);};
             parsed.forEach((it,i)=>{
                 const line=it.sourceLocation?.lineno-1, raw=lines[line], label=aligned?list.children[i].firstElementChild:null;
+                rememberListOwner(it,n.parent?.context==='list_item'?n.parent.sourceLocation?.lineno-1:null);
+                rememberListAttachments(it,line);
                 if (!raw || !it.marker || it.sourceLocation?.file){incomplete();return;}
                 const m=raw.match(/^(\s*)(\S+)([ \t]+)(?:\[([xX *])\]([ \t]+))?/u);
                 if (!m || m[2]!==it.marker||!/^([*]+|[.]+)$/.test(it.marker)){incomplete();return;}
@@ -224,8 +235,14 @@ export function visualMapping(source, live = false, quoteLine = ()=>undefined, u
             const tpl=document.createElement('template');tpl.innerHTML=html;
             const qanda=n.style==='qanda', horizontal=n.style==='horizontal';
             const root=tpl.content.firstElementChild?.querySelector(horizontal?':scope > table > tbody':qanda?':scope > ol':':scope > dl');
-            if (!root)return html;
             const entries=n.getItems();
+            for (const [terms,dd] of entries) {
+                const first=terms[0]?.sourceLocation?.lineno-1;
+                const parent=n.parent?.context==='list_item'?n.parent.sourceLocation?.lineno-1:null;
+                for(const term of terms)rememberListOwner(term,parent,first);
+                if(dd)rememberListAttachments(dd,first);
+            }
+            if (!root)return html;
             let index=0;
             for(const [terms,dd] of entries){
                 const dtLine=terms[0]?.sourceLocation?.lineno-1;
@@ -354,6 +371,7 @@ export function visualMapping(source, live = false, quoteLine = ()=>undefined, u
     const codeLanguages=new WeakMap(),diagramLines=new WeakMap();
     return {
         converter: MappedHtml, structure,
+        listOwnership:()=>listOwnership,
         listItems(){
             if(!completeListStructure||new Set(listItems.map(item=>item.line)).size!==listItems.length)
                 throw Error('リストの原文と全項目の対応を特定できません。');
@@ -526,11 +544,20 @@ export function editableDocument(sourceTree, baseCss, policy, mapping, syntax = 
         '.live-block:has(>.code-mirror){display:block}.code-mirror{position:absolute;inset:0;box-sizing:border-box;pointer-events:none;user-select:none;white-space:pre-wrap;overflow-wrap:break-word;overflow:hidden;padding:0;border:0;background:transparent}.live-input.colored-input{position:relative;color:transparent;caret-color:#233347}.live-input.colored-input::selection{color:HighlightText;background:Highlight}@media(forced-colors:active){.code-mirror{display:none}.live-input.colored-input{color:CanvasText;caret-color:CanvasText}}' +
         '[contenteditable]:focus{outline:2px solid #467ab2;outline-offset:2px}</style></head><body>' + clean.innerHTML +
         '<script nonce="' + nonce + '">(' + (syntax ? syntaxFrame : frameEditor).toString() + ')(' + (syntax ? JSON.stringify({...mapping.structure, insertions}).replaceAll('<','\\u003c')+','+tableGrid.toString()+','+tableSignature.toString()+',' : '') + replaceAppearance.toString() + ')</' + 'script></body></html>';
-    return { html, slots, headerLine: mapping.structure.headerLine, bodyStartLine: mapping.structure.bodyStartLine };
+    return { html, slots, listOwnership:syntax?mapping.listOwnership():[], headerLine: mapping.structure.headerLine, bodyStartLine: mapping.structure.bodyStartLine };
 }
 
 const mounts = new WeakMap();
-export function setSourceCaret(editor,offset){editor.setSelectionRange(offset,offset);}
+export function initializeSourceEditor(editor,offset){
+    let composing=false;
+    editor.addEventListener('compositionstart',()=>{composing=true;});
+    editor.addEventListener('compositionend',()=>{composing=false;});
+    // Blazor's delegated key handler must not close the textarea when an IME uses Escape.
+    editor.addEventListener('keydown',e=>{
+        if(e.key==='Escape'&&(composing||e.isComposing||e.keyCode===229))e.stopPropagation();
+    });
+    if(offset!==null)editor.setSelectionRange(offset,offset);
+}
 
 export function mountVisual(frame, html, dotnet, generation, figures = false, listEntries = []) {
     const existing = mounts.get(frame);

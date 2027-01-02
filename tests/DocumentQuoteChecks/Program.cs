@@ -20,7 +20,20 @@ ElementMetadataChecks.Run();
         ListEntrySource.PreservesNeighbors(entrySlots,[..entrySlots[..4],entrySlots[4] with {ListParentLine=null},..entrySlots[5..]],i=>i,range,"気圧;; 朝") ||
         ListEntrySource.Find(raw,[entrySlots[0],entrySlots[1] with{Offset=100}]).Length!=0)
         throw new Exception("An unproven description or changed nested-item owner was accepted.");
-    Console.WriteLine("PASS: whole source rows, nested description, delimiter-like suffix, mixed newlines, owned continuation and neighbor guard.");
+    ListOwnership[] owners = [
+        new(0,"list_item","::",null,0),
+        new(1,"list_item","::",null,1),
+        new(2,"list_item",":::",1,2),
+        new(3,"list_item",":::",1,2),
+        new(4,"paragraph",null,2,null)];
+    if (!ListEntrySource.KeepsOwnership(owners,owners,range,"気圧:: 更新") ||
+        ListEntrySource.KeepsOwnership(owners,[..owners[..2],owners[2] with { ParentLine=0 },..owners[3..]],range,"気圧::: 更新") ||
+        ListEntrySource.KeepsOwnership(owners,owners[..2],range,"気圧だけ") ||
+        ListEntrySource.KeepsOwnership(owners,[..owners[..3],owners[3] with { GroupLine=3 },owners[4]],range,"気圧::: 更新") ||
+        !ListEntrySource.KeepsOwnership(owners,owners.Select(o=>o.Line<2?o:o with
+            { Line=o.Line+1, ParentLine=o.ParentLine>=2?o.ParentLine+1:o.ParentLine, GroupLine=o.GroupLine>=2?o.GroupLine+1:o.GroupLine }).ToArray(),range,"気圧:: 朝\n湿度:: 記録"))
+        throw new Exception("Decorated, shared or multiline entries lost parser ownership.");
+    Console.WriteLine("PASS: whole source rows, nested description, delimiter-like suffix, mixed newlines, owned continuation and parser ownership independent of editable labels.");
 }
 
 

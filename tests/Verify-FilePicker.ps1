@@ -1027,12 +1027,15 @@ try {
         if (!$textNode.Current.IsOffscreen -and $area.Contains($glyph)) { return $textNode }
     }
     function Read-ListEditor([string]$Label,[switch]$RequireKeyboardFocus) {
-        foreach ($root in @(Get-PreviewRoots)) {
+        # The whole-entry textarea belongs to the app Razor host, not the iframe document.
+        foreach ($root in @(Get-AppRoots)) {
             $entry=Find-DialogControl $root ([System.Windows.Automation.AutomationElement]::NameProperty) ("${Label}の AsciiDoc 構文")
             if ($entry -and !$entry.Current.IsOffscreen -and $entry.Current.ControlType -eq [System.Windows.Automation.ControlType]::Edit -and
                 (!$RequireKeyboardFocus -or $entry.Current.HasKeyboardFocus)) {
                 return $entry.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value.Replace("`r`n","`n")
             }
+        }
+        foreach ($root in @(Get-PreviewRoots)) {
             $g=Find-DialogControl $root ([System.Windows.Automation.AutomationElement]::NameProperty) $Label
             if (!$g) { continue }
             $field=Find-DialogControl $g ([System.Windows.Automation.AutomationElement]::NameProperty) '要素の AsciiDoc 構文'

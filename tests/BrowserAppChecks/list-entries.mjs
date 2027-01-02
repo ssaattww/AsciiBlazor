@@ -37,21 +37,31 @@ export async function verifyListEntries({page,frame,action,pick,evidence,temp,ca
             if(i<labels.length-1){await editor.press("Escape");await editor.waitFor({state:"hidden"});}
         }
         await editor.fill(updated);
+        const revision=()=>page.locator("iframe").getAttribute("srcdoc");
+        const nextRevision=previous=>page.waitForFunction(old=>document.querySelector("iframe")?.getAttribute("srcdoc")!==old,previous);
+        const beforeEdit=id==="delimiter"?await revision():null;
         const shown=frame().getByText(id==="continued"?updated.slice(2):updated.split(/(?::{2,3}|;;) /)[1],{exact:true});
         await editor.press("Escape");
         await shown.last().waitFor();
         if(id==="delimiter"){
+            await nextRevision(beforeEdit);
+            await frame().locator('[data-entry-part="2"]').waitFor();
             await shown.last().click();await editor.waitFor();assert.equal(await editor.inputValue(),updated);
             await editor.press("Escape");await editor.waitFor({state:"hidden"});
         }
+        const beforeUndo=id==="delimiter"?await revision():null;
         await page.keyboard.press("Control+z");
         await frame().getByText(labels.at(-1),{exact:true}).last().waitFor();
         if(id==="delimiter"){
+            await nextRevision(beforeUndo);
+            await frame().locator('[data-entry-part="2"]').waitFor();
             await shown.last().click();await editor.waitFor();assert.equal(await editor.inputValue(),line);
             await editor.press("Escape");await editor.waitFor({state:"hidden"});
         }
         await page.keyboard.press("Control+y");
         await shown.last().waitFor();
+        // Redo can render identical words. Saving immediately must wait for the new
+        // frame; the downloaded bytes and reopening below prove the actual delimiter.
         const [dl]=await Promise.all([page.waitForEvent("download"),action("ファイル","編集した文書のコピーをダウンロード")]);
         const path=join(temp,id+"-saved.adoc");await dl.saveAs(path);
         const crlf=s=>s.replaceAll("\n","\r\n");
@@ -104,4 +114,92 @@ export async function verifyListEntries({page,frame,action,pick,evidence,temp,ca
         await page.getByRole("button",{name:"コピーを取得できたことを確認",exact:true}).click();
         await action("ファイル","文書を閉じる");
     }
+}
+
+
+// These labels deliberately have no plain-text editing slot, but still belong to 気圧.
+export async function verifyListOwnership({page,frame,action,pick,evidence,temp,section=null}){
+    for(const [id,child,label,rejected] of [
+        ["decorated","朝の気圧::: *起床時*","朝の気圧","気圧::: 一日の平均値"],
+        ["multiline","補足:::\n次の行","補足","気圧だけ"]
+    ]){
+        if(section&&section!==id)continue;
+        const original="= 観測\n\n温度:: 摂氏\n気圧:: 一日の平均値\n"+child+"\n\n後ろの段落。\n";
+        const path=join(temp,"ownership-"+id+".adoc");
+        await writeFile(path,original);
+        await pick("文書を開く",path);
+        const childLabel=frame().getByText(label,{exact:true}).last();
+        const owner=()=>childLabel.evaluate(e=>e.closest("dl").parentElement.closest("dd")?.previousElementSibling?.textContent.trim());
+        assert.equal(await owner(),"気圧");
+        await frame().getByText("気圧",{exact:true}).last().click();
+        const editor=page.locator("textarea.element-metadata-editor:focus");
+        await editor.waitFor();await editor.fill(rejected);
+        await editor.press("Escape");
+        await page.getByText("この編集で別のリスト項目の所属が変わります。元の項目と区切りを確認してください。",{exact:true}).waitFor();
+        await editor.waitFor();assert.equal(await editor.inputValue(),rejected);
+        assert.equal(await owner(),"気圧");
+        await page.screenshot({path:join(evidence,"ownership-refused-"+id+".png")});
+        await editor.fill("気圧:: 一日の平均値を記録。");
+        await editor.press("Escape");
+        await frame().getByText("一日の平均値を記録。",{exact:true}).last().waitFor();
+        assert.equal(await owner(),"気圧");
+        await page.screenshot({path:join(evidence,"ownership-retained-"+id+".png")});
+        const [dl]=await Promise.all([page.waitForEvent("download"),action("ファイル","編集した文書のコピーをダウンロード")]);
+        const copy=join(temp,"ownership-"+id+"-saved.adoc");await dl.saveAs(copy);
+        assert.equal(await readFile(copy,"utf8"),original.replace("気圧:: 一日の平均値","気圧:: 一日の平均値を記録。"));
+        await page.getByRole("button",{name:"コピーを取得できたことを確認",exact:true}).click();
+        await action("ファイル","文書を閉じる");
+        console.log("PASS list ownership:",id,"protect hidden child, retry, byte-exact save");
+    }
+    if(!section||section==="shared"){
+        const original="= 観測\n\n[qanda]\nいつ？::\n何時？:: 毎朝です。\nどこ？:: 同じ場所です。\n";
+        const path=join(temp,"list-entry-shared.adoc");await writeFile(path,original);
+        await pick("文書を開く",path);
+        for(const text of ["いつ？","何時？","毎朝です。"])
+            await frame().getByText(text,{exact:true}).last().waitFor();
+        await frame().getByText("同じ場所です。",{exact:true}).last().click();
+        const editor=page.locator("textarea.element-metadata-editor:focus");
+        await editor.waitFor();assert.equal(await editor.inputValue(),"どこ？:: 同じ場所です。");
+        await editor.fill("どこ？:: 別の場所です。");await editor.press("Escape");
+        await frame().getByText("別の場所です。",{exact:true}).last().waitFor();
+        for(const text of ["いつ？","何時？","毎朝です。"])
+            await frame().getByText(text,{exact:true}).last().waitFor();
+        const [dl]=await Promise.all([page.waitForEvent("download"),action("ファイル","編集した文書のコピーをダウンロード")]);
+        const copy=join(temp,"list-entry-shared-saved.adoc");await dl.saveAs(copy);
+        assert.equal(await readFile(copy,"utf8"),original.replace("同じ場所です。","別の場所です。"));
+        await page.getByRole("button",{name:"コピーを取得できたことを確認",exact:true}).click();
+        await action("ファイル","文書を閉じる");
+        console.log("PASS: shared Q&A remains intact when an adjacent item is edited");
+    }
+    if(section&&section!=="ime")return;
+    const path=join(temp,"list-entry-ime.adoc");
+    await writeFile(path,"= 観測\n\n温度:: 摂氏\n");
+    await pick("文書を開く",path);
+    await frame().getByText("温度",{exact:true}).last().click();
+    const editor=page.locator("textarea.element-metadata-editor:focus");
+    await editor.waitFor();
+    await editor.fill("温度:: 摂氏で記録します");
+    const field=await editor.elementHandle();
+    await field.evaluate(e=>{
+        e.dispatchEvent(new CompositionEvent("compositionstart",{bubbles:true}));
+        e.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true,isComposing:true}));
+        e.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}));
+    });
+    assert.equal(await field.evaluate(e=>e===document.activeElement&&e.isConnected),true);
+    assert.equal(await editor.inputValue(),"温度:: 摂氏で記録します");
+    await field.evaluate(e=>{
+        e.dispatchEvent(new CompositionEvent("compositionend",{bubbles:true}));
+        e.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",keyCode:229,bubbles:true}));
+    });
+    assert.equal(await field.evaluate(e=>e===document.activeElement&&e.isConnected),true);
+    await page.screenshot({path:join(evidence,"list-entry-ime-compose.png")});
+    await editor.press("Escape");
+    await editor.waitFor({state:"hidden"});
+    await frame().getByText("摂氏で記録します",{exact:true}).last().waitFor();
+    const [dl]=await Promise.all([page.waitForEvent("download"),action("ファイル","編集した文書のコピーをダウンロード")]);
+    const copy=join(temp,"list-entry-ime-saved.adoc");await dl.saveAs(copy);
+    assert.equal(await readFile(copy,"utf8"),"= 観測\n\n温度:: 摂氏で記録します\n");
+    await page.getByRole("button",{name:"コピーを取得できたことを確認",exact:true}).click();
+    await action("ファイル","文書を閉じる");
+    console.log("PASS list entry IME: composing Escape/229 retained field, ordinary Escape committed and exact save");
 }

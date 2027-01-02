@@ -1,5 +1,7 @@
 namespace AsciiBlazor.Preview;
 
+internal sealed record ListOwnership(int Line, string Context, string? Marker, int? ParentLine, int? GroupLine);
+
 /// <summary>解析済みの表示位置を、用語と説明を含む一行、または継続記号を含む段落に対応付けます。</summary>
 internal sealed record ListEntrySource(int Line, int Part, int Start, int Offset)
 {
@@ -31,6 +33,21 @@ internal sealed record ListEntrySource(int Line, int Part, int Start, int Offset
             foreach (var slot in row) attachmentEnd = Math.Max(attachmentEnd, slot.ListAttachedThrough ?? -1);
         }
         return [..result];
+    }
+
+    internal static bool KeepsOwnership(IReadOnlyList<ListOwnership> before, IReadOnlyList<ListOwnership> after,
+        ElementMetadata.Range range, string draft)
+    {
+        var delta = draft.Count(c => c == '\n') + 1 - (range.End - range.Start);
+        int? Map(int? line) => line >= range.End ? line + delta : line;
+        var fresh = after.ToLookup(s => s.Line);
+        foreach (var old in before)
+        {
+            if (old.Line >= range.Start && old.Line < range.End) continue;
+            if (!fresh[Map(old.Line)!.Value].Any(n => n.Context == old.Context && n.Marker == old.Marker &&
+                n.ParentLine == Map(old.ParentLine) && n.GroupLine == Map(old.GroupLine))) return false;
+        }
+        return true;
     }
 
     // Verify after reparsing, before replacing the live document. A raw delimiter must not

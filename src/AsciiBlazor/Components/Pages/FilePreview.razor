@@ -363,7 +363,7 @@ else if (preview is not null)
 
     private async Task SaveFromMenuAsync()
     {
-        await SaveDocumentAsync();
+        if (!await QueuePendingVisualSaveAsync()) await SaveDocumentAsync();
     }
 
     private async Task<bool> SaveDocumentAsync()
