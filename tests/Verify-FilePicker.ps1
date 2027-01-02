@@ -1141,6 +1141,21 @@ try {
     }
     Write-Host 'PASS: Windows text and structure undo/redo survive frame changes, exact saved bytes including mixed endings and BOM.'
 
+    function Capture-GridPreview($area,[string]$Name) {
+        if ([AppSmokeInput]::GetForegroundWindow() -ne $AppHandle) { throw 'Grid screenshot lost foreground.' }
+        $bitmap=[Drawing.Bitmap]::new([int]$area.Width,[int]$area.Height)
+        $graphics=[Drawing.Graphics]::FromImage($bitmap)
+        try {
+            $graphics.CopyFromScreen([int]$area.Left,[int]$area.Top,0,0,$bitmap.Size)
+            if ([AppSmokeInput]::GetForegroundWindow() -ne $AppHandle) { throw 'Grid screenshot lost foreground during capture.' }
+            if ($ExportEvidencePath) {
+                $dir=[IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($ExportEvidencePath))
+                $null=[IO.Directory]::CreateDirectory($dir)
+                $bitmap.Save((Join-Path $dir "$Name.png"),[Drawing.Imaging.ImageFormat]::Png)
+            }
+            return $bitmap
+        } catch { $bitmap.Dispose();throw } finally {$graphics.Dispose()}
+    }
     # Open a copy with a document-relative image, change the image in place, then insert a table at character 4.
     $catalogEdit = Join-Path $fixtures.FullName 'catalog-edit.adoc'
     $svgFixture = Join-Path $PSScriptRoot '../samples/element-catalog/assets/window.svg'
@@ -1158,8 +1173,30 @@ try {
     Open-MenuCommand '挿入' '表'
     $insertTable=Wait-Until -Description 'Insert 2 by 2 table at previous caret' -Condition {Get-PickerItem '表を挿入'}
     Click-VisibleButton $insertTable -Pointer
+    $tableCell=Wait-Until -Description 'New 2x2 table for row-count editing' -Condition {
+        Find-RevealedName 'セル2・2' ([System.Windows.Automation.ControlType]::DataItem) $true
+    }
+    Click-VisibleButton $tableCell -Pointer
+    $null=Wait-Until -Description 'Template source has focus before opening settings' -Condition {
+        $field=Get-PickerItem '要素の AsciiDoc 構文' $true
+        $field -and $field.Current.HasKeyboardFocus
+    }
+    Send-OwnedMenuKey '+{F10}'
+    $null=Wait-Until -Description 'Razor table row count is focused' -Condition {
+        $field=Find-VisibleName '行数'
+        $field -and $field.Current.HasKeyboardFocus
+    }
+    $image=Capture-GridPreview (Find-VisibleName '文書のプレビュー').Current.BoundingRectangle 'table-layout-windows'
+    $image.Dispose()
+    Send-OwnedMenuKey '^a3'
+    $apply=Wait-Until -Description 'Apply template size' -Condition {Get-PickerItem '表に反映'}
+    Click-VisibleButton $apply -Pointer
+    $null=Wait-Until -Description 'Expanded source restored in original editor' -Condition {
+        $field=Get-PickerItem '要素の AsciiDoc 構文' $true
+        $field -and $field.Current.HasKeyboardFocus -and $field.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value.Contains('セル3・2')
+    }
     Open-MenuCommand 'ファイル' '文書を保存'
-    $inserted="Left`r`n`r`n[cols=`"1,1`"]`r`n|===`r`n|セル1・1 |セル1・2`r`n|セル2・1 |セル2・2`r`n|===`r`n`r`nRight"
+    $inserted="Left`r`n`r`n[cols=`"1,1`"]`r`n|===`r`n|セル1・1 |セル1・2`r`n|セル2・1 |セル2・2`r`n|セル3・1 |セル3・2`r`n|===`r`n`r`nRight"
     $expected=$catalogText.Replace('LeftRight',$inserted).Replace('[Window,24,12]','[Revised,24,12]')
     $null=Wait-Until -Description 'Image macro and inserted table source, exact bytes' -Condition {
         [Convert]::ToBase64String([IO.File]::ReadAllBytes($catalogEdit)) -ceq
@@ -1167,7 +1204,7 @@ try {
     }
     Use-FilePicker $catalogEdit
     Assert-PreviewText @('Catalog','Left','Right','Neighbor') @('LeftRight')
-    foreach ($value in @('セル1・1','セル1・2','セル2・1','セル2・2')) {
+    foreach ($value in @('セル1・1','セル1・2','セル2・1','セル2・2','セル3・1','セル3・2')) {
         $null = Wait-Until -Description "Reopened table cell: $value" -Condition {
             Find-RevealedName $value ([System.Windows.Automation.ControlType]::DataItem) $true
         }
@@ -1221,21 +1258,7 @@ try {
         $image.Dispose()
         Click-VisibleButton $button -Pointer
     }
-    function Capture-GridPreview($area,[string]$Name) {
-        if ([AppSmokeInput]::GetForegroundWindow() -ne $AppHandle) { throw 'Grid screenshot lost foreground.' }
-        $bitmap=[Drawing.Bitmap]::new([int]$area.Width,[int]$area.Height)
-        $graphics=[Drawing.Graphics]::FromImage($bitmap)
-        try {
-            $graphics.CopyFromScreen([int]$area.Left,[int]$area.Top,0,0,$bitmap.Size)
-            if ([AppSmokeInput]::GetForegroundWindow() -ne $AppHandle) { throw 'Grid screenshot lost foreground during capture.' }
-            if ($ExportEvidencePath) {
-                $dir=[IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($ExportEvidencePath))
-                $null=[IO.Directory]::CreateDirectory($dir)
-                $bitmap.Save((Join-Path $dir "$Name.png"),[Drawing.Imaging.ImageFormat]::Png)
-            }
-            return $bitmap
-        } catch { $bitmap.Dispose();throw } finally {$graphics.Dispose()}
-    }
+
     function Find-GridRasterButton($before,$after,$area,$edge,[double]$Scale) {
         # The CSS handle is a 1.35rem (21.6 CSS-pixel) circle with a light face,
         # dark border and dark plus glyph. Require a changed, centred, correctly

@@ -66,6 +66,28 @@ export async function verifyInsertions({page,frame,action,pick,evidence,temp,mea
     const raw=frame().getByRole("textbox",{name:"要素の AsciiDoc 構文",exact:true});
     await raw.waitFor();assert.equal(await raw.inputValue(),table.replaceAll("\r\n","\n"));
     await page.screenshot({path:join(evidence,"inserted-table-source.png")});
+    const beforeLayout=await raw.inputValue();
+    const expanded=beforeLayout.replace('1,1,1"', '1,1,1,1"')
+        .replace('セル1・3\n','セル1・3|セル1・4\n').replace('セル2・3\n','セル2・3|セル2・4\n|セル3・1 |セル3・2 |セル3・3 |セル3・4\n');
+    const layout=page.getByRole("dialog",{name:"表の設定"});
+    const rows=layout.getByRole("spinbutton",{name:"行数"}),cols=layout.getByRole("spinbutton",{name:"列数"});
+    const apply=layout.getByRole("button",{name:"表に反映"});
+    const openLayout=async()=>{await raw.press("Shift+F10");await layout.waitFor();};
+    async function expectRaw(expected){
+        await layout.waitFor({state:"hidden"});
+        for(let i=0;i<100;i++){if(await raw.inputValue()===expected&&await raw.evaluate(e=>e===document.activeElement))return;await page.waitForTimeout(20);}
+        assert.fail("table source or focus not restored");
+    }
+    await openLayout();assert.equal(await rows.inputValue(),"2");assert.equal(await cols.inputValue(),"3");
+    await rows.fill("1");assert(await apply.isDisabled());
+    await page.screenshot({path:join(evidence,"table-layout-shrink-consent.png")});
+    await page.keyboard.press("Escape");await expectRaw(beforeLayout);
+    await openLayout();await rows.fill("3");await cols.fill("4");await apply.click();await expectRaw(expanded);
+    await raw.press("Control+z");await expectRaw(beforeLayout);
+    await raw.press("Control+y");await expectRaw(expanded);
+    await openLayout();await rows.fill("2");await cols.fill("3");
+    await layout.getByRole("checkbox").check();await apply.click();
+    await expectRaw(beforeLayout);
     const insertedRaw=await raw.inputValue();
     await raw.fill(insertedRaw.replace("セル1・1","追加直後"));await raw.press("Escape");
     await frame().getByRole("cell",{name:"追加直後",exact:true}).waitFor();
