@@ -3,14 +3,14 @@
 @inject IJSRuntime JS
 
 <dialog @ref="dialog" class="image-source-editor" aria-label="画像の編集" closedby="closerequest" style="@Position" @onkeydown="Key" @oncancel="Cancel" @oncancel:preventDefault @onclose="Leave">
-    <textarea aria-label="@Label" rows="1" spellcheck="false" value="@raw" @oninput="ChangeSource" @onkeydown="SourceKey"></textarea>
+    <textarea aria-label="@Label" rows="1" spellcheck="false" @bind:get="raw" @bind:set="ChangeSource" @bind:event="oninput" @onkeydown="SourceKey"></textarea>
     @if (macro is not null)
     {
         <fieldset><legend>画像の設定</legend>
         @foreach (var (field, label) in Fields)
         {
-            <label>@label<input aria-label="@label" value="@values[(int)field]" inputmode="@(field is ImageMacro.Field.Width or ImageMacro.Field.Height ? "numeric" : "text")"
-                aria-invalid="@(invalid == field ? "true" : null)" @oninput="e => ChangeField(field, e.Value?.ToString() ?? string.Empty)" /></label>
+            <label>@label<input aria-label="@label" @bind:get="values[(int)field]" inputmode="@(field is ImageMacro.Field.Width or ImageMacro.Field.Height ? "numeric" : "text")"
+                aria-invalid="@(invalid == field ? "true" : null)" @bind:set="(string? value) => ChangeField(field, value ?? string.Empty)" @bind:event="oninput" /></label>
         }
         @if (invalid.HasValue) { <span role="status">表記を確認してください。</span> }
         </fieldset>
@@ -46,7 +46,7 @@
         invalid = null;
         if (macro is not null) foreach (var (field, _) in Fields) values[(int)field] = macro[field];
     }
-    private Task ChangeSource(ChangeEventArgs e) { Read(e.Value?.ToString() ?? ""); return Changed.InvokeAsync(raw); }
+    private Task ChangeSource(string? value) { Read(value ?? ""); return Changed.InvokeAsync(raw); }
     private Task ChangeField(ImageMacro.Field field, string value)
     {
         values[(int)field] = value;
