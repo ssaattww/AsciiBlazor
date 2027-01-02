@@ -1,4 +1,4 @@
-﻿param([Parameter(Mandatory)][string]$ExePath, [switch]$CheckGitHubCredential, [string]$ExportEvidencePath, [switch]$PluginUnavailable, [string[]]$StartupArguments, [string[]]$StartupExpected, [switch]$StartupEdit, [string]$StartupWorkingDirectory, [switch]$StartupFailure, [ValidateSet("missing","save","new","tail","pending-tail","reopen-new","reopen-saved","disabled","uninstalled")][string]$DrawioMode, [string]$DrawioEvidence, [ValidateSet("Structural","MixedTag")][string]$HistoryDiagnosticsCase)
+﻿param([Parameter(Mandatory)][string]$ExePath, [switch]$CheckGitHubCredential, [string]$ExportEvidencePath, [switch]$PluginUnavailable, [string[]]$StartupArguments, [string[]]$StartupExpected, [switch]$StartupEdit, [string]$StartupWorkingDirectory, [switch]$StartupFailure, [ValidateSet("missing","save","new","tail","pending-tail","reopen-new","reopen-saved","disabled","uninstalled")][string]$DrawioMode, [string]$DrawioEvidence, [ValidateSet("Structural","MixedTag")][string]$HistoryDiagnosticsCase, [ValidateSet('Disable','Reinstall','Active')][string]$PluginManagerCase, [string]$PluginArchive, [string]$ManagerEvidence)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
@@ -96,6 +96,40 @@ function Find-VisibleName {
             if ($found) { return $found }
         }
         catch { Write-Verbose $_.Exception.Message }
+    }
+}
+
+function Find-RevealedName([string]$Name, [System.Windows.Automation.ControlType]$Type = [System.Windows.Automation.ControlType]::Text, [bool]$PreviewOnly = $false) {
+    $condition = [System.Windows.Automation.AndCondition]::new(
+        [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, $Name),
+        [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, $Type))
+    $roots = if ($PreviewOnly) { @(Get-PreviewRoots) } else { @(Get-AppRoots) }
+    foreach ($root in $roots) {
+        foreach ($item in $root.FindAll([System.Windows.Automation.TreeScope]::Subtree, $condition)) {
+            if (!$item.Current.IsEnabled) { continue }
+            if (!$item.Current.IsOffscreen) { return $item }
+            $scroll = $null
+            if ($item.TryGetCurrentPattern([System.Windows.Automation.ScrollItemPattern]::Pattern, [ref]$scroll)) {
+                $scroll.ScrollIntoView()
+            } elseif ($item.Current.IsKeyboardFocusable) {
+                $item.SetFocus()
+            } else {
+                # Chromium text nodes can expose only their owning document's text range.
+                $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
+                for ($p = $walker.GetParent($item); $p; $p = $walker.GetParent($p)) {
+                    if ($p.Current.ProcessId -ne $item.Current.ProcessId) { break }
+                    $pattern = $null
+                    if ($p.TryGetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern, [ref]$pattern)) {
+                        $range = $pattern.DocumentRange.FindText($Name, $false, $false)
+                        if ($range) { $range.ScrollIntoView($true); break }
+                    }
+                }
+            }
+            # Reacquire after the UI change before acting on the element.
+            foreach ($current in $root.FindAll([System.Windows.Automation.TreeScope]::Subtree, $condition)) {
+                if ($current.Current.IsEnabled -and !$current.Current.IsOffscreen) { return $current }
+            }
+        }
     }
 }
 
@@ -221,6 +255,10 @@ try {
     if (Find-VisibleName 'GitHub 認証設定') { throw 'GitHub settings must be inside the menu.' }
     if (Find-VisibleName '文書を開く') { throw 'File command must be inside the menu.' }
     Write-Host 'PASS: five menu headings are visible, commands are contained in the menus.'
+    if ($PluginManagerCase) {
+        & (Join-Path $PSScriptRoot 'Verify-FilePicker.ps1') -AppHandle $AppHandle -PluginManagerCase $PluginManagerCase -PluginArchive $PluginArchive -ManagerEvidence $ManagerEvidence
+        return
+    }
     if ($HistoryDiagnosticsCase) {
         & (Join-Path $PSScriptRoot 'Verify-FilePicker.ps1') -AppHandle $AppHandle -ExportEvidencePath $ExportEvidencePath -HistoryDiagnosticsCase $HistoryDiagnosticsCase
         return

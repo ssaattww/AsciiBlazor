@@ -283,6 +283,7 @@ try {
     await page.getByRole("button",{name:"設定",exact:true}).click();
     await page.keyboard.press("ArrowDown");
     await page.keyboard.press("Tab");await keyFocus("文書の表示設定");
+    await page.keyboard.press("Tab");await keyFocus("プラグイン管理");
     await page.keyboard.press("Tab");await keyFocus("ヘルプ");
     assert.equal(await page.getByRole("button",{name:"引用元の設定",exact:true}).isVisible(),false);
     await page.keyboard.press("Space");
@@ -296,6 +297,12 @@ try {
     assert.equal(await page.locator('input[type=password]').count(),0);
     assert.equal(await page.evaluate(()=>localStorage.length + sessionStorage.length),0);
     console.log("PASS: browser host exposes no credential field or persisted browser secrets");
+    await page.getByRole("button",{name:"パネルを閉じる",exact:true}).click();
+    await action("設定","プラグイン管理");
+    const manager = page.getByRole("region",{name:"プラグイン管理",exact:true});
+    await manager.getByText("ブラウザー版は外部 DLL の保存・起動に対応していません。",{exact:false}).waitFor();
+    assert.equal(await manager.getByRole("button").count(),0);
+    await page.screenshot({path:join(evidence,"plugin-manager-browser.png")});
     await page.getByRole("button",{name:"パネルを閉じる",exact:true}).click();
     await verifyDocinfo({page,frame,action,pick,evidence,temp,browser});
     const blocked=await browser.newContext({acceptDownloads:false});

@@ -14,6 +14,14 @@ public partial class FilePreview
             [DevicePlatform.WinUI] = [".adoc"]
         })
     }))?.FullPath;
+    private static async Task<string?> PickPluginPathAsync() => (await FilePicker.Default.PickAsync(new PickOptions
+    {
+        PickerTitle = "導入するプラグインを選択",
+        FileTypes = new FilePickerFileType(new Dictionary<DevicePlatform, IEnumerable<string>>
+        {
+            [DevicePlatform.WinUI] = [".zip", ".dll"]
+        })
+    }))?.FullPath;
     private static Task<string?> PickDirectoryPathAsync() => WorkspaceFolderPicker.PickAsync();
     private static Task PersistDocumentAsync(DocumentEditBuffer document, string documentPath) => document.SaveAsync(documentPath);
     private static Task DownloadHtmlAsync(string documentPath, string html) => throw new PlatformNotSupportedException();
