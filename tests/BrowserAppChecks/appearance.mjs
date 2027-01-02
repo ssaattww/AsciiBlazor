@@ -80,9 +80,15 @@ export async function verifyNestedTableCaptions({page,frame,action,pick,evidence
         await verify(tab.locator("table table caption"));
         await tab.screenshot({path:join(evidence,"table-caption-nested-export.png")});
     } finally { await offline.close(); }
-    page.once("dialog",d=>d.accept());
-    await action("ファイル","文書を閉じる");
-    await page.getByRole("status").filter({hasText:"文書を閉じました"}).waitFor();
+    assert(!(await page.locator(".document-name").innerText()).endsWith("*"));
+    const dialogs=[];
+    const observe=dialog=>{dialogs.push(dialog.type());return dialog.dismiss();};
+    page.on("dialog",observe);
+    try {
+        await action("ファイル","文書を閉じる");
+        await page.getByRole("status").filter({hasText:"文書を閉じました"}).waitFor();
+    } finally { page.off("dialog",observe); }
+    assert.deepEqual(dialogs,[]);
     console.log("PASS: nested table caption, surrounding cell sizing, localized source editing and HTML export");
 }
 
