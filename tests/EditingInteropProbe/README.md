@@ -1,5 +1,7 @@
 # 表生成の実MAUI計測
 
+この比較は旧iframeフォームを含む [#54計測版](https://github.com/ssaattww/AsciiBlazor/commit/942b580fe4c19b98cb343dbbd4c503efa33a53da) に固定して再現する。浅いクローンでは対象コミットを先に取得する。現在のRazor表設定の実操作はWindows CIとWASM CIで確認する。
+
 目的は、C#の純計算だけを速くすることと、実アプリで表の確定操作が速くなることを区別すること。
 
 Windowsで.NET 10とMAUI Windowsワークロードが利用可能な状態で、リポジトリルートから次を実行する。
