@@ -1,5 +1,10 @@
 // Runs inside the opaque preview frame. Only parser-issued source anchors become editable.
 export function syntaxFrame({headerLine, empty, tailTableContext, insertions: catalog}, tableGrid, tableSignature, replaceAppearance) {
+    // A newly connected frame may still need its restored text and history.
+    // Do not accept edits until the host has supplied that state.
+    document.body.inert=true;
+    document.body.setAttribute("aria-busy","true");
+    function finishInitialRecovery(){document.body.inert=false;document.body.removeAttribute("aria-busy");}
     const groups = [], undo = [], redo = [], listRegions = [];
     let localBranchChanged = false;
     let port, active, helper, lastCaret, listRequestFocus, composing = false, pointerTransfer = false, listPending = false, nextId = 0, revision = 0;
@@ -1599,6 +1604,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
                     restoreSteps(undo,prior.undo);
                     for(const {group,state} of prior.current)rebuild(groups[group],Object.assign(state.map(s=>s.raw),{states:state}));
                     layoutLists();
+                    finishInitialRecovery();
                     const b=groups[prior.focus.group]?.blocks[prior.focus.index];
                     if(b && canFocus){
                         b.el.scrollIntoView({block:'nearest'});
@@ -1705,6 +1711,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
             }
             const value=changes();document.body.inert=true;ports[0]?.postMessage(value);
         };
+        if(!e.data.restorePending)finishInitialRecovery();
         dirty();
     });
     parent.postMessage('ascii-visual-ready','*');

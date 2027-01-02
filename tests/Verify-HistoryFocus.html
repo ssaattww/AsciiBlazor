@@ -7,7 +7,7 @@ const until=async fn=>{for(let n=0;n<100;n++){if(fn())return;await new Promise(r
 try{
     const initial='* A\n* B';let controller,savedBefore,session=0;
     const priorHost={async invokeMethodAsync(method,generation,...args){
-        if(method==='EditLiveList' && generation===session) savedBefore=args.at(-1);
+        if(method==='EditLiveList' && generation===session){savedBefore=args.at(-1);return true;}
         return false;
     }};
     const initialDoc=await prepareDocument(initial,true,true);
@@ -38,7 +38,13 @@ try{
     const replacement=await prepareDocument(initial,true,true);
     for (const phase of ['before-handoff','in-transit','inside-editor']) {
         owner.focus();controller.close();
-        controller=mountVisual(frame,replacement.editable(true).html,priorHost,++session);
+        const oldDocument=frame.contentDocument;
+        controller=mountVisual(frame,replacement.editable(true).html,priorHost,++session,false,[],true);
+        await until(()=>frame.contentDocument!==oldDocument&&frame.contentDocument.querySelector("[data-live-line]"));
+        const target=frame.contentDocument.querySelector("[data-live-line]");
+        target.focus();
+        if(active()===target)throw Error("未復元の項目を編集できる");
+        if(!frame.contentDocument.body.inert)throw Error("履歴の復元前に編集が有効");
         if (phase==='before-handoff') openFile();
         // Restore not just the selection but the text and undo stack captured before indentation.
         await controller.focusListItem({line:1,offset:1},null,savedBefore,owner);
@@ -54,6 +60,8 @@ try{
             frame.focus();
         }
         stroke('z',{ctrlKey:true});await verifySource('* A1\n* B');
+        frame.contentDocument.querySelector('[data-live-line="0"]').focus();stroke('Enter');append('X');
+        await verifySource('* A1X\n* B');
     }
     document.querySelector('output').textContent='PASS';
 }catch(e){document.querySelector('output').textContent='FAIL: '+e.message;}

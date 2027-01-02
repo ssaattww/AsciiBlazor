@@ -177,7 +177,7 @@ public partial class FilePreview : IAsyncDisposable
             await using var module = await JS.InvokeAsync<IJSObjectReference>("import", "./js/visual-document.js");
             if (session != visualSession) return;
             receiver ??= DotNetObjectReference.Create(this);
-            var mounted = await module.InvokeAsync<IJSObjectReference>("mountVisual", visualFrame, current.Html, receiver, session, FigureEditor is not null, current.ListEntries);
+            var mounted = await module.InvokeAsync<IJSObjectReference>("mountVisual", visualFrame, current.Html, receiver, session, FigureEditor is not null, current.ListEntries, pendingBeforeFrame.HasValue);
             if (session == visualSession)
             {
                 controller = mounted;
@@ -196,6 +196,7 @@ public partial class FilePreview : IAsyncDisposable
                     ElementReference? keyboardOwner = visualKeyboardHandoff ? visualKeyboardTarget : null;
                     if (visualKeyboardHandoff)
                         await mounted.InvokeVoidAsync("metadataSpace", 0, focus.Line, metadataToken, false);
+                    if (!visualKeyboardHandoff) await visualFrame.FocusAsync(preventScroll: true);
                     await mounted.InvokeVoidAsync("focusListItem", focus, redo, beforeFrame, keyboardOwner);
                 }
                 if(pendingMetadataScroll is int scroll){pendingMetadataScroll=null;await mounted.InvokeVoidAsync("metadataScroll",scroll);}
