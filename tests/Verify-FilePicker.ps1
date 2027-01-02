@@ -1150,6 +1150,9 @@ try {
     Send-OwnedMenuKey '{HOME}{RIGHT 4}'
     Open-MenuCommand '挿入' '表'
     $insertTable=Wait-Until -Description 'Insert 2 by 2 table at previous caret' -Condition {Get-PickerItem '表を挿入'}
+    $area=([System.Windows.Automation.AutomationElement]::FromHandle($AppHandle)).Current.BoundingRectangle
+    $image=Capture-GridPreview $area 'new-table-at-caret-windows'
+    $image.Dispose()
     Click-VisibleButton $insertTable -Pointer
     $tableCell=Wait-Until -Description 'New 2x2 table for row-count editing' -Condition {
         Find-RevealedName 'セル2・2' ([System.Windows.Automation.ControlType]::DataItem) $true

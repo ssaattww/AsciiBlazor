@@ -11,6 +11,8 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
     let localBranchChanged = false, traceHistory = false;
     const focusTrace=()=>({time:performance.timeOrigin+performance.now(),activeTag:document.activeElement?.tagName,hasFocus:document.hasFocus(),inert:document.body.inert,textarea:!!document.querySelector("textarea"),editorFocused:document.activeElement?.tagName==="TEXTAREA"});
     let port, active, helper, layoutOwner, lastCaret, pendingHistoryFocus, listRequestFocus, composing = false, pointerTransfer = false, listPending = false, nextId = 0, revision = 0;
+    let markConnected;
+    const connected=new Promise(resolve=>{markConnected=resolve;});
     const pending = new Map();
     let deferredLayout, quoteRefreshQueued = false;
     let diagramRevision=0, diagramTimer, diagramSignature;
@@ -1287,40 +1289,33 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
             }
             return;
         }
-        if(kind==='table'){
-            const form=document.createElement('fieldset');helper=form;form.className='insert-table';
-            const fields=[];
-            for(const caption of ['行数','列数']){
-                const label=document.createElement('label');label.textContent=caption;
-                const field=document.createElement('input');field.type='number';field.required=true;field.min='1';field.max='32';field.value='2';
-                label.append(field);form.append(label);fields.push(field);
-            }
-            const ok=document.createElement('button');ok.type='button';ok.textContent='表を挿入';form.append(ok);
-            ok.addEventListener('click',e=>{
-                e.preventDefault();const [rows,cols]=fields.map(f=>f.valueAsNumber);
-                if(![rows,cols].every(v=>Number.isSafeInteger(v)&&v>0&&v<=32))return;
-                const lines=Array.from({length:rows},(_,i)=>Array.from({length:cols},(_,k)=>'|セル'+(i+1)+'・'+(k+1)).join(' '));
-                submit('[cols="'+Array(cols).fill('1').join(',')+'"]\n|===\n'+lines.join('\n')+'\n|===');
-            });
-            form.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target!==ok){e.preventDefault();ok.click();}if(e.key==='Escape'){e.preventDefault();off();input.focus();}});
-            form.addEventListener('focusout',()=>queueMicrotask(()=>{if(helper===form&&!pointerTransfer&&!form.contains(document.activeElement)){off();finishUnfocused();}}));
-            b.el.append(form);fields[0].focus();fields[0].select();return;
-        }
+        if(kind==='table'){requestTableLayout(input,submit);return;}
         submit(insertions.get(kind).raw);
     }
-    function requestTableLayout(input){
+    async function requestTableLayout(input,insert){
         if(layoutOwner===active)return;
-        const owner=layoutOwner=active, source=input.value, channel=new MessageChannel();
+        const owner=layoutOwner=active, source=input.value;
+        // An early context-menu action may precede the host handshake.
+        if(!port)await connected;
+        if(active!==owner||!input.isConnected||layoutOwner!==owner||input.value!==source){if(layoutOwner===owner)layoutOwner=null;return;}
+        const channel=new MessageChannel();
+        if(insert)input.style.marginBlockEnd='3.5rem';
         channel.port1.onmessage=({data})=>{
             channel.port1.close();
+            if(insert)input.style.removeProperty('margin-block-end');
             if(layoutOwner!==owner)return;
             layoutOwner=null;
-            if(active!==owner||input.value!==source)return;
-            if(!data){genericHelper();return;}
-            if(typeof data.raw==='string')setText(data.raw,0);
+            if(active!==owner||input.value!==source||!input.isConnected)return;
+            if(data?.restoreFocus===false){finishUnfocused();return;}
+            if(!data&&!insert){genericHelper();return;}
+            if(typeof data?.raw==='string'){
+                if(insert){insert(data.raw);return;}
+                setText(data.raw,0);
+            }
             input.focus({preventScroll:true});
         };
-        port.postMessage({type:'table-layout',raw:source},[channel.port2]);
+        const rect=input.getBoundingClientRect();
+        port.postMessage({type:'table-layout',raw:insert?null:source,x:insert?rect.left:null,y:insert?rect.bottom:null},[channel.port2]);
     }
     function showHelper(){
         if(!active||active.input.readOnly)return;
@@ -1599,7 +1594,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
     window.addEventListener('blur',()=>{pointerTransfer=false;if (!composing && active && active!==layoutOwner) finish();});
     window.addEventListener('message',function connect(e){
         if(e.source!==parent||e.data?.type!=='ascii-visual-connect'||!e.ports[0])return;
-        window.removeEventListener('message',connect);port=e.ports[0];traceHistory=e.data.traceHistory===true;
+        window.removeEventListener('message',connect);port=e.ports[0];markConnected();traceHistory=e.data.traceHistory===true;
         for(const site of e.data.listEntries||[]){
             const b=groups.find(g=>g.line===site.line&&g.part===site.part)?.blocks[0];
             if(b)b.el.dataset.entryPart=String(site.part);

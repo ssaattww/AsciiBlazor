@@ -174,3 +174,11 @@ section h2 { margin: 0 0 .25rem; font-size: 1rem; }
 @media (forced-colors: active) {
     .element-metadata-editor { border-color: Highlight; }
 }
+
+.table-insertion {
+    position: fixed; inset: auto; margin: 0; padding: .3rem .5rem; box-sizing: border-box;
+    max-width: 100vw; color: CanvasText; background: Canvas; border: 1px solid GrayText;
+}
+.table-insertion::backdrop { background: transparent; }
+.table-insertion form { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.table-insertion input { width: 4em; }
