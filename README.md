@@ -8,6 +8,14 @@ AsciiDoc の編集・閲覧用デスクトップアプリケーションです�
 
 初版の対象は Windows です。文書の操作はタイトルバー直下の「ファイル／表示／挿入／設定／ヘルプ」にまとまっています。Tab で見出しへ移り、左右キーでメニュー、上下キーで項目を選び、Enter で実行できます。
 
+## Windows x64 で試す
+
+1. GitHub にログインし、[Windows app の実行一覧](https://github.com/ssaattww/AsciiBlazor/actions/workflows/windows-ci.yml?query=branch%3Amain)で成功した `main` の実行を開きます。**Artifacts** にある `asciiblazor-windows-test-build`（保持期間 7 日）をダウンロードします。
+2. 書き込みできる新しいフォルダに ZIP を**すべて展開**して、`AsciiBlazor.exe` を起動します。試用版には .NET と Windows App SDK のランタイムが同梱され、表示には PC の Microsoft Edge WebView2 Runtime を使います。
+3. [同じ版の操作カタログを開く](samples/element-catalog/README.md#試用-zip-と同じ版のカタログを開く)と、サンプルで編集・保存を試せます。更新するときはアプリを閉じ、新しい ZIP を別フォルダに展開します。文書と素材はアプリの外に保管してください。
+
+これは正式リリース前の試用版です。[Windows CI での検証](reports/issue-126-trial-zip.md)は SDK 導入済み・管理者権限の環境で行いました。SDK のない標準ユーザーの PC は未検証です。
+
 ## ブラウザー版
 
 .NET 10 SDK で `dotnet publish src/AsciiBlazor.Web -c Release -o artifacts/wasm` を実行し、`artifacts/wasm/wwwroot` を静的 HTTP サーバーから開きます。CI の **asciiblazor-web** 成果物には同じ配信用ファイルが入ります。
