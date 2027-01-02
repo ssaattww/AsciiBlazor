@@ -12,6 +12,10 @@
         {
             <label><input type="checkbox" @bind="consent" />末尾の行・列とその内容を削除</label>
         }
+        @if (Layout.ExpansionChangesText(rows ?? 0, columns ?? 0))
+        {
+            <p role="status">列を増やすと、セル末尾の文字が次のセルの書式に変わります。表の原文で編集してください。</p>
+        }
         <button type="button" @onclick="Apply" disabled="@(!Layout.CanResize(rows ?? 0, columns ?? 0, consent))">表に反映</button>
         <button type="button" @onclick="Cancel">閉じる</button>
     </fieldset>

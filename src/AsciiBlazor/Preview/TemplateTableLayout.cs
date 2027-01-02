@@ -10,13 +10,26 @@ public sealed partial class TemplateTableLayout
     private readonly string[][] cells;
     private readonly int columns;
     private readonly bool header;
-    private TemplateTableLayout(string[][] cells, int columns, bool header) => (this.cells, this.columns, this.header) = (cells, columns, header);
+    private readonly int firstSuffixRow;
+    private TemplateTableLayout(string[][] cells, int columns, bool header, int firstSuffixRow) =>
+        (this.cells, this.columns, this.header, this.firstSuffixRow) = (cells, columns, header, firstSuffixRow);
 
     internal int Rows => cells.Length;
     internal int Columns => columns;
 
     [GeneratedRegex("""\A\[cols="(1(?:,1)*)"(,options="header")?\]\z""")]
     private static partial Regex HeaderPattern();
+
+    // A nonempty cell spec at the end of the preceding field belongs to the next pipe.
+    // See CellSpecEndRx in the bundled Asciidoctor. Ordinary trailing spaces are cell data.
+    [GeneratedRegex("""\A(?:(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)[*+])?(?:[<^>](?:\.[<^>]?)?|\.[<^>])?[a-z]?\z""")]
+    private static partial Regex CellSpecToken();
+
+    private static bool EndsInCellSpec(string field)
+    {
+        int boundary = field.AsSpan().LastIndexOfAny(' ', '\t');
+        return boundary >= 0 && boundary < field.Length - 1 && CellSpecToken().IsMatch(field.AsSpan(boundary + 1));
+    }
 
     internal static TemplateTableLayout? Parse(string source)
     {
@@ -26,19 +39,26 @@ public sealed partial class TemplateTableLayout
         if (!match.Success) return null;
         int width = (match.Groups[1].Length + 1) / 2;
         var rows = new string[lines.Length - 3][];
+        int firstSuffixRow = -1;
         for (int i = 0; i < rows.Length; i++)
         {
             var line = lines[i + 2];
             if (!line.StartsWith('|') || line.Contains('\\')) return null;
             rows[i] = line[1..].Split('|');
             if (rows[i].Length != width) return null;
+            for (int c = 0; c < width - 1; c++)
+                if (EndsInCellSpec(rows[i][c])) return null;
+            if (firstSuffixRow < 0 && EndsInCellSpec(rows[i][^1])) firstSuffixRow = i;
         }
-        return new(rows, width, match.Groups[2].Success);
+        return new(rows, width, match.Groups[2].Success, firstSuffixRow);
     }
+
+    internal bool ExpansionChangesText(int rows, int cols) =>
+        cols > Columns && firstSuffixRow >= 0 && firstSuffixRow < rows;
 
     internal bool CanResize(int rows, int cols, bool consent) =>
         rows >= 1 && rows <= Math.Max(Rows, 32) && cols >= 1 && cols <= Math.Max(Columns, 32) &&
-        (consent || rows >= Rows && cols >= Columns);
+        (consent || rows >= Rows && cols >= Columns) && !ExpansionChangesText(rows, cols);
 
     internal string? Resize(int rows, int cols, bool consent)
     {
