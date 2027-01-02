@@ -32,16 +32,6 @@ try {
     Get-ChildItem -LiteralPath $app -Force | Where-Object Name -ne 'plugins' | Copy-Item -Destination $run -Recurse
     $runPlugins=[IO.Directory]::CreateDirectory((Join-Path $run 'plugins')).FullName
     Get-ChildItem -LiteralPath $plugins -Force | Where-Object { $_.Name -notin $module,"$module.dll" } | Copy-Item -Destination $runPlugins -Recurse
-    Expand-Archive -LiteralPath $zip -DestinationPath $runPlugins
-    $installer=Join-Path $runPlugins "$module/InstallDrawio.exe"
-    $assets=Join-Path $runPlugins "$module/v33.0.9"
-    if ((Test-Path $assets) -or !(Test-Path $installer)) { throw 'Invalid standalone module ZIP.' }
-    $badArchive=Join-Path $temp 'invalid.tar.gz'
-    [IO.File]::WriteAllText($badArchive,'not the pinned version')
-    & $installer $run --accept-upstream-terms $badArchive
-    if ($LASTEXITCODE -ne 1 -or (Test-Path $assets) -or @(Get-ChildItem (Split-Path $assets) -Filter '.install-*' -Force).Count) { throw 'Unexpected result on archive hash mismatch.' }
-    & $installer $run
-    if ($LASTEXITCODE -ne 2 -or (Test-Path $assets)) { throw 'Installation requires explicit consent.' }
     $inputs=Join-Path $temp 'document';$null=New-Item -ItemType Directory -Path (Join-Path $inputs 'assets') -Force
     $catalog=Join-Path $PSScriptRoot '../samples/element-catalog'
     Copy-Item -LiteralPath (Join-Path $catalog 'drawio.adoc') -Destination $inputs
@@ -52,6 +42,28 @@ try {
     $sample=Join-Path $inputs 'assets/drawio-pages.drawio.svg'
     $imageHash=(Get-FileHash $sample).Hash
     $test=Join-Path $PSScriptRoot 'Verify-WindowsApp.ps1'
+    if (Test-Path (Join-Path $runPlugins "$module.dll")) { throw 'Fixture unexpectedly contains a Draw.io DLL.' }
+    if (@(Get-Content (Join-Path $runPlugins 'enabled.txt')) -notcontains $module) { throw 'Fixture must request the missing module.' }
+    $fixture=Join-Path $inputs 'without-module.adoc'
+    Copy-Item -LiteralPath (Join-Path $catalog 'assets/window.svg') -Destination (Join-Path $inputs 'assets')
+    [IO.File]::WriteAllLines($fixture,@('= Without plugin','','Startup body','','image::assets/window.svg[普通の画像]','','image::assets/drawio-pages.drawio.svg[温度の作図例]'))
+    & $test -ExePath $exe -StartupArguments @($fixture) -StartupExpected @('Startup body','普通の画像','温度の作図例') -StartupEdit
+    & $test -ExePath $exe -StartupArguments @($fixture) -DrawioMode 'uninstalled' -DrawioEvidence $evidence
+    $html=[IO.File]::ReadAllText([IO.Path]::ChangeExtension($fixture,'.html'))
+    $embedded=[regex]::Matches($html,'data:image/svg\+xml;base64,([A-Za-z0-9+/=]+)')
+    $visible=@($embedded | ForEach-Object { [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($_.Groups[1].Value)) })
+    if (!$html.Contains('Saved body') -or $visible.Count -ne 2 -or !($visible -match '温度の図') -or ($visible -match 'PRIVATE-PAGE-8730|<mxfile')) { throw 'Missing plugin changed edited text, images or exported diagram content.' }
+    if ((Get-FileHash $sample).Hash -ne $imageHash) { throw 'Missing plugin changed the image.' }
+    Expand-Archive -LiteralPath $zip -DestinationPath $runPlugins
+    $installer=Join-Path $runPlugins "$module/InstallDrawio.exe"
+    $assets=Join-Path $runPlugins "$module/v33.0.9"
+    if ((Test-Path $assets) -or !(Test-Path $installer)) { throw 'Invalid standalone module ZIP.' }
+    $badArchive=Join-Path $temp 'invalid.tar.gz'
+    [IO.File]::WriteAllText($badArchive,'not the pinned version')
+    & $installer $run --accept-upstream-terms $badArchive
+    if ($LASTEXITCODE -ne 1 -or (Test-Path $assets) -or @(Get-ChildItem (Split-Path $assets) -Filter '.install-*' -Force).Count) { throw 'Unexpected result on archive hash mismatch.' }
+    & $installer $run
+    if ($LASTEXITCODE -ne 2 -or (Test-Path $assets)) { throw 'Installation requires explicit consent.' }
     & $test -ExePath $exe -StartupArguments @($doc) -DrawioMode 'missing' -DrawioEvidence $evidence
     if ((Get-FileHash $sample).Hash -ne $imageHash) { throw 'Missing assets changed the original diagram.' }
     & $installer $run --accept-upstream-terms
