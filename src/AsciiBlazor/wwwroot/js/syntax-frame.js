@@ -1,8 +1,16 @@
 // Runs inside the opaque preview frame. Only parser-issued source anchors become editable.
-export function syntaxFrame({headerLine, empty, tailTableContext, insertions: catalog}, tableGrid, tableSignature, replaceAppearance) {
+export function syntaxFrame({headerLine, empty, tailTableContext, insertions: catalog}, tableGrid, tableSignature, replaceAppearance, recoveringHistory = false) {
+    // Ordinary frames can accept edits before the host handshake. Only a frame
+    // awaiting authoritative history is unavailable until that data is applied.
+    if(recoveringHistory){document.body.inert=true;document.body.setAttribute("aria-busy","true");}
+    function finishInitialRecovery(){
+        if(!recoveringHistory)return;
+        recoveringHistory=false;document.body.inert=false;document.body.removeAttribute("aria-busy");
+    }
     const groups = [], undo = [], redo = [], listRegions = [];
-    let localBranchChanged = false;
-    let port, active, helper, lastCaret, listRequestFocus, composing = false, pointerTransfer = false, listPending = false, nextId = 0, revision = 0;
+    let localBranchChanged = false, traceHistory = false;
+    const focusTrace=()=>({time:performance.timeOrigin+performance.now(),activeTag:document.activeElement?.tagName,hasFocus:document.hasFocus(),inert:document.body.inert,textarea:!!document.querySelector("textarea"),editorFocused:document.activeElement?.tagName==="TEXTAREA"});
+    let port, active, helper, lastCaret, pendingHistoryFocus, listRequestFocus, composing = false, pointerTransfer = false, listPending = false, nextId = 0, revision = 0;
     const pending = new Map();
     let deferredLayout, quoteRefreshQueued = false;
     let diagramRevision=0, diagramTimer, diagramSignature;
@@ -873,7 +881,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
     function history(reverse) {
         const from=reverse?redo:undo,to=reverse?undo:redo,step=from.pop();
         if (!step){
-            if(port&&!listPending){listPending=true;document.body.inert=true;port.postMessage({type:'list-history',reverse,redo:reverse?null:exportSteps(redo),branchChanged:localBranchChanged,viewportY:window.scrollY});}
+            if(port&&!listPending){const before=traceHistory?focusTrace():null;listPending=true;document.body.inert=true;port.postMessage({type:'list-history',reverse,redo:reverse?null:exportSteps(redo),branchChanged:localBranchChanged,viewportY:window.scrollY,...(traceHistory?{diagnostic:{before,after:focusTrace()}}:{})});}
             return;
         }
         if(active){const b=active.block;active=null;off();paint(b);}
@@ -1574,7 +1582,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
     window.addEventListener('blur',()=>{pointerTransfer=false;if (!composing && active) finish();});
     window.addEventListener('message',function connect(e){
         if(e.source!==parent||e.data?.type!=='ascii-visual-connect'||!e.ports[0])return;
-        window.removeEventListener('message',connect);port=e.ports[0];
+        window.removeEventListener('message',connect);port=e.ports[0];traceHistory=e.data.traceHistory===true;
         for(const site of e.data.listEntries||[]){
             const b=groups.find(g=>g.line===site.line&&g.part===site.part)?.blocks[0];
             if(b)b.el.dataset.entryPart=String(site.part);
@@ -1605,6 +1613,9 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
             }
             if(data?.type==='metadata-scroll'){window.scrollTo(0,data.scroll);return;}
             if(data?.type==='insert-element'){insertAtCaret(data.kind);return;}
+            if(data?.type==='history-focus-activate'){
+                pendingHistoryFocus?.(data.keepFocus);return;
+            }
             if(data?.type==='focus-list-item'){
                 const restoreViewport=()=>{
                     // A replacement document starts at the top. Reveal the final editor
@@ -1613,38 +1624,62 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
                     window.scrollTo({top:data.focus.viewportY,behavior:'instant'});
                     active.input.scrollIntoView({block:'nearest',inline:'nearest',behavior:'instant'});
                 };
+                const diagnosticBefore=traceHistory?focusTrace():null;
                 if(data.redo)restoreSteps(redo,data.redo);
+                let restoreEditor;
                 if(data.beforeFrame){
                     const prior=data.beforeFrame;
                     restoreSteps(undo,prior.undo);
                     for(const {group,state} of prior.current)rebuild(groups[group],Object.assign(state.map(s=>s.raw),{states:state}));
                     layoutLists();
-                    const b=groups[prior.focus.group]?.blocks[prior.focus.index];
-                    if(b){
+                    restoreEditor=()=>{
+                        const b=groups[prior.focus.group]?.blocks[prior.focus.index];
+                        if(b){b.el.scrollIntoView({block:'nearest'});edit(b,prior.focus.offset);restoreViewport();}
+                    };
+                    dirty();
+                } else {
+                    restoreEditor=()=>{
+                        const f=data.focus;
+                        const g=groups.find(g=>g.line===f.line&&(f.rawOffset||f.displayOnly?g.part===f.part:g.listPrefix||g.kind==='paragraph'&&g.original==='{empty}'));
+                        const b=g?.blocks[0];if(!b){
+                            if(f.displayOnly){const owner=document.querySelector('[data-metadata-line="'+f.line+'"]');(owner?.closest('[data-live-id]')??owner)?.focus({preventScroll:true});}
+                            return;
+                        }
                         b.el.scrollIntoView({block:'nearest'});
-                        edit(b,prior.focus.offset);restoreViewport();
-                    }
-                    dirty();return;
+                        if(f.displayOnly){b.el.focus({preventScroll:true});return;}
+                        if(f.cellRow!=null&&f.cellColumn!=null){
+                            const cell=localTable(b)?.rows[f.cellRow]?.cells[f.cellColumn];
+                            if(cell&&editInsertedCell(b,cell,f.offset))return;
+                        }
+                        const prefix=g.listPrefix?.length??0;
+                        edit(b,f.rawOffset?f.offset:prefix+f.offset);
+                        if(active?.block===b){
+                            if(f.selectAll)active.input.setSelectionRange(prefix,active.input.value.length);
+                            else if(f.end!=null&&!active.input.readOnly)active.input.setSelectionRange(f.offset,f.end);
+                            restoreViewport();
+                        }
+                    };
                 }
-                const f=data.focus;
-                const g=groups.find(g=>g.line===f.line&&(f.rawOffset||f.displayOnly?g.part===f.part:g.listPrefix||g.kind==='paragraph'&&g.original==='{empty}'));
-                const b=g?.blocks[0];if(!b){
-                    if(f.displayOnly){const owner=document.querySelector('[data-metadata-line="'+f.line+'"]');(owner?.closest('[data-live-id]')??owner)?.focus({preventScroll:true});}
-                    return;
-                }
-                b.el.scrollIntoView({block:'nearest'});
-                if(f.displayOnly){b.el.focus({preventScroll:true});return;}
-                if(f.cellRow!=null&&f.cellColumn!=null){
-                    const cell=localTable(b)?.rows[f.cellRow]?.cells[f.cellColumn];
-                    if(cell&&editInsertedCell(b,cell,f.offset))return;
-                }
-                const prefix=g.listPrefix?.length??0;
-                edit(b,f.rawOffset?f.offset:prefix+f.offset);
-                if(active?.block===b){
-                    if(f.selectAll)active.input.setSelectionRange(prefix,active.input.value.length);
-                    else if(f.end!=null&&!active.input.readOnly)active.input.setSelectionRange(f.offset,f.end);
-                    restoreViewport();
-                }
+                finishInitialRecovery();
+                const restored=canFocus=>{
+                    try{if(canFocus)restoreEditor();}
+                    finally{if(traceHistory)port.postMessage({type:'history-focus-trace',state:{guardFocus:data.guardFocus,keepFocus:canFocus,canFocus,before:diagnosticBefore,after:focusTrace()}});}
+                };
+                if(!data.guardFocus){restored(true);return;}
+                // The frame is now ready. Parent grants the current keyboard lease;
+                // WebView2 may deliver native child focus after the parent call returns.
+                const abort=new AbortController(), options={capture:true,signal:abort.signal};
+                let granted=false;
+                const complete=canFocus=>{
+                    abort.abort();pendingHistoryFocus=null;
+                    try{restored(canFocus);}finally{port.postMessage({type:'history-focus-complete'});}
+                };
+                const tryFocus=()=>{if(granted&&document.hasFocus())complete(true);};
+                pendingHistoryFocus=keepFocus=>{if(!keepFocus){complete(false);return;}granted=true;tryFocus();};
+                window.addEventListener('focus',tryFocus,options);
+                window.addEventListener('pointerdown',()=>complete(false),options);
+                window.addEventListener('keydown',()=>complete(false),options);
+                port.postMessage({type:'history-focus-ready',state:traceHistory?focusTrace():null});
                 return;
             }
             if(data?.type==='table-selection'){
@@ -1709,6 +1744,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
                 return;
             }
             if(data==='resume'){
+                if(recoveringHistory)return;
                 const focus=listRequestFocus;listRequestFocus=null;listPending=false;document.body.inert=false;
                 if(focus?.b.el.isConnected){
                     if(focus.temporary!==undefined){
@@ -1722,6 +1758,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
                 }
                 return;
             }
+            pendingHistoryFocus?.(false);
             const value=changes();document.body.inert=true;ports[0]?.postMessage(value);
         };
         dirty();
