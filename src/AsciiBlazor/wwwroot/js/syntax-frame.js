@@ -1060,6 +1060,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
         // Undo/Redo may return to a source row after its owner lost focus.
         const panel=b.el.closest('[data-source-panel]');
         if(panel){selectSourceOwner(panel);panel.open=true;}
+        const tableSource=!!localTable(b)||b.group.tableRange||!!b.tableExpected;
         const input=document.createElement('textarea');input.rows=1;input.spellcheck=false;
         input.className='live-input';
         const prior=b.el.firstElementChild;
@@ -1085,7 +1086,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
             const choose=e=>{if(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home','End'].includes(e.key)||((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='a'))unlock();};
             input.addEventListener('pointerdown',unlock);input.addEventListener('keydown',choose,true);offset=0;
         }
-        active={block:b,input,quoteView,initial:b.raw,initialState:b.group.tableRange||b.tableExpected||b.lineMap?blockState(b):null};
+        active={block:b,input,quoteView,initial:b.raw,initialState:tableSource||b.lineMap?blockState(b):null};
         let compositionStart;
         input.addEventListener('compositionstart',()=>{composing=true;requestColor(b);compositionStart=snapshot(b.group);});
         input.addEventListener('compositionend',()=>{
@@ -1108,8 +1109,27 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
             if(e.key==='Escape'){
                 e.preventDefault();
                 if(helper){off();input.focus();return;}
-                // Table raw editing has its own invalid-draft recovery contract.
-                if(b.group.tableRange||b.tableExpected)setText(active.initial,0);
+                if(tableSource && input.value!==active.initial){
+                    const {initial,initialState}=active;
+                    if(initialState.invalidTable===initial){
+                        // Esc in the recovery editor returns to the original rejected cell draft.
+                        setText(initial,0);
+                    }else{
+                        if(!port)return;
+                        const draft=input.value,query=new MessageChannel();
+                        query.port1.onmessage=({data:valid})=>{
+                            query.port1.close();
+                            if(active?.input!==input||input.value!==draft)return;
+                            if(typeof valid!=='boolean'){
+                                if(!b.el.querySelector('[role=status]')){const status=document.createElement('small');status.setAttribute('role','status');status.textContent='表の原文を確認できませんでした。Esc で再試行できます。';b.el.append(status);}
+                                return;
+                            }
+                            if(!valid)setText(initial,0);
+                            finish();b.el.focus();
+                        };
+                        port.postMessage({type:'validate-table-source',raw:draft,context:b.group.tableContext??null},[query.port2]);return;
+                    }
+                }
                 finish();b.el.focus();return;
             }
             if(input.readOnly)return;

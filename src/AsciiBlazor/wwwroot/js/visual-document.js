@@ -648,6 +648,12 @@ export function mountVisual(frame, html, dotnet, generation, figures = false, li
                 if(keyboardHandoffs.get(frame)===pendingFocus.handoff)cancelKeyboardHandoff();
                 pendingFocus=null;return;
             }
+            if (e.data?.type === 'validate-table-source' && e.ports[0]) {
+                const reply=e.ports[0];
+                dotnet.invokeMethodAsync('ValidateTableSource',generation,e.data.raw,e.data.context)
+                    .then(valid=>reply.postMessage(valid)).catch(()=>reply.postMessage(null)).finally(()=>reply.close());
+                return;
+            }
             if (e.data?.type === 'edit-figure' && e.ports[0]) {
                 const reply=e.ports[0];
                 if (!figures) { reply.postMessage(null);reply.close();return; }

@@ -87,6 +87,16 @@ public partial class FilePreview : IAsyncDisposable
         catch (Exception ex) when (ex is not (OutOfMemoryException or AccessViolationException)) { return null; }
     }
 
+    /// <summary>表の原文編集を閉じる前に、保存時と同じ基準で一つの表として読み戻せるかを確かめます。</summary>
+    [JSInvokable]
+    public async Task<bool> ValidateTableSource(int session, string raw, Dictionary<string, string>? context)
+    {
+        if (session != visualSession || !syntaxMode || visual is null) return false;
+        await using var module = await JS.InvokeAsync<IJSObjectReference>("import", "./js/file-preview.js");
+        return await module.InvokeAsync<bool>("verifyTableRanges",
+            new TableVerification(null, [], [new TableFragment(raw, context)]));
+    }
+
     /// <summary>一つの表で、原文と表示セルの境界が一致する場合だけ挿入候補を返します。</summary>
     [JSInvokable]
     public object? InsertFormattedTable(int session, string raw, int[][][] spans, string axis, int at, int head) =>

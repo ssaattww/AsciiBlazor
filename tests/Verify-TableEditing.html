@@ -7,7 +7,9 @@ async function until(fn,msg){for(let i=0;i<200;i++){const v=fn();if(v)return v;a
 async function fixture(source,invoke=async()=>null){
     const p=await prepareDocument(source,true,true),v=p.editable(true),f=document.createElement('iframe');
     f.sandbox.add('allow-scripts','allow-same-origin');f.setAttribute('allow','focus-without-user-activation *');f.style='width:850px;height:480px';document.body.append(f);
-    const ctl=mountVisual(f,v.html,{invokeMethodAsync:invoke},1),d=f.contentDocument;
+    const ctl=mountVisual(f,v.html,{invokeMethodAsync:(method,...args)=>method==='ValidateTableSource'
+        ?verifyTableRanges({candidate:null,placements:[],ranges:[{raw:args[1],context:args[2]}]})
+        :invoke(method,...args)},1),d=f.contentDocument;
     async function read(){const edits=await ctl.read();ctl.resume();await until(()=>!f.contentDocument.body.inert,'editor locked');return edits}
     await read();
     return {d:f.contentDocument,f,v,source,read,close(){ctl.close();f.remove()}};
