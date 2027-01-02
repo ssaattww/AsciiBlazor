@@ -1183,10 +1183,11 @@ try {
     }
     Send-OwnedMenuKey '+{F10}'
     $null=Wait-Until -Description 'Razor table row count is focused' -Condition {
-        $field=Find-RevealedName '行数' ([System.Windows.Automation.ControlType]::Spinner)
+        $field=Find-VisibleName '行数' ([System.Windows.Automation.ControlType]::Spinner)
         $field -and $field.Current.HasKeyboardFocus
     }
-    $image=Capture-GridPreview (Find-VisibleName '文書のプレビュー').Current.BoundingRectangle 'table-layout-windows'
+    $area=([System.Windows.Automation.AutomationElement]::FromHandle($AppHandle)).Current.BoundingRectangle
+    $image=Capture-GridPreview $area 'table-layout-windows'
     $image.Dispose()
     Send-OwnedMenuKey '^a3'
     $apply=Wait-Until -Description 'Apply template size' -Condition {Get-PickerItem '表に反映'}
