@@ -65,7 +65,10 @@ export async function verifyInsertions({page,frame,action,pick,evidence,temp,mea
     await cell.click({position:{x:10,y:10}});
     const raw=frame().getByRole("textbox",{name:"要素の AsciiDoc 構文",exact:true});
     await raw.waitFor();assert.equal(await raw.inputValue(),table.replaceAll("\r\n","\n"));
-    await page.screenshot({path:join(evidence,"inserted-table-source.png")});await raw.press("Escape");
+    await page.screenshot({path:join(evidence,"inserted-table-source.png")});
+    const insertedRaw=await raw.inputValue();
+    await raw.fill(insertedRaw.replace("セル1・1","追加直後"));await raw.press("Escape");
+    await frame().getByRole("cell",{name:"追加直後",exact:true}).waitFor();
     await cell.hover();
     const pencil=cell.getByRole("button",{name:"2 行 3 列の値を編集",exact:true});
     await pencil.click();
@@ -81,10 +84,11 @@ export async function verifyInsertions({page,frame,action,pick,evidence,temp,mea
     await nextValue.waitFor();assert.equal(await nextValue.inputValue(),"セル2・2");
     await frame().getByRole("cell",{name:"右セル",exact:true}).waitFor();
     await nextValue.fill("中央セル");await nextValue.press("Enter");
+    await frame().getByRole("cell",{name:"中央セル",exact:true}).waitFor();
     await page.screenshot({path:join(evidence,"inserted-table.png")});
     const [saved]=await Promise.all([page.waitForEvent("download"),action("ファイル","編集した文書のコピーをダウンロード")]);
     const copy=join(temp,"inserted-copy.adoc");await saved.saveAs(copy);
-    const expected=source.replace("LeftRight","Left\r\n\r\n"+table.replace("セル2・2 |セル2・3","中央セル |右セル")+"\r\n\r\nRight");
+    const expected=source.replace("LeftRight","Left\r\n\r\n"+table.replace("セル1・1","追加直後").replace("セル2・2 |セル2・3","中央セル |右セル")+"\r\n\r\nRight");
     assert.deepEqual(await readFile(copy),Buffer.from(expected));
     assert.deepEqual(await readFile(file),Buffer.from(source));
     await page.getByRole("button",{name:"コピーを取得できたことを確認",exact:true}).click();
@@ -93,6 +97,21 @@ export async function verifyInsertions({page,frame,action,pick,evidence,temp,mea
     await frame().getByText("中央セル",{exact:true}).waitFor();
     await frame().getByText("右セル",{exact:true}).waitFor();
     await page.screenshot({path:join(evidence,"insertion-reopened.png")});
+    // Reopened parser-owned table: Escape keeps valid raw and restores its
+    // last valid source if the closing delimiter is removed.
+    const reopened=frame().getByRole("cell",{name:"追加直後",exact:true});
+    await reopened.click({position:{x:8,y:8}});await raw.waitFor();
+    const before=await raw.inputValue(),after=before.replace("追加直後","再開後");
+    await raw.fill(after);await raw.press("Escape");
+    const changed=frame().getByRole("cell",{name:"再開後",exact:true});await changed.waitFor();
+    await changed.click({position:{x:8,y:8}});await raw.waitFor();assert.equal(await raw.inputValue(),after);
+    await raw.fill(after.slice(0,-4));await raw.press("Escape");await changed.waitFor();
+    const [again]=await Promise.all([page.waitForEvent("download"),action("ファイル","編集した文書のコピーをダウンロード")]);
+    const finalCopy=join(temp,"raw-table-copy.adoc");await again.saveAs(finalCopy);
+    assert.deepEqual(await readFile(finalCopy),Buffer.from(expected.replace("追加直後","再開後")));
+    await page.getByRole("button",{name:"コピーを取得できたことを確認",exact:true}).click();
+    await action("ファイル","文書を閉じる");await pick("文書を開く",finalCopy);
+    await changed.waitFor();await frame().getByText("Neighbor",{exact:true}).waitFor();
     await action("ファイル","文書を閉じる");
     if(measure)console.log("INSERTION_TIMES "+JSON.stringify(times));
     console.log("PASS: actual editor insertion menus, caret, heading undo/redo, 2x3 table, exact-byte copy and reopen.");
