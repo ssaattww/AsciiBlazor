@@ -42,6 +42,7 @@ internal static class PluginManagementChecks
             finally { Directory.Delete(manifest); File.Move(manifest+".saved",manifest); }
             // Two separate manager instances disable different rows in the same manifest.
             var second = new DesktopPluginManagement(folder.FullName);
+            ManifestReplacementProbe.Run(folder.FullName);
             for (int i=0; i<20; i++)
             {
                 await File.WriteAllLinesAsync(manifest, ["OtherPlugin",id,"Keep"]);
@@ -51,6 +52,11 @@ internal static class PluginManagementChecks
                     start.Wait();
                     try { instance.SetEnabled(name,false); return true; }
                     catch (InvalidDataException ex) when (ex.InnerException is IOException && ex.Message.Contains("ロック")) { return false; }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        Console.WriteLine($"FAIL: concurrent disable {i + 1}/20 ({name}), {ex.GetType().Name} HResult=0x{ex.HResult:X8}.");
+                        throw;
+                    }
                 });
                 var firstWrite=Disable(manager,id); var secondWrite=Disable(second,"OtherPlugin"); start.Set();
                 var results=await Task.WhenAll(firstWrite,secondWrite);
