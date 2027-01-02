@@ -19,7 +19,13 @@ try{
     const stroke=(key,args={})=>active().dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true,...args}));
     const field=()=>frame.contentDocument.querySelector('[data-live-line="1"] textarea');
     function append(text){
-        const input=active();input.setRangeText(text,input.value.length,input.value.length,'end');
+        const input=active();
+        if(input?.tagName!=='TEXTAREA') throw Error('履歴テストの入力先: '+JSON.stringify({
+            key:text,outer:document.activeElement?.tagName,inner:input?.tagName,
+            line:input?.closest('[data-live-line]')?.dataset.liveLine,inert:frame.contentDocument.body.inert,
+            editors:[...frame.contentDocument.querySelectorAll('[data-live-line] textarea')].map(el=>el.closest('[data-live-line]').dataset.liveLine)
+        }));
+        input.setRangeText(text,input.value.length,input.value.length,'end');
         input.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText',data:text}));
     }
     async function verifySource(expected){
@@ -164,5 +170,5 @@ try{
     stroke('y',{ctrlKey:true});await verifySource('* A1\n* B');
     append('X');await verifySource('* A1X\n* B');
     document.querySelector('output').textContent='PASS';
-}catch(e){document.querySelector('output').textContent='FAIL: '+e.message;}
+}catch(e){document.querySelector('output').textContent='FAIL: '+(e.stack||e.message);}
 </script></body></html>
