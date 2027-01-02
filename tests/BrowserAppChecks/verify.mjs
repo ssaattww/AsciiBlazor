@@ -5,7 +5,7 @@ import { verifyQuoteColor, verifyQuoteLimit } from "./quote-color.mjs";
 import { verifyInsertions, verifyDelayedInsertions } from "./insertions.mjs";
 import { verifyQuoteRanges } from "./quote-ranges.mjs";
 import { verifyDrawioShare } from "./drawio-share.mjs";
-import { verifyAdmonitions, verifyDocinfo } from "./appearance.mjs";
+import { assertCatalogAppearance, verifyAdmonitions, verifyDocinfo } from "./appearance.mjs";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { readFile, writeFile, mkdir, mkdtemp, cp, rm } from "node:fs/promises";
@@ -91,6 +91,7 @@ try {
     await frame().locator("img[alt='四角い観測窓']").first().waitFor();
     assert(await frame().locator("img[alt='四角い観測窓']").first().evaluate(img=>img.complete && img.naturalWidth>0));
     await frame().getByText(/public record Reading/).first().waitFor();
+    await assertCatalogAppearance(frame());
     const visibleSize = await page.locator("iframe").boundingBox();
     assert(visibleSize.width > 850 && visibleSize.height > 750, "document should fill available viewport");
     await page.screenshot({path:join(evidence,"catalog.png")});
@@ -107,6 +108,14 @@ try {
     }
 
     await verifyAdmonitions({page, frame, action, evidence, browser});
+    // Re-select the copied folder so the browser reads the newly saved sidecar.
+    const sheet = join(selected,"docinfo.html");
+    await writeFile(sheet,(await readFile(sheet,"utf8")).replace("#245466","#8b4513"));
+    await pick("フォルダを開く",selected);
+    await page.getByRole("button",{name:"element-catalog.adoc",exact:true}).click();
+    await action("表示","文書のプレビュー");
+    await assertCatalogAppearance(frame(),"rgb(139, 69, 19)");
+    await page.screenshot({path:join(evidence,"catalog-docinfo-custom.png")});
     await verifyQuoteRanges({page,frame,action,pick,evidence,temp});
     await verifyQuoteColor({page,frame,action,pick,evidence,temp});
     await verifyInsertions({page,frame,action,pick,evidence,temp});

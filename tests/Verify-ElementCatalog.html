@@ -12,8 +12,9 @@ try{
     const dir='../samples/element-catalog/';
     const read=async file=>{const response=await fetch(dir+file);if(!response.ok&&response.status!==0)throw Error(file);return response.text()};
     const source=await read('element-catalog.adoc');
-    const catalogItems=await listStructureSlots(source),continued=catalogItems.find(i=>i.line===77);
-    if(!continued||continued.listParentLine!==null||continued.listOwnerLine!==75)throw Error('説明リスト内の継続付き項目の所有範囲');
+    const sourceLines=source.split(/\r\n|\r|\n/), catalogItems=await listStructureSlots(source);
+    const continued=catalogItems.find(i=>sourceLines[i.line]==='* 継続付き項目');
+    if(!continued||continued.listParentLine!==null||sourceLines[continued.listOwnerLine]!=='どこで測りますか？:: 同じ場所です。')throw Error('説明リスト内の継続付き項目の所有範囲');
     const managed=await (await fetch('../artifacts/verification/source-regions.json')).json();
     if(managed[0].source!==source||managed.some(c=>JSON.stringify(physicalUnits(c.source.split(/\r\n|\r|\n/)))!==JSON.stringify(c.units)))
         throw Error('C#の原文区間が従来の編集範囲と異なる');
@@ -32,7 +33,7 @@ try{
        preview.body.textContent.includes('引用範囲の外です。')||
        preview.body.textContent.includes(':mode!:')||!preview.body.textContent.includes('条件が真のときの段落です。')||preview.body.textContent.includes('条件が偽のときにだけ見える段落です。')||
        preview.querySelectorAll('table').length<5)throw Error('要素・ローカル素材の再現');
-    const lines=source.split(/\r\n|\r|\n/), coverage=new Set();
+    const lines=sourceLines, coverage=new Set();
     for(const s of doc.editable(true).slots){
         if(s.kind==='range'&&lines.slice(s.line,s.line+s.count).join('\n')!==s.original)throw Error('原文範囲 '+s.line);
         for(let i=0;i<(s.count||1);i++)coverage.add(s.line+i);
@@ -56,12 +57,12 @@ try{
     }
     await readEdits();
     const d=frame.contentDocument, key=(target,key,params={})=>target.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true,...params}));
-    for(const [line,parts] of [[57,1],[58,1],[59,1],[60,1],[62,1],[65,1],[67,1],[68,1],[70,2],[71,2],[72,2],[75,2],[76,2],[78,1],[80,1]]){
+    for(const [line,parts] of [[58,1],[59,1],[60,1],[61,1],[63,1],[66,1],[68,1],[69,1],[71,2],[72,2],[73,2],[76,2],[77,2],[79,1],[81,1]]){
         const actual=again.slots.filter(s=>s.line===line-1);
         if(actual.length!==parts||actual.some(s=>s.kind!=='list-text')||d.querySelector('[data-live-line="'+(line-1)+'"]')?.closest('ul,ol,dl')==null)
             throw Error('リスト項目が表示位置から編集できない: '+line+' '+JSON.stringify(actual));
     }
-    for(const [line,labels] of [[274,['方向','東']],[275,['距離','五歩']]]){
+    for(const [line,labels] of [[275,['方向','東']],[276,['距離','五歩']]]){
         const hosts=[...d.querySelectorAll('[data-live-line="'+(line-1)+'"]')];
         if(hosts.length!==2||hosts.some((h,i)=>!h.closest('td')||h.textContent!==labels[i]))throw Error('水平リストの用語・説明が実際の表にない: '+line);
         for(const [i,host] of hosts.entries()){
@@ -73,11 +74,11 @@ try{
     }
     // The catalog itself must expose the rendered paragraph, not just some editable
     // source strip covering its line numbers.
-    for(const line of [17,20,39,44]){
+    for(const line of [18,21,40,45]){
         const host=d.querySelector('[data-live-line="'+(line-1)+'"]');
         if(!host?.querySelector('p')||host.textContent.startsWith('原文'))throw Error('複数行段落の表示から編集できない: '+line);
     }
-    for(const [line,selector] of [[35,'h3'],[112,'td'],[114,'td'],[116,'td'],[118,'td'],[120,'td'],[157,'pre'],[224,'p'],[279,'blockquote']]){
+    for(const [line,selector] of [[36,'h3'],[113,'td'],[115,'td'],[117,'td'],[119,'td'],[121,'td'],[158,'pre'],[225,'p'],[280,'blockquote']]){
         const host=d.querySelector('[data-live-line="'+(line-1)+'"]');
         const rendered=host?.closest(selector)||host?.querySelector(selector);
         if(!rendered||host.textContent.startsWith('原文'))throw Error('表示本文に編集箇所がない: '+line);
@@ -97,16 +98,16 @@ try{
             if((await readEdits()).length)throw Error('ブロック本文の取消で原文が戻らない: '+line);
         }else key(input,'Escape');
     }
-    for(const line of [12,173,178,190,194,209,217,234,267,269]){
+    for(const line of [13,174,179,191,195,210,218,235,268,270]){
         const host=d.querySelector('[data-live-line="'+(line-1)+'"]');
         if(!host||!host.firstElementChild||host.textContent.startsWith('原文'))throw Error('生成元または本文が表示と別: '+line);
-        if(line===178&&(!host.querySelector('code')||!host.textContent.includes(snippet)))throw Error('引用元を開く前の表示に取得コードがない');
+        if(line===179&&(!host.querySelector('code')||!host.textContent.includes(snippet)))throw Error('引用元を開く前の表示に取得コードがない');
         host.firstElementChild.click();
         const input=host.querySelector('textarea'), slot=again.slots.find(s=>s.line===line-1);
         if(input?.value!==slot.prefix+slot.original||input.readOnly)throw Error('表示と編集範囲の対応ずれ: '+line);
         key(input,'Escape');
     }
-    const paragraph=d.querySelector('[data-live-line="38"]');
+    const paragraph=d.querySelector('[data-live-line="39"]');
     const marked=[...paragraph.querySelectorAll('mark')].find(n=>n.textContent==='一箇所だけ');
     if(!marked)throw Error('カタログの目印がない');
     marked.scrollIntoView({block:'center'});
@@ -127,8 +128,8 @@ try{
     if(boldInput?.value!=='*太字*'||boldInput.selectionStart!==2||
         ![...paragraph.querySelectorAll('mark')].some(el=>el.textContent==='一追箇所だけ'))throw Error('別の書式へ移動すると変更した目印が生の構文に戻る');
     const markEdits=await readEdits();
-    const expectedMark=lines.slice(38,41).join('\n').replace('#一箇所だけ#','#一追箇所だけ#');
-    if(markEdits.length!==1||markEdits[0].line!==38||markEdits[0].text!==expectedMark)
+    const expectedMark=lines.slice(39,42).join('\n').replace('#一箇所だけ#','#一追箇所だけ#');
+    if(markEdits.length!==1||markEdits[0].line!==39||markEdits[0].text!==expectedMark)
         throw Error('別の装飾や段落が変更された: '+JSON.stringify(markEdits));
     key(d.activeElement,'z',{ctrlKey:true});
     if((await readEdits()).length)throw Error('目印の編集を取り消せない');
@@ -141,14 +142,14 @@ try{
     // reuse of the original mark node. The next editor must survive that response.
     {
         d.querySelector('[data-live-line="0"]').focus();await Promise.resolve();
-        const p=d.querySelector('[data-live-line="38"]'), oldMark=[...p.querySelectorAll('mark')].find(n=>n.textContent==='一箇所だけ');
+        const p=d.querySelector('[data-live-line="39"]'), oldMark=[...p.querySelectorAll('mark')].find(n=>n.textContent==='一箇所だけ');
         oldMark.click();
         const input=p.querySelector('textarea');input.value='_一箇所だけ_';input.dispatchEvent(new InputEvent('input',{bubbles:true}));
         const next=p.querySelector('strong');next.click();
         for(let i=0;i<200&&!Array.from(p.querySelectorAll('em')).some(e=>e.textContent==='一箇所だけ');i++)await new Promise(r=>setTimeout(r,10));
         if(!Array.from(p.querySelectorAll('em')).some(e=>e.textContent==='一箇所だけ')||p.querySelector('textarea')?.value!=='*太字*')
             throw Error('書式を変更したときの正規再描画または次の入力が失われた');
-        const values=await readEdits();if(values.length!==1||values[0].text!==lines.slice(38,41).join('\n').replace('#一箇所だけ#','_一箇所だけ_'))throw Error('書式変更の原文が異なる');
+        const values=await readEdits();if(values.length!==1||values[0].text!==lines.slice(39,42).join('\n').replace('#一箇所だけ#','_一箇所だけ_'))throw Error('書式変更の原文が異なる');
         key(d.activeElement,'z',{ctrlKey:true});if((await readEdits()).length)throw Error('書式変更のUndo');
     }
     // Undo returns the caret to the block. Move to another block to view it again.
@@ -156,7 +157,7 @@ try{
     for(const [selector,label,raw] of [['strong','太字','*太字*'],['em','斜体','_斜体_'],['code','等幅','`等幅`'],
         ['.underline','下線','[.underline]#下線#'],['.line-through','取消線','[.line-through]#取消線#'],
         ['sub','2','~2~'],['sup','2','^2^'],['strong','b','**b**'],['em','b','__b__'],['code','b','``b``']]){
-        const host=d.querySelector('[data-live-line="38"]');
+        const host=d.querySelector('[data-live-line="39"]');
         const target=[...host.querySelectorAll(selector)].find(n=>n.textContent===label);
         if(!target)throw Error('インライン表示の要素がない: '+raw);
         target.scrollIntoView({block:'center'});
@@ -165,24 +166,24 @@ try{
         await readEdits();
     }
     // This is the pre-save check the real FilePreview host uses for literal edits.
-    const listEdits=[{line:57,part:1,text:'** レンズを確認する'},{line:69,part:1,text:'室温::'},{line:69,part:2,text:'摂氏で測る'},{line:273,part:1,text:'方角::'},{line:274,part:2,text:'十歩'}];
+    const listEdits=[{line:58,part:1,text:'** レンズを確認する'},{line:70,part:1,text:'室温::'},{line:70,part:2,text:'摂氏で測る'},{line:274,part:1,text:'方角::'},{line:275,part:2,text:'十歩'}];
     const candidate=source.replace('** レンズを拭く','** レンズを確認する').replace('温度:: 摂氏で記録します。','室温:: 摂氏で測る').replace('方向:: 東','方角:: 東').replace('距離:: 五歩','距離:: 十歩');
     if(!await verifyVisual(candidate,listEdits,again.slots))throw Error('保存直前の再解析が入れ子・用語・説明を拒否');
     if(await verifyVisual(candidate.replace('室温:: 摂氏で測る','室温 摂氏で測る'),listEdits,again.slots))throw Error('用語の区切り消失を受理');
     const editSource=new DOMParser().parseFromString(again.html,'text/html');
-    const bodies=[12,17,20,35,39,44,48,112,114,116,118,120,157,173,178,190,194,209,217,224,234,267,269,274,279];
+    const bodies=[13,18,21,36,40,45,49,113,115,117,119,121,158,174,179,191,195,210,218,225,235,268,270,275,280];
     for(const line of bodies){
         const target=editSource.querySelector('[data-edit-line="'+(line-1)+'"]');
         if(!target||target.dataset.sourceOnly==='true'||target.closest('[data-source-drawer]'))throw Error('本文・マクロが表示位置を使っていない: '+line);
     }
     if([...editSource.querySelectorAll('[data-source-only]')].some(el=>!el.closest('details[data-source-drawer]')))throw Error('本文に独立した原文帯が残る');
-    for(const [drawer,expected] of [['element',[14,23,34,43,74,79,105,122,129,134,139,146,147,149,151,164,167,169,175,176,181,222,223,226,231,236,273,277,278,281,286]],['document',[2,4,5,6,7,8,200,201,206,208,210,212,213,214,216,218,220]]]){
+    for(const [drawer,expected] of [['element',[15,24,35,44,75,80,106,123,130,135,140,147,148,150,152,165,168,170,176,177,182,223,224,227,232,237,274,278,279,282,287]],['document',[2,4,5,6,7,8,9,201,202,207,209,211,213,214,215,217,219,221]]]){
         for(const line of expected)if(!editSource.querySelector('details[data-source-drawer="'+drawer+'"] [data-edit-line="'+(line-1)+'"]'))throw Error('属性・非表示原文の入口違い: '+line);
     }
     const documentSource=d.querySelector('details[data-source-drawer="document"]');
-    if(!documentSource||documentSource.open||!documentSource.querySelector('[data-live-line="212"]'))throw Error('偽条件の本文は文書の非表示原文で扱う');
-    const metadata=d.querySelector('[data-live-line="104"]')?.closest('details');
-    if(!metadata||metadata.open||metadata.dataset.sourceDrawer!=='element'||!(metadata.nextElementSibling?.matches('[data-live-line="105"]')||metadata.nextElementSibling?.querySelector('[data-live-line="105"]')))throw Error('図の見出しは画像の位置から操作する');
+    if(!documentSource||documentSource.open||!documentSource.querySelector('[data-live-line="213"]'))throw Error('偽条件の本文は文書の非表示原文で扱う');
+    const metadata=d.querySelector('[data-live-line="105"]')?.closest('details');
+    if(!metadata||metadata.open||metadata.dataset.sourceDrawer!=='element'||!(metadata.nextElementSibling?.matches('[data-live-line="106"]')||metadata.nextElementSibling?.querySelector('[data-live-line="106"]')))throw Error('図の見出しは画像の位置から操作する');
     // Each source-only range remains reachable from its own rendered element.
     const panels=[...d.querySelectorAll('details[data-source-panel]')];
     const leave=d.querySelector('[data-live-line="-1"]');
@@ -203,7 +204,7 @@ try{
     }
     // The Q&A attribute belongs to the question and answer, and the
     // continuation marker belongs only to the nested item and its paragraph.
-    for(const [body,part,line,expected] of [[75,0,74,'[qanda]'],[75,1,74,'[qanda]'],[78,0,79,'+'],[80,0,79,'+']]){
+    for(const [body,part,line,expected] of [[76,0,75,'[qanda]'],[76,1,75,'[qanda]'],[79,0,80,'+'],[81,0,80,'+']]){
         const target=d.querySelectorAll('[data-live-line="'+(body-1)+'"]')[part];
         const raw=d.querySelector('[data-live-line="'+(line-1)+'"]');
         const panel=raw.closest('details');
@@ -214,7 +215,7 @@ try{
         leave.focus();await Promise.resolve();
     }
     // Undo from outside the panel returns to the right physical source line.
-    const codeAttr=d.querySelector('[data-live-line="168"]'),codePanel=codeAttr.closest('details');
+    const codeAttr=d.querySelector('[data-live-line="169"]'),codePanel=codeAttr.closest('details');
     selectOwner(codePanel);codePanel.querySelector('summary').click();codeAttr.focus();key(codeAttr,'Enter');
     const raw=codeAttr.querySelector('textarea');
     if(raw?.value!=='[source,csharp]')throw Error('コードの言語行が見つからない');

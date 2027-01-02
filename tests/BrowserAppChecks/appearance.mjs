@@ -2,6 +2,12 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
+export async function assertCatalogAppearance(doc, color = "rgb(36, 84, 102)") {
+    await doc.locator("header").getByText("観測班 ｜ フィールドノート", {exact:true}).waitFor();
+    await doc.locator("footer").getByText("観測班 ｜ 記録の終わり", {exact:true}).waitFor();
+    assert.equal(await doc.locator("h1").evaluate(el => getComputedStyle(el).color), color);
+}
+
 export async function verifyAdmonitions({page,frame,action,evidence,browser}) {
     const kinds=["note","tip","important","warning","caution"];
     const mask=async(label)=>label.evaluate(el=>getComputedStyle(el,"::before").maskImage);
@@ -30,6 +36,7 @@ export async function verifyAdmonitions({page,frame,action,evidence,browser}) {
     try {
         const tab=await offline.newPage();
         await tab.goto(pathToFileURL(file).href);
+        await assertCatalogAppearance(tab);
         for(const kind of kinds){
             const label=tab.locator("td.admonition-"+kind).first();
             assert(observed.has(await mask(label)));

@@ -1100,9 +1100,21 @@ try {
     Write-Host 'PASS: on-open editing, caret split, heading shortcut, blur, unchanged neighbors, BOM, save, reopen and safe export.'
 
     # Click the actual rendered labels (including nested ones), then save/reopen with the production app.
+    $catalogFolder = (Resolve-Path (Join-Path $PSScriptRoot '../samples/element-catalog')).Path
+    Open-MenuCommand 'ファイル' 'フォルダを開く'
+    Use-FilePicker $catalogFolder -AlreadyRequested -Folder
+    Use-PickerItem 'element-catalog.adoc'
+    Assert-PreviewText @('観測班 ｜ フィールドノート', '観測班 ｜ 記録の終わり') @()
+    $null = Assert-PreviewFillsWindow 'catalog-docinfo' -WithFolderList
+
     $listPath = Join-Path $fixtures.FullName 'list-inline.adoc'
     $sample = [IO.File]::ReadAllLines((Join-Path $PSScriptRoot '../samples/element-catalog/element-catalog.adoc'))
-    $listLines = @($sample[54..79]) + @('', '//', '', '* Same', '** Same', '*** Same', '* Same', '** = Title-like', '** . Bullet-like')
+    $listStart = [Array]::IndexOf($sample,'== リストと継続')
+    $nextSection = [Array]::IndexOf($sample,'== 表と図')
+    if ($listStart -lt 0 -or $nextSection -le $listStart) { throw 'カタログのリスト節を見つけられません' }
+    $last = $nextSection - 1
+    while ($last -gt $listStart -and [string]::IsNullOrWhiteSpace($sample[$last])) { $last-- }
+    $listLines = @($sample[$listStart..$last]) + @('', '//', '', '* Same', '** Same', '*** Same', '* Same', '** = Title-like', '** . Bullet-like')
     function Join-TestList($rows) {
         $buffer = [Text.StringBuilder]::new()
         for ($i=0; $i -lt $rows.Count; $i++) {
