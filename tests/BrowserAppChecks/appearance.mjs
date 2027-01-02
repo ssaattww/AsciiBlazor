@@ -2,6 +2,39 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
+// Measure the text line boxes, not the caption element's specified width.
+export async function verifyTableCaptions({page,frame,evidence}) {
+    const original = page.viewportSize();
+    const captions = frame().locator("caption").filter({hasText:/^Table [12]\. (観測結果|結合セル)$/});
+    const measure = () => captions.evaluateAll(items => items.map(caption => {
+        const text = document.createRange();
+        text.selectNodeContents(caption);
+        return {
+            lines: new Set(Array.from(text.getClientRects(), rect => Math.round(rect.top))).size,
+            width: caption.getBoundingClientRect().width,
+            grid: caption.parentElement.tBodies[0].getBoundingClientRect().width,
+            right: caption.getBoundingClientRect().right,
+            viewport: document.documentElement.clientWidth,
+        };
+    }));
+    await captions.first().waitFor();
+    try {
+        const wide = await measure();
+        assert.deepEqual(wide.map(v=>v.lines),[1,1]);
+        await captions.first().scrollIntoViewIfNeeded();
+        await page.screenshot({path:join(evidence,"table-captions-wide.png")});
+        assert(wide.some(v=>v.width>v.grid+4),"A narrow grid must not expand to its caption width");
+        // Short catalog titles only need to wrap in a very small window.
+        await page.setViewportSize({width:104,height:original.height});
+        const narrow = await measure();
+        assert(narrow.every(v=>v.lines>1 && v.right<=v.viewport+1),JSON.stringify(narrow));
+        await page.screenshot({path:join(evidence,"table-captions-narrow.png")});
+        await page.setViewportSize({width:original.width-200,height:original.height});
+        const resized = await measure();
+        assert.deepEqual(resized.map(v=>[v.lines,v.grid]),wide.map(v=>[v.lines,v.grid]));
+    } finally { await page.setViewportSize(original); }
+}
+
 export async function verifyAdmonitions({page,frame,action,evidence,browser}) {
     const kinds=["note","tip","important","warning","caution"];
     const mask=async(label)=>label.evaluate(el=>getComputedStyle(el,"::before").maskImage);
@@ -30,6 +63,12 @@ export async function verifyAdmonitions({page,frame,action,evidence,browser}) {
     try {
         const tab=await offline.newPage();
         await tab.goto(pathToFileURL(file).href);
+        const exported = tab.locator("caption").filter({hasText:/^Table [12]\. (観測結果|結合セル)$/});
+        assert.deepEqual(await exported.allTextContents(),["Table 1. 観測結果","Table 2. 結合セル"]);
+        assert(await exported.evaluateAll(items=>items.every(caption=>{
+            const text=document.createRange();text.selectNodeContents(caption);
+            return new Set(Array.from(text.getClientRects(),rect=>Math.round(rect.top))).size===1;
+        })));
         for(const kind of kinds){
             const label=tab.locator("td.admonition-"+kind).first();
             assert(observed.has(await mask(label)));
