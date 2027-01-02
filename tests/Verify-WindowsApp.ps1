@@ -1,4 +1,4 @@
-﻿param([Parameter(Mandatory)][string]$ExePath, [switch]$CheckGitHubCredential, [string]$ExportEvidencePath, [switch]$PluginUnavailable, [string[]]$StartupArguments, [string[]]$StartupExpected, [switch]$StartupEdit, [string]$StartupWorkingDirectory, [switch]$StartupFailure, [ValidateSet("missing","save","new","tail","pending-tail","reopen-new","reopen-saved","disabled")][string]$DrawioMode, [string]$DrawioEvidence, [ValidateSet("Structural","MixedTag")][string]$HistoryDiagnosticsCase)
+﻿param([Parameter(Mandatory)][string]$ExePath, [switch]$CheckGitHubCredential, [string]$ExportEvidencePath, [switch]$PluginUnavailable, [string[]]$StartupArguments, [string[]]$StartupExpected, [switch]$StartupEdit, [string]$StartupWorkingDirectory, [switch]$StartupFailure, [ValidateSet("missing","save","new","tail","pending-tail","reopen-new","reopen-saved","disabled","uninstalled")][string]$DrawioMode, [string]$DrawioEvidence, [ValidateSet("Structural","MixedTag")][string]$HistoryDiagnosticsCase)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes

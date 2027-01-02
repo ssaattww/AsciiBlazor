@@ -26,11 +26,19 @@ try {
             Open-ExistingFigure
             $null=Wait-Until -Description 'Local installation guidance' -Condition { Find-VisibleName 'Draw.io の編集資産を導入してください。手順は README の「図を編集する」にあります。' }
         }
-        'disabled' {
+        { $_ -in 'disabled','uninstalled' } {
             $null=Wait-Until -Description 'Diagram visible without DLL' -Condition { Find-VisibleName '温度の作図例' }
             Click-VisibleButton (Wait-Until -Description 'Insert menu' -Condition {Find-VisibleName '挿入'})
             $null=Wait-Until -Description 'Existing image command still visible' -Condition { Find-VisibleName '画像' }
             if (Find-VisibleName '図を作成') { throw 'A disabled plugin still owns the insert command.' }
+            if ($DrawioMode -eq 'uninstalled') {
+                Send-OwnedMenuKey '{ESC}'
+                Open-MenuCommand 'ファイル' 'HTML として保存'
+                $saveHtml=Wait-Until -Description 'HTML export without DLL' -Condition { Find-VisibleName 'この場所に HTML を保存' }
+                Click-VisibleButton $saveHtml -Pointer
+                $null=Wait-Until -Description 'HTML file saved without DLL' -Condition { Test-Path -LiteralPath ([IO.Path]::ChangeExtension($StartupArguments[0],'.html')) }
+                Save-DrawioWindow 'drawio-windows-uninstalled'
+            }
         }
         'save' {
             Open-ExistingFigure
