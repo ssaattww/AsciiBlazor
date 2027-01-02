@@ -116,7 +116,7 @@ else if (visual is not null)
         }
         @if (styleMenu is { } style)
         {
-            <InlineStyleMenu @key="style" Marker="@style.Marker" X="style.X" Y="style.Y" Pick="value => EndStyleMenu(style,value,true)" Cancel="() => EndStyleMenu(style,restore:true)" Depart="() => EndStyleMenu(style)" />
+            <InlineStyleMenu @key="style" Marker="@style.Marker" X="style.X" Y="style.Y" Pick="value => EndStyleMenu(style,value,true)" Cancel="() => EndStyleMenu(style,restore:true)" Depart="() => EndStyleMenu(style)" History="reverse => EndStyleMenu(style,history:reverse)" Save="async () => { await SaveDocumentAsync(); }" />
         }
         @if (imageEdit is { } image)
         {

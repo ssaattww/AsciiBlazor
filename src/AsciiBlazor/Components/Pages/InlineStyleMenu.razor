@@ -18,6 +18,8 @@
     [Parameter] public EventCallback<string?> Pick { get; set; }
     [Parameter] public EventCallback Cancel { get; set; }
     [Parameter] public EventCallback Depart { get; set; }
+    [Parameter] public EventCallback<bool> History { get; set; }
+    [Parameter] public EventCallback Save { get; set; }
     private ElementReference dialog;
     private string Position => $"left:clamp(0px,{X}px,max(0px,100vw - 11rem));top:clamp(0px,{Y}px,max(0px,100dvh - 12rem))";
     protected override async Task OnAfterRenderAsync(bool first)
@@ -26,5 +28,17 @@
         await using var module = await JS.InvokeAsync<IJSObjectReference>("import","./js/file-preview.js");
         await module.InvokeVoidAsync("showInlineEditor",dialog);
     }
-    private Task Key(KeyboardEventArgs key) => key.Key == "Escape" && !key.IsComposing ? Cancel.InvokeAsync() : Task.CompletedTask;
+    private Task Key(KeyboardEventArgs key)
+    {
+        if (key.IsComposing) return Task.CompletedTask;
+        if (key.Key == "Escape") return Cancel.InvokeAsync();
+        if (!(key.CtrlKey || key.MetaKey)) return Task.CompletedTask;
+        return key.Key.ToLowerInvariant() switch
+        {
+            "z" => History.InvokeAsync(key.ShiftKey),
+            "y" => History.InvokeAsync(true),
+            "s" => Save.InvokeAsync(),
+            _ => Task.CompletedTask
+        };
+    }
 }

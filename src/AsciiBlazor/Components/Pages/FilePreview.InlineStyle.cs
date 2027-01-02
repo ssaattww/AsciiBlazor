@@ -10,12 +10,12 @@ public partial class FilePreview
         internal TaskCompletionSource<object?> Answer { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
     private StyleMenu? styleMenu;
-    private void EndStyleMenu(StyleMenu? menu, string? target = null, bool restore = false)
+    private void EndStyleMenu(StyleMenu? menu, string? target = null, bool restore = false, bool? history = null)
     {
         if (menu is null || styleMenu != menu) return;
         styleMenu = null;
         var change = target is null ? null : InlineDecoration.Change(menu.Raw,menu.Marker,menu.Opening,menu.Closing,target);
-        menu.Answer.TrySetResult(new { change, restoreFocus = restore });
+        menu.Answer.TrySetResult(new { change, restoreFocus = restore, history });
     }
 
     /// <summary>原文欄で文字装飾を選び、選択した部分の置換結果を返します。</summary>

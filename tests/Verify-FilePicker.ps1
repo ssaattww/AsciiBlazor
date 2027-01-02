@@ -956,6 +956,51 @@ try {
     Assert-PreviewText @('観測班 ｜ フィールドノート', '観測班 ｜ 記録の終わり') @()
     $null = Assert-PreviewFillsWindow 'catalog-docinfo' -WithFolderList
 
+    # The source is edited in the frame; the decoration choices live in a separate Razor host dialog.
+    $decorPath=Join-Path $fixtures.FullName '文字装飾.adoc'
+    $decorSource="= Styles`r`n`r`nLeft *Original* and *Target* right.`n`nNeighbor`r`n"
+    [IO.File]::WriteAllText($decorPath,$decorSource,$withBom)
+    Use-FilePicker $decorPath
+    function Get-DecorationRaw([string]$Expected) {
+        $field=Find-RevealedName '文字装飾の AsciiDoc 構文' ([System.Windows.Automation.ControlType]::Edit) $true
+        if ($field -and $field.Current.HasKeyboardFocus -and $field.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -ceq $Expected) { return $field }
+    }
+    $target=Wait-Until -Description 'Rendered Target within edited document' -Condition {
+        Find-RevealedName 'Target' ([System.Windows.Automation.ControlType]::Text) $true
+    }
+    Click-VisibleButton $target -Pointer
+    $null=Wait-Until -Description 'Only Target source has focus' -Condition { Get-DecorationRaw '*Target*' }
+    Send-OwnedMenuKey '+{F10}'
+    function Find-StyleChoice {
+        $dialog=Find-VisibleName '文字装飾の選択' ([System.Windows.Automation.ControlType]::Window)
+        if (!$dialog -or $dialog.Current.ClassName -cne 'inline-style-menu') { return }
+        $choice=Find-DialogControl $dialog ([System.Windows.Automation.AutomationElement]::NameProperty) '斜体'
+        if ($choice -and !$choice.Current.IsOffscreen -and $choice.Current.ControlType -eq [System.Windows.Automation.ControlType]::ListItem) { return $choice }
+    }
+    $choice=Wait-Until -Description 'Razor style menu offers italic' -Condition { Find-StyleChoice }
+    if ($ExportEvidencePath) {
+        $area=([System.Windows.Automation.AutomationElement]::FromHandle($AppHandle)).Current.BoundingRectangle
+        (Capture-GridPreview $area 'inline-style-menu-windows').Dispose()
+    }
+    Send-OwnedMenuKey '{ESC}'
+    $field=Wait-Until -Description 'Escape restores unchanged Target and frame focus' -Condition { Get-DecorationRaw '*Target*' }
+    Click-VisibleButton $field -Pointer -RightClick
+    $choice=Wait-Until -Description 'Right click opens same Razor choices' -Condition { Find-StyleChoice }
+    Click-VisibleButton $choice -Pointer
+    $null=Wait-Until -Description 'Chosen decoration applied only to Target' -Condition { Get-DecorationRaw '_Target_' }
+    Send-OwnedMenuKey '^s'
+    $expectedDecor=$decorSource.Replace('*Target*','_Target_')
+    $null=Wait-Until -Description 'Decorated document saved with BOM and mixed newlines' -Condition {
+        [Convert]::ToBase64String([IO.File]::ReadAllBytes($decorPath)) -ceq [Convert]::ToBase64String($withBom.GetPreamble()+$withBom.GetBytes($expectedDecor))
+    }
+    Use-FilePicker $decorPath
+    Assert-PreviewText @('Original','Target','Neighbor') @()
+    $target=Wait-Until -Description 'Saved formatted text repainted for click' -Condition { Find-RevealedName 'Target' ([System.Windows.Automation.ControlType]::Text) $true }
+    Click-VisibleButton $target -Pointer
+    $null=Wait-Until -Description 'Reopened original shows exact italic delimiters' -Condition { Get-DecorationRaw '_Target_' }
+    Send-OwnedMenuKey '{ESC}'
+    Write-Host 'PASS: formatted token, physical Shift+F10/right click, Razor selection and Escape, exact saved file, reopen.'
+
     $listPath = Join-Path $fixtures.FullName 'list-inline.adoc'
     $sample = [IO.File]::ReadAllLines((Join-Path $PSScriptRoot '../samples/element-catalog/element-catalog.adoc'))
     $listStart = [Array]::IndexOf($sample,'== リストと継続')

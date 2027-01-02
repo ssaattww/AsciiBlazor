@@ -360,6 +360,8 @@ export function showInlineEditor(dialog,caret=null,field=true) {
     const input=dialog.querySelector(field?'input,select':'textarea');
     input.focus({preventScroll:true});
     if(field)input.select?.();else input.setSelectionRange(caret,caret);
+    // Keep native select navigation; only cancel browser defaults for handled document commands.
+    if(input.tagName==='SELECT')input.addEventListener('keydown',e=>{if(!e.isComposing&&(e.ctrlKey||e.metaKey)&&['s','y','z'].includes(e.key.toLowerCase()))e.preventDefault();});
     dialog.addEventListener('focusout',e=>{if(dialog.isConnected && !dialog.contains(e.relatedTarget))dialog.close();});
 }
 

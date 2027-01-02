@@ -369,6 +369,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
             if(layoutOwner!==owner)return;
             layoutOwner=null;
             if(active!==owner||!input.isConnected||input.value!==raw)return;
+            if(typeof data?.history==="boolean"){history(data.history);return;}
             if(!data?.restoreFocus){finishUnfocused();return;}
             if(data.change){const {marker,opening,closing,raw:next}=data.change;Object.assign(part,{marker,opening,closing});setText(next,opening.length);}
             input.focus({preventScroll:true});
