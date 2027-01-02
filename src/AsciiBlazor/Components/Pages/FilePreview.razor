@@ -8,46 +8,8 @@
 @inject DocumentCloseGuard CloseGuard
 @inject StartupDocument Startup
 
-<nav class="app-menu" aria-label="メニューバー">
-    <div class="menu-group">
-        <button class="menu-title" type="button" disabled="@(busy || confirmOpen)" aria-expanded="false">ファイル</button>
-        <div class="menu-dropdown">
-            <button type="button" @onclick="OpenAsync" disabled="@busy">文書を開く</button>
-            <button type="button" @onclick="ChooseFolderAsync" disabled="@busy">フォルダを開く</button>
-            @if (OperatingSystem.IsBrowser() && buffer is not null)
-            {
-                <button type="button" @onclick="CloseBrowserDocumentAsync" disabled="@busy">文書を閉じる</button>
-            }
-            <button type="button" @onclick="SaveFromMenuAsync" disabled="@(busy || !Dirty)">@(OperatingSystem.IsBrowser() ? "編集した文書のコピーをダウンロード" : "文書を保存")</button>
-            <button type="button" @onclick="BeginExport" disabled="@(busy || preview is null || editing || visual is not null && !syntaxMode)">@(OperatingSystem.IsBrowser() ? "HTML をダウンロード" : "HTML として保存")</button>
-        </div>
-    </div>
-    <div class="menu-group">
-        <button class="menu-title" type="button" disabled="@(busy || confirmOpen)" aria-expanded="false">表示</button>
-        <div class="menu-dropdown">
-            <button type="button" @onclick="EnterVisualAsync" disabled="@(busy || buffer is null || visual is not null && !syntaxMode)">一行テキスト編集</button>
-            <button type="button" @onclick="EnterSyntaxAsync" disabled="@(busy || buffer is null || visual is not null && syntaxMode)">文書を直接編集</button>
-            <button type="button" @onclick="EnterSource" disabled="@(busy || buffer is null || editing)">ソース表示</button>
-            <button type="button" @onclick="ShowPreviewAsync" disabled="@(busy || (!editing && visual is null))">文書のプレビュー</button>
-        </div>
-    </div>
-    <InsertMenu Elements="InsertableElements" Disabled="@(busy || confirmOpen)" InsertDisabled="@(busy || !syntaxMode || visual is null)"
-                QuoteDisabled="@(busy || buffer is null || editing || visual is not null && !syntaxMode || Dirty)" Insert="InsertElementAsync" Quote="BeginQuoteAsync" />
-    <div class="menu-group">
-        <button class="menu-title" type="button" disabled="@(busy || confirmOpen)" aria-expanded="false">設定</button>
-        <div class="menu-dropdown"><button type="button" disabled="@busy" @onclick="OpenQuoteSettingsAsync">引用元の設定</button>
-            <button type="button" disabled="@busy" @onclick="() => ShowPanel(Panel.Appearance)">文書の表示設定</button></div>
-    </div>
-    <div class="menu-group">
-        <button class="menu-title" type="button" disabled="@(busy || confirmOpen)" aria-expanded="false">ヘルプ</button>
-        <div class="menu-dropdown"><button type="button" disabled="@busy" @onclick="() => ShowPanel(Panel.About)">AsciiBlazor について</button></div>
-    </div>
-    @if (buffer is not null || standaloneImage is not null)
-    {
-        <strong class="document-name" title="@path">@(openedEntry ?? Path.GetFileName(path))@(Dirty ? " *" : "")</strong>
-    }
-</nav>
-<div class="menu-backdrop" aria-hidden="true"></div>
+<MenuBar Groups="MenuGroups" Disabled="@(busy || confirmOpen)" DocumentPath="@path"
+         DocumentName="@(buffer is not null || standaloneImage is not null ? openedEntry ?? Path.GetFileName(path) : null)" Dirty="Dirty" />
 <div class="workspace-body">
 @if (folder is not null)
 {

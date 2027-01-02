@@ -1,7 +1,8 @@
 <!doctype html><html lang="ja"><meta charset="utf-8"><title>履歴復帰とファイルメニュー</title>
-<link rel="stylesheet" href="../src/AsciiBlazor/wwwroot/app.css"><script type="module" src="../src/AsciiBlazor/wwwroot/js/menu-bar.js"></script><output>RUNNING</output><body><script type="module">
+<link rel="stylesheet" href="../src/AsciiBlazor/wwwroot/app.css"><output>RUNNING</output><body><script type="module">
 import {prepareDocument} from './PreviewFixture.js';
 import {mountVisual} from './InsertionFixture.js';
+import {bindMenu} from '../src/AsciiBlazor/wwwroot/js/menu-dom.js';
 const frame=document.createElement('iframe');frame.sandbox.add('allow-scripts','allow-same-origin');frame.allow='focus-without-user-activation *';const owner=document.createElement('article');owner.tabIndex=-1;document.body.append(owner);owner.append(frame);
 const until=async fn=>{for(let n=0;n<100;n++){if(fn())return;await new Promise(r=>setTimeout(r,15));}throw Error('timeout: '+fn);};
 try{
@@ -34,7 +35,11 @@ try{
     const nav=document.createElement('nav'); nav.className='app-menu';
     nav.innerHTML='<div class="menu-group"><button class="menu-title" aria-expanded="false">ファイル</button><div class="menu-dropdown"><button>保存</button></div></div>';
     owner.before(nav);
-    const [file,save]=nav.querySelectorAll('button');let saves=0;save.onclick=()=>saves++;
+    const [file,save]=nav.querySelectorAll('button');let saves=0;
+    // Isolate delayed frame focus here; the Windows/WASM app checks exercise the actual Razor menu.
+    file.onclick=()=>file.setAttribute('aria-expanded',file.getAttribute('aria-expanded')==='false'?'true':'false');
+    bindMenu(nav, {invokeMethodAsync:()=>file.setAttribute('aria-expanded','false')});
+    save.onclick=()=>{saves++;file.setAttribute('aria-expanded','false');};
     const openFile=()=>{file.focus();file.click();};
     const replacement=await prepareDocument(initial,true,true);
     for (const phase of ['before-handoff','in-transit','passive-release','outside-pointer','late-focus','late-focus-file','late-focus-tab','late-focus-new-edit']) {
