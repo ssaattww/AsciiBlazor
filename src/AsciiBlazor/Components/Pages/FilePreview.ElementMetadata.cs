@@ -282,6 +282,7 @@ public partial class FilePreview
     {
         if (!ReferenceEquals(metadataEdit, active) || busy || buffer is null || visual is not { } previous) return;
         var source = active.Source;
+        var rejectedTable = false;
         busy = true;
         try
         {
@@ -305,6 +306,16 @@ public partial class FilePreview
                 }
                 await RemountListAsync(next, after, candidate =>
                 {
+                    if (active.Range.Context == "table")
+                    {
+                        // Removing attributes can transfer a valid table to the frame's parser-owned slot.
+                        var start = active.Range.Start;
+                        var count = active.Draft.Count(c => c == '\n') + 1;
+                        rejectedTable = !candidate.Metadata.Values.Any(o => o.Context == "table" && o.Start == start &&
+                                o.End == start + count && ElementMetadata.Read(next, o) == active.Draft) &&
+                            !candidate.Slots.Any(s => s.TableRange && s.Line == start && s.Count == count && s.Original == active.Draft);
+                        if (rejectedTable) throw new InvalidDataException("表の開始と終了の区切りを揃えてください。");
+                    }
                     if (active.Range.BlockSource && !candidate.Metadata.Values.Any(o =>
                         o.BlockSource && o.Start == active.Range.Start && o.End == active.Range.Start + active.Draft.Count(c => c == '\n') + 1))
                         throw new InvalidDataException("開始と終了の区切りを揃えてください。編集するブロックの範囲を確認してください。");
@@ -320,17 +331,7 @@ public partial class FilePreview
                 pendingListFocus = after;
                 RememberListStep(new(source, next, back, after, beforeFrameSource, active.PriorFrame, IsMetadata: true));
             }
-            else
-            {
-                if (exit is ElementMetadataEditor.Exit.Escape or ElementMetadataEditor.Exit.Scroll or ElementMetadataEditor.Exit.Save)
-                {
-                    await visualKeyboardTarget.FocusAsync(preventScroll: true);
-                    await visualFrame.FocusAsync(preventScroll: true);
-                }
-                if (controller is not null)
-                    await controller.InvokeVoidAsync("metadataSpace", 0, active.FrameLine, active.Token, exit == ElementMetadataEditor.Exit.Escape);
-                await ResumeVisualAsync();
-            }
+            else await ReturnToOriginalAsync();
 
             metadataEdit = null;
             if (exit == ElementMetadataEditor.Exit.Blur && active.Destination is { } click)
@@ -354,7 +355,14 @@ public partial class FilePreview
             EndVisualRemount();
             visualCommands.Clear();
             notice = ex.Message;
-            if (elementEditor is not null) await elementEditor.Refocus();
+            if (rejectedTable && exit == ElementMetadataEditor.Exit.Escape)
+            {
+                await ReturnToOriginalAsync();
+                metadataEdit = null;
+                pendingMetadataScroll = null;
+                CloseGuard.IsDirty = Dirty;
+            }
+            else if (elementEditor is not null) await elementEditor.Refocus();
         }
         catch (Exception)
         {
@@ -364,5 +372,17 @@ public partial class FilePreview
         }
         finally { busy = false; }
         if (!visualRemountPending && metadataEdit is null) await CompleteVisualCommandsAsync();
+
+        async Task ReturnToOriginalAsync()
+        {
+            if (exit is ElementMetadataEditor.Exit.Escape or ElementMetadataEditor.Exit.Scroll or ElementMetadataEditor.Exit.Save)
+            {
+                await visualKeyboardTarget.FocusAsync(preventScroll: true);
+                await visualFrame.FocusAsync(preventScroll: true);
+            }
+            if (controller is not null)
+                await controller.InvokeVoidAsync("metadataSpace", 0, active.FrameLine, active.Token, exit == ElementMetadataEditor.Exit.Escape);
+            await ResumeVisualAsync();
+        }
     }
 }

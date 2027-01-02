@@ -59,6 +59,11 @@ export async function verifyTableOwner({page,frame,action,pick,evidence,temp}){
     };
     const input=await open("八度",block);await input.fill(block.replace("八度","九度"));await input.press("Escape");
     await value("九度").waitFor();await value("十二度").waitFor();await value("隣の前。").waitFor();await value("隣の後。").waitFor();
+    // A missing close would otherwise consume the following paragraphs in the table.
+    const valid=block.replace("八度","九度");
+    const invalid=await open("九度",valid);await invalid.fill(valid.slice(0,-4));await invalid.press("Escape");
+    await invalid.waitFor({state:"hidden"});await value("九度").waitFor();await value("隣の後。").waitFor();
+    const restored=await open("九度",valid);await restored.press("Escape");
     const note=await open("零点を確認。","NOTE: 零点を確認。");
     await note.fill("TIP: 零点を確認。");await note.press("Escape");
     await frame().locator("td.admonition-tip + td").getByText("零点を確認。",{exact:true}).waitFor();
