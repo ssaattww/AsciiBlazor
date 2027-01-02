@@ -2091,7 +2091,8 @@ try {
     [IO.File]::WriteAllText($liveQuoteFile,$unsaved,$withBom)
     Use-FilePicker $liveQuoteFile
     Assert-PreviewText @('READ-THREE') @('READ-FOUR','READ-FIVE')
-    Select-LiveLine '原文 6 行目' $directive
+    Click-VisibleButton (Wait-Until -Description 'Edit quotation target and range' -Condition { Get-PickerItem '引用元・範囲を変更' $true }) -Pointer
+    $null=Wait-Until -Description 'Only the include directive is editable' -Condition { (Read-ListEditor '原文 6 行目') -ceq $directive }
     Assert-PreviewText @('READ-THREE','引用元と範囲') @('READ-FOUR','READ-FIVE')
     $null=Assert-PreviewFillsWindow 'live-quote-selected' '文書のプレビュー'
     $excerpt=Wait-Until -Description 'Selected quotation excerpt' -Condition { Find-RevealedName '引用内容（読み取り専用）' ([System.Windows.Automation.ControlType]::Group) $true }
@@ -2102,7 +2103,8 @@ try {
         !$shown.Contains('引用元と範囲') -and $shown.Contains('READ-THREE') -and !$shown.Contains('READ-FOUR') -and !$shown.Contains('READ-FIVE') -and $null -eq (Read-ListEditor '原文 6 行目')
     }
     $null=Assert-PreviewFillsWindow 'live-quote-reclick-escape' '文書のプレビュー'
-    Select-LiveLine '原文 6 行目' $directive
+    Click-VisibleButton (Wait-Until -Description 'Edit quotation target and range' -Condition { Get-PickerItem '引用元・範囲を変更' $true }) -Pointer
+    $null=Wait-Until -Description 'Only the include directive is editable' -Condition { (Read-ListEditor '原文 6 行目') -ceq $directive }
     Send-OwnedMenuKey '{END}{LEFT}{BACKSPACE}5'
     Select-LiveLine '段落 9 行目' 'Neighbor'
     Assert-PreviewText @('READ-THREE','READ-FOUR','READ-FIVE') @('SKIP-SECOND','SKIP-LAST','引用元を取得できません')

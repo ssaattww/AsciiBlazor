@@ -21,7 +21,6 @@ internal static class ElementMetadata
         public string? ChildControls => Context switch
         {
             "table" => "td,th",
-            "listing" when Citation.HasValue => "[data-quote-directive]",
             "ulist" or "olist" or "dlist" => "li [data-live-id],dt [data-live-id],dd [data-live-id]",
             _ => null
         };
@@ -37,7 +36,7 @@ internal static class ElementMetadata
         return s == "--" || s.Length >= 4 && "-._=*+".Contains(s[0]) && s.All(c => c == s[0]) ? s[0] : '\0';
     }
 
-    private static bool IsBlock(Node node, string opener) => !node.Citation.HasValue && node.Style != "mermaid" &&
+    private static bool IsBlock(Node node, string opener) => node.Style != "mermaid" &&
         ((node.Context, Fence(opener)) is ("quote" or "verse", '_') or ("open" or "listing", '-')
         or ("literal", '.') or ("sidebar", '*') or ("admonition" or "example", '=') or ("pass" or "stem", '+')
         || opener.TrimEnd(' ', '\t') == "--" && node.Context is "quote" or "verse" or "literal" or "admonition" or "example" or "sidebar" or "pass" or "stem");
@@ -315,7 +314,7 @@ internal static class ElementMetadata
             if(close < 0) continue;
             var current = owners.GetValueOrDefault(n.Line);
             if(current is not null && current.Context != n.Context) continue;
-            owners[n.Line] = new(current?.Start ?? n.Line,n.Line,close+1,n.Context) { BlockSource=true, Attributes=n.Attributes,
+            owners[n.Line] = new(current?.Start ?? n.Line,n.Line,close+1,n.Context,n.Citation) { BlockSource=true, Attributes=n.Attributes,
                 LinePreserving=n.LinePreserving && n.SourceLines is { } authored && authored.SequenceEqual(lines[(n.Line + 1)..close]) };
         }
         // A nested child can end an enclosing raw region without becoming editable.

@@ -20,7 +20,7 @@ export async function verifyQuoteRanges({page,frame,action,pick,evidence,temp,me
         assert(!(await frame().locator("body").innerText()).includes("NEVER-SHOW"));
     };
     const select=async attrs=>{
-        await rendered.click();
+        await frame().getByRole("button",{name:"引用元・範囲を変更"}).click();
         await editor.waitFor();
         // A click on a rendered quote can leave the source field read-only until the caret is chosen.
         await editor.press("Home");
@@ -35,6 +35,13 @@ export async function verifyQuoteRanges({page,frame,action,pick,evidence,temp,me
         return performance.now()-start;
     };
     const missing="［Reading.cs: lines、tag、tags のいずれか一つで引用範囲を指定してください。］";
+    await shown("FIRST-ONLY");
+    await rendered.click();
+    const sourceEditor=page.getByRole("textbox",{name:"属性を含む要素の AsciiDoc 構文"});
+    await sourceEditor.waitFor();
+    assert.equal(await sourceEditor.inputValue(),"[source,text]\n----\n"+directive("lines=2")+"\n----");
+    await page.screenshot({path:join(evidence,"quote-block-source.png")});
+    await sourceEditor.press("Escape");
     await shown("FIRST-ONLY");
     await page.screenshot({path:join(evidence,"quote-ranges-original.png")});
     await set("lines=2","tag=second","SECOND-ONLY");

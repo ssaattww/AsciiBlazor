@@ -124,6 +124,12 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
     }
     function paint(b) {
         paintContent(b);
+        if(b.group.quoteDirective){
+            const button=document.createElement('button');
+            button.type='button';button.className='quote-range-action';button.textContent='引用元・範囲を変更';
+            button.onclick=e=>{e.stopPropagation();edit(b,0);};
+            b.el.append(button);
+        }
         for(const image of b.el.querySelectorAll('img[data-small-diagram]'))syncFigureHandle(image);
         // A newly restored block must not reuse a picture allocated by an older document quota.
         if(port)for(const node of b.el.querySelectorAll('[data-diagram-line]')){
@@ -1049,6 +1055,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
             // Keep the already rendered excerpt read-only; only the local directive is editable.
             const excerpt=document.createElement('div'), notice=document.createElement('small');
             excerpt.setAttribute('role','group');excerpt.setAttribute('aria-label','引用内容（読み取り専用）');
+            b.el.querySelector(':scope > .quote-range-action')?.remove();
             excerpt.append(...b.el.childNodes);
             const label=document.createElement('label');label.textContent='引用元と範囲';
             input.id='quote-source-'+b.id;label.htmlFor=input.id;
@@ -1399,7 +1406,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
     }
     function metadataOwner(target){
         if(target.closest('textarea,input,button,summary,details[data-source-drawer],.table-cell-menu'))return null;
-        if(target.closest('[data-quote-directive],[data-diagram-line],.drawio-handle') ||
+        if(target.closest('[data-diagram-line],.drawio-handle') ||
             target.closest('img[data-edit-image-target]')?.closest('[data-live-id]'))return null;
         let block=target.closest('[data-block-origin]');
         if(block?.dataset.originContext==='paragraph' && block.dataset.metadataLine==null)
