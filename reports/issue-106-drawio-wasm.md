@@ -40,3 +40,7 @@ DLL は製品の `AsciiBlazor.Drawio.dll` と `AsciiBlazor.QuotePlugins.dll` を
 | 初期成果物にない依存なしの管理 DLL を後から指定 | 未ロードからメソッドを実行。実製品のプラグイン DLL は別に試験する |
 
 画素比較・再読込用ファイルは、この run の `drawio-wasm-evidence`。結果は Chromium での成立性を示す。Sites への公開、Safari、Windows 専用実装の無変更移植は未確認。
+
+## 最終実測（最新 main 追従前の `cdcd2cd`）
+
+[専用 CI](https://github.com/ssaattww/AsciiBlazor/actions/runs/53265599042)・[製品 WASM](https://github.com/ssaattww/AsciiBlazor/actions/runs/53265599028)・[WASM 成立性](https://github.com/ssaattww/AsciiBlazor/actions/runs/53265599041)・[Windows](https://github.com/ssaattww/AsciiBlazor/actions/runs/53265599039) は全4件成功。専用試験では実 DLL の後付け `Register` で `ILocalDiagramEditor` を登録し、ブラウザー用 `ILocalDiagramSurface` が必要と確認した。独立試作で新規図（幅1 px）と編集済み二ページ図（幅162 px）の保存・製品再読込を確認し、後者は可視 SVG の画素が一致。観測された外部 HTTP 要求は0件（証拠 artifact `18452428738`）。製品への編集 Surface / ファイル I/O 統合、任意 DLL の隔離、正式配布・公開は別途検討する。
