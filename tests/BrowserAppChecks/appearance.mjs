@@ -3,6 +3,12 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
+export async function assertCatalogAppearance(doc, color = "rgb(36, 84, 102)") {
+    await doc.locator("header").getByText("観測班 ｜ フィールドノート", {exact:true}).waitFor();
+    await doc.locator("footer").getByText("観測班 ｜ 記録の終わり", {exact:true}).waitFor();
+    assert.equal(await doc.locator("h1").evaluate(el => getComputedStyle(el).color), color);
+}
+
 // Measure the text line boxes, not the caption element's specified width.
 export async function verifyTableCaptions({page,frame,evidence}) {
     const original = page.viewportSize();
@@ -123,6 +129,7 @@ export async function verifyAdmonitions({page,frame,action,evidence,browser}) {
     try {
         const tab=await offline.newPage();
         await tab.goto(pathToFileURL(file).href);
+        await assertCatalogAppearance(tab);
         const exported = tab.locator("caption").filter({hasText:/^Table [12]\. (観測結果|結合セル)$/});
         assert.deepEqual(await exported.allTextContents(),["Table 1. 観測結果","Table 2. 結合セル"]);
         assert(await exported.evaluateAll(items=>items.every(caption=>{
