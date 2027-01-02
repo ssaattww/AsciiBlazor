@@ -91,7 +91,8 @@ internal static class ElementMetadataChecks
             ElementMetadata.Node[] marked = body == 0 ? [] : [new(Array.IndexOf(probe.Map,body),context,0)];
             var owner = ElementMetadata.Resolve(source,probe,parsed,marked)[body];
             Require(owner.BlockSource && ElementMetadata.Read(source,owner)==raw,"Delimited block range: "+context);
-            var actual = ElementMetadata.Caret(source,owner,hint,rendered,column,count,scope);
+            BlockLinkSpan[]? links = rendered.StartsWith("example［",StringComparison.Ordinal) ? [new(0,7,7+"［参照先の読み込みは後続対応］".Length)] : null;
+            var actual = ElementMetadata.Caret(source,owner,hint,rendered,column,count,scope,links:links);
             Require(actual==expected,$"Caret {context}: expected {expected}, actual {actual}");
         }
         // Exact outputs of the bundled converter, including substitutions that
@@ -115,6 +116,31 @@ internal static class ElementMetadataChecks
             var actual = ElementMetadata.Caret(raw,owner,1,displayed,clicked,parserLines.Length,"paragraph");
             Require(actual==expected,$"Transformed paragraph: {bodyText}, caret {actual}, expected {expected}");
         }
+        const string generatedNotice = "［参照先の読み込みは後続対応］";
+        foreach (var label in new[] { "example", "参照先", "後" })
+        {
+            string linkRaw = "____\nlink:https://example.com[" + label + "] " + generatedNotice + " 終点\n____";
+            string shown = label + generatedNotice + " " + generatedNotice + " 終点";
+            ElementMetadata.Node[] linkNodes = [new(0,"quote",null),new(1,"paragraph",null,1,0,
+                SourceLines:[linkRaw.Split('\n')[1]],Attributes:true)];
+            var linkOwner = ElementMetadata.Resolve(linkRaw,ElementMetadata.Prepare(linkRaw,linkNodes),linkNodes,[])[0];
+            BlockLinkSpan[] spans = [new(0,label.Length,label.Length+generatedNotice.Length)];
+            Require(ElementMetadata.Caret(linkRaw,linkOwner,1,shown,0,1,"paragraph",links:spans)==30, "Link label must retain its exact position: "+label);
+            Require(ElementMetadata.Caret(linkRaw,linkOwner,1,shown,label.Length+1,1,"paragraph",links:spans)==null, "Generated notice has no source character: "+label);
+            Require(ElementMetadata.Caret(linkRaw,linkOwner,1,shown,label.Length+generatedNotice.Length+2,1,"paragraph",links:spans)
+                ==linkRaw.IndexOf(generatedNotice,StringComparison.Ordinal)+1,"Identical authored notice remains editable: "+label);
+            Require(ElementMetadata.Caret(linkRaw,linkOwner,1,shown,shown.LastIndexOf("終点",StringComparison.Ordinal),1,"paragraph",links:spans)
+                ==linkRaw.LastIndexOf("終点",StringComparison.Ordinal),"Following text retains caret: "+label);
+            Require(ElementMetadata.Caret(linkRaw,linkOwner,1,shown,0,1,"paragraph",links:[new(-1,label.Length,label.Length+generatedNotice.Length)])==null,
+                "Invalid marker spans can't grant source positions");
+        }
+        const string ambiguousLink = "____\n後 link:https://example.com[後]\n____";
+        ElementMetadata.Node[] ambiguousLinkNodes = [new(0,"quote",null),new(1,"paragraph",null,1,0,SourceLines:[ambiguousLink.Split('\n')[1]],Attributes:true)];
+        var ambiguousLinkOwner = ElementMetadata.Resolve(ambiguousLink,ElementMetadata.Prepare(ambiguousLink,ambiguousLinkNodes),ambiguousLinkNodes,[])[0];
+        var linkedText = "後 後"+generatedNotice;
+        Require(ElementMetadata.Caret(ambiguousLink,ambiguousLinkOwner,1,linkedText,0,1,"paragraph",links:[new(2,3,linkedText.Length)])==5 &&
+            ElementMetadata.Caret(ambiguousLink,ambiguousLinkOwner,1,linkedText,2,1,"paragraph",links:[new(2,3,linkedText.Length)])==32,
+            "Identical authored and linked words must retain distinct source positions");
         const string codeRaw = "[source,csharp]\n----\nvar temperature = 8; // <1>\n----";
         const string codeDisplay = "var temperature = 8; // (1)";
         ElementMetadata.Node[] codeNodes = [new(1,"listing",null,1,Style:"source",SourceLines:["var temperature = 8; // <1>"],LinePreserving:true)];

@@ -1423,7 +1423,13 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
         }
         const prefix=document.createRange();prefix.selectNodeContents(target);
         prefix.setEnd(n,caret.startOffset);
-        return {line,text:target.textContent,column:prefix.toString().length,count,scope,generatedPrefix};
+        const column=prefix.toString().length;
+        const links=[...target.querySelectorAll('[data-link-notice]')].map(notice=>{
+            const before=document.createRange();before.selectNodeContents(target);before.setEndBefore(notice);
+            const noticeStart=before.toString().length;
+            return {labelStart:noticeStart-Number(notice.dataset.linkNotice),noticeStart,noticeEnd:noticeStart+notice.textContent.length};
+        });
+        return {line,text:target.textContent,column,count,scope,generatedPrefix,links};
     }
     function openListEntry(el,offset){
         const last=undo.at(-1);

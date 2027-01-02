@@ -40,7 +40,7 @@ export function visualMapping(source, live = false, quoteLine = ()=>undefined, u
     const lines = source.split(/\r\n|\r|\n/);
     const structure = { headerLine: null, bodyStartLine: 0, empty: source.trim() === '' };
     const key = 'data-ab-' + crypto.randomUUID();
-    const slots = new Map(), anchors = new Map(), anchorNodes = new Map(), stemBodies = new Set(), blockTitles = new Map(), generatedNodes = new Set(), listItems = [], definitions = [], listOwnership = [];
+    const slots = new Map(), anchors = new Map(), anchorNodes = new Map(), stemBodies = new Set(), blockTitles = new Map(), generatedNodes = new Set(), linkNotices = new Map(), listItems = [], definitions = [], listOwnership = [];
     let completeListStructure = true;
     const incompleteListRoots=new Set();
     const anchorKey=key+'-block', stemKey=key+'-stem', titleKey=key+'-title';
@@ -407,6 +407,7 @@ export function visualMapping(source, live = false, quoteLine = ()=>undefined, u
         rememberCode(node,language){ codeLanguages.set(node,language); },
         rememberDiagram(node,line){if(line!==null)diagramLines.set(node,line);},
         rememberImage(node,target,small){resolvedImages.set(node,{target,small});},
+        rememberLinkNotice(notice,label){if(live)linkNotices.set(notice,label);},
         remember(input, output) {
             if(input.hasAttribute(stemKey))stemBodies.add(output);
             if(input.hasAttribute(titleKey))blockTitles.set(output,Number(input.getAttribute(titleKey)));
@@ -430,10 +431,16 @@ export function visualMapping(source, live = false, quoteLine = ()=>undefined, u
         decorate(sourceTree,owners=[]) {
             // Keep local-only source strips and private author metadata out of exports.
             const clean=sourceTree.cloneNode(true), editableNodes=new Map(), editableAnchors=new Map();
-            const originalWalker=document.createTreeWalker(sourceTree,NodeFilter.SHOW_ELEMENT);
-            const cloneWalker=document.createTreeWalker(clean,NodeFilter.SHOW_ELEMENT);
+            const originalWalker=document.createTreeWalker(sourceTree,NodeFilter.SHOW_ALL);
+            const cloneWalker=document.createTreeWalker(clean,NodeFilter.SHOW_ALL);
+            const notices=[];
             while(originalWalker.nextNode()){
                 const original=originalWalker.currentNode, clone=cloneWalker.nextNode();
+                if(linkNotices.has(original)){
+                    const length=linkNotices.get(original).reduce((sum,node)=>sum+(node.textContent?.length??0),0);
+                    notices.push({clone,length});
+                }
+                if(original.nodeType!==Node.ELEMENT_NODE)continue;
                 if(nodes.has(original))editableNodes.set(clone,nodes.get(original));
                 if(codeLanguages.has(original))clone.dataset.codeFormat=JSON.stringify(codeLanguages.get(original));
                 if(diagramLines.has(original))clone.dataset.diagramLine=String(diagramLines.get(original));
@@ -446,6 +453,14 @@ export function visualMapping(source, live = false, quoteLine = ()=>undefined, u
                 if(stemBodies.has(original))clone.dataset.stemBody='true';
                 if(blockTitles.has(original))clone.dataset.blockTitle=String(blockTitles.get(original));
                 if(generatedNodes.has(original))clone.dataset.generatedInline='true';
+            }
+            // Only application-generated notices are marked, and only on the
+            // live clone. Authored text with the same characters stays ordinary.
+            for(const {clone,length} of notices){
+                const marker=document.createElement('span');
+                marker.dataset.linkNotice=String(length);
+                marker.dataset.generatedInline='true';
+                clone.replaceWith(marker);marker.append(clone);
             }
             // Add an editor only to the live clone; exported markup and native <dt>/<em>
             // retain their original structure, and a checkbox stays outside the input.

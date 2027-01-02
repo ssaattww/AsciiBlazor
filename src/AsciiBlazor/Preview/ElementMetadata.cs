@@ -1,5 +1,8 @@
 namespace AsciiBlazor.Preview;
 
+/// <summary>ライブ表示のリンク本文と自動付加した注記のUTF-16範囲です。</summary>
+public sealed record BlockLinkSpan(int LabelStart, int NoticeStart, int NoticeEnd);
+
 /// <summary>ローカル原文のメタデータ候補を、解析器で実際に属性を受け取ったブロックに対応付けます。</summary>
 internal static class ElementMetadata
 {
@@ -42,9 +45,10 @@ internal static class ElementMetadata
     // Both the parser's physical extent and the browser's complete visible
     // scope are needed. The visible scope can contain replacements and generated
     // text; it is not in general a substring or a subsequence of the raw source.
-    internal static int? Caret(string source, Range range, int hint, string? text, int column, int count, string? scope, int generatedPrefix = 0)
+    internal static int? Caret(string source, Range range, int hint, string? text, int column, int count, string? scope, int generatedPrefix = 0, IReadOnlyList<BlockLinkSpan>? links = null)
     {
         if (!range.BlockSource || string.IsNullOrEmpty(text) || column < 0 || column > text.Length) return null;
+        if (!TryRemoveLinkNotices(ref text, ref column, ref generatedPrefix, links, out var renderedLabels)) return null;
         var lines = Lines(source);
         int[] selected;
         var attributes = range.Attributes;
@@ -119,30 +123,54 @@ internal static class ElementMetadata
             foreach (System.Text.RegularExpressions.Match reference in System.Text.RegularExpressions.Regex.Matches(raw, @"(?<!\\)\{[\w][\w-]*(?::[^{}\r\n]*)?\}"))
                 Array.Fill(excluded, true, reference.Index, reference.Length);
 
-        // A rendered labelled link has the actual label and the application's
-        // generated link notice. The URI and brackets are not its visible label.
-        // Accept this specific source span only when the complete label+notice
-        // occurs in render order; other transformations are handled by alignment.
-        const string linkNotice = "［参照先の読み込みは後続対応］";
-        if (scope == "paragraph" && text.Contains(linkNotice, StringComparison.Ordinal) && !raw.Contains(linkNotice, StringComparison.Ordinal))
+        // The renderer supplies the exact label and notice ranges. Only when
+        // its labels agree with the authored macros in order can we exclude
+        // their URI and brackets; otherwise ordinary alignment decides.
+        if (scope == "paragraph" && renderedLabels.Count > 0)
         {
-            int from = 0;
-            foreach (System.Text.RegularExpressions.Match link in System.Text.RegularExpressions.Regex.Matches(raw, @"(?:link:)?https?://[^\s\[\]]+\[(?<label>[^\[\]\n]+)\]"))
-            {
-                var label = link.Groups["label"];
-                int renderedAt = text.IndexOf(label.Value + linkNotice, from, StringComparison.Ordinal);
-                if (renderedAt < 0) continue;
-                from = renderedAt + label.Length + linkNotice.Length;
-                Array.Fill(excluded, true, link.Index, label.Index - link.Index);
-                Array.Fill(excluded, true, label.Index + label.Length, link.Index + link.Length - label.Index - label.Length);
-            }
-            // The notice itself has no authored character position.
-            for (int i = text.IndexOf(linkNotice, StringComparison.Ordinal); i >= 0; i = text.IndexOf(linkNotice, i + linkNotice.Length, StringComparison.Ordinal))
-                if (column >= i && column < i + linkNotice.Length) return null;
+            var macros = System.Text.RegularExpressions.Regex.Matches(raw, @"(?:link:)?https?://[^\s\[\]]+\[(?<label>[^\[\]\n]+)\]");
+            if (macros.Count == renderedLabels.Count &&
+                macros.Select(m => m.Groups["label"].Value).SequenceEqual(renderedLabels))
+                foreach (System.Text.RegularExpressions.Match macro in macros)
+                {
+                    var label = macro.Groups["label"];
+                    Array.Fill(excluded, true, macro.Index, label.Index - macro.Index);
+                    Array.Fill(excluded, true, label.Index + label.Length, macro.Index + macro.Length - label.Index - label.Length);
+                }
         }
         var selectedCharacter = Math.Min(column, text.Length - 1);
         return AlignedCharacter(raw, excluded, text, selectedCharacter) is int site
             ? positions[site] + (column == text.Length ? 1 : 0) : null;
+    }
+
+    private static bool TryRemoveLinkNotices(ref string text, ref int column, ref int generatedPrefix,
+        IReadOnlyList<BlockLinkSpan>? links, out List<string> labels)
+    {
+        labels = [];
+        if (links is null || links.Count == 0) return true;
+        const string linkNotice = "［参照先の読み込みは後続対応］";
+        var cleaned = new System.Text.StringBuilder(text.Length);
+        int previousEnd = 0, removedBeforeCaret = 0, removedBeforePrefix = 0;
+        foreach (var link in links)
+        {
+            if (link.LabelStart < previousEnd || link.NoticeStart < link.LabelStart ||
+                link.NoticeEnd <= link.NoticeStart || link.NoticeEnd > text.Length ||
+                !text.AsSpan(link.NoticeStart, link.NoticeEnd - link.NoticeStart).SequenceEqual(linkNotice))
+                return false;
+            // A click in a generated notice has no authored character position.
+            if (column >= link.NoticeStart && column < link.NoticeEnd) return false;
+            if (generatedPrefix > link.NoticeStart && generatedPrefix < link.NoticeEnd) return false;
+            labels.Add(text[link.LabelStart..link.NoticeStart]);
+            if (column >= link.NoticeEnd) removedBeforeCaret += link.NoticeEnd - link.NoticeStart;
+            if (generatedPrefix >= link.NoticeEnd) removedBeforePrefix += link.NoticeEnd - link.NoticeStart;
+            cleaned.Append(text.AsSpan(previousEnd, link.NoticeStart - previousEnd));
+            previousEnd = link.NoticeEnd;
+        }
+        cleaned.Append(text.AsSpan(previousEnd));
+        text = cleaned.ToString();
+        column -= removedBeforeCaret;
+        generatedPrefix -= removedBeforePrefix;
+        return true;
     }
 
     // A complete subsequence, when one exists, is the linear-time case of the

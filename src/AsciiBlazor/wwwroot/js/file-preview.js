@@ -53,8 +53,13 @@ function copyStructure(input, output, images, mapping, code, diagrams) {
                 placeholder.textContent = '［' + alt + ': 文書内の画像数が上限（128件）を超えています。］';
             }
         } else if (tag === 'a') {
+            const first=output.childNodes.length;
             copyStructure(node, output, images, mapping, code, diagrams);
-            output.append(document.createTextNode('［参照先の読み込みは後続対応］'));
+            const label=[];
+            for(let i=first;i<output.childNodes.length;i++)label.push(output.childNodes[i]);
+            const notice=document.createTextNode('［参照先の読み込みは後続対応］');
+            output.append(notice);
+            mapping?.rememberLinkNotice(notice,label);
         } else if (elements.has(tag)) {
             const element = document.createElement(tag);
             // Only the two built-in text roles are presentational; never copy arbitrary author classes.

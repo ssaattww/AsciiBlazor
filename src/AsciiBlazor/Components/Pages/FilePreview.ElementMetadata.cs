@@ -9,7 +9,7 @@ namespace AsciiBlazor.Components.Pages;
 public partial class FilePreview
 {
     /// <summary>表示上の文字と解析器の原文行からキャレットを復元するための情報です。</summary>
-    public sealed record BlockHit(int Line, string Text, int Column, int Count, string Scope, int GeneratedPrefix = 0);
+    public sealed record BlockHit(int Line, string Text, int Column, int Count, string Scope, int GeneratedPrefix = 0, BlockLinkSpan[]? Links = null);
 
     private sealed record SourceChange(string Before, int Start, int End, string Replacement);
     private sealed record MetadataClick(int? OwnerLine, int Line, int Part, int? Offset, int? Row, int? Column, int ViewportHeight, BlockHit? Hit = null);
@@ -176,7 +176,7 @@ public partial class FilePreview
             owner = next;
         }
         metadataEdit = new(source, owner, frameLine, viewportHeight, ++metadataToken, owners, changes)
-        { InitialOffset=ElementMetadata.Caret(source,owner,(hit?.Line ?? -1)+line-frameLine,hit?.Text,hit?.Column ?? 0,hit?.Count ?? 0,hit?.Scope,hit?.GeneratedPrefix ?? 0) };
+        { InitialOffset=ElementMetadata.Caret(source,owner,(hit?.Line ?? -1)+line-frameLine,hit?.Text,hit?.Column ?? 0,hit?.Count ?? 0,hit?.Scope,hit?.GeneratedPrefix ?? 0,hit?.Links) };
         await ReserveMetadataAsync(metadataEdit);
         await ResumeVisualAsync();
     }
@@ -256,7 +256,7 @@ public partial class FilePreview
             ElementMetadata.Read(source, owner) != ElementMetadata.Read(active.Source, beforeOwner)) return null;
         return new(source, owner, remounted ? afterLine : frameLine, click.ViewportHeight, ++metadataToken,
             owners, remounted ? [] : active.Changes) { PendingMount = remounted,
-            InitialOffset=ElementMetadata.Caret(source,owner,(click.Hit?.Line ?? -1)+afterLine-frameLine,click.Hit?.Text,click.Hit?.Column ?? 0,click.Hit?.Count ?? 0,click.Hit?.Scope,click.Hit?.GeneratedPrefix ?? 0) };
+            InitialOffset=ElementMetadata.Caret(source,owner,(click.Hit?.Line ?? -1)+afterLine-frameLine,click.Hit?.Text,click.Hit?.Column ?? 0,click.Hit?.Count ?? 0,click.Hit?.Scope,click.Hit?.GeneratedPrefix ?? 0,click.Hit?.Links) };
     }
 
     private ListFocus? NextSlot(MetadataEdit active, MetadataClick click, VisualDocument before, bool remounted)
