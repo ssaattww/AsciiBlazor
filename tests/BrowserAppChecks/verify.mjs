@@ -1,3 +1,4 @@
+import { verifyCatalogClicks,verifyTableOwner } from "./click-owners.mjs";
 import { verifyBlockSource } from "./block-source.mjs";
 import { verifyListEntries, verifyListOwnership } from "./list-entries.mjs";
 import { verifyListScroll } from "./list-scroll.mjs";
@@ -106,9 +107,11 @@ try {
         assert.equal(await input.inputValue(),raw);await input.press("Escape");await input.waitFor({state:"hidden"});
     }
 
+    await verifyCatalogClicks({page,frame,evidence,catalog});
     await verifyTableCaptions({page,frame,evidence});
     await verifyAdmonitions({page, frame, action, evidence, browser});
     await verifyNestedTableCaptions({page,frame,action,pick,evidence,temp,browser});
+    await verifyTableOwner({page,frame,action,pick,evidence,temp});
     await verifyQuoteRanges({page,frame,action,pick,evidence,temp});
     await verifyQuoteColor({page,frame,action,pick,evidence,temp});
     await verifyInsertions({page,frame,action,pick,evidence,temp});

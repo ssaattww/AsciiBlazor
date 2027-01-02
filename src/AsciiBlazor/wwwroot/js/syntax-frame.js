@@ -584,27 +584,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
             // Restore the previous inline token without replacing the newly clicked sibling.
             if(active?.inline && active.block===b)finish(true);
             if(g.definition){edit(b,0);return;}
-            const cell=event.target.closest('td,th');
-            if(cell&&el.contains(cell)){
-                if(cell.closest('table')!==localTable(b))return;
-                if(event.target.closest('button.table-value-action') && editInsertedCell(b,cell,0))return;
-                edit(b,0);return;
-            }
-            if(localTable(b)){edit(b,0);return;}
-            const point=document.caretRangeFromPoint?.(event.clientX,event.clientY);
-            let offset=0;
-            if (point && el.contains(point.startContainer)) {
-                const r=document.createRange();r.selectNodeContents(el);r.setEnd(point.startContainer,point.startOffset);
-                offset=rawOffset(b,r.toString().length);
-            }
             const image=event.target.closest('img')??event.target.closest('button.drawio-handle')?.previousElementSibling;
-            const parsed=image&&image.dataset.editImageTarget?imageMacros(b.raw):[];
-            const candidates=parsed.map((m,i)=>({m,i})).filter(({m})=>{
-                const dir=(b.imagesDir??b.group.imagesDir)?.replace(/\/$/,'');
-                const src=dir?dir+'/'+m[1]:m[1], alt=m[2].split(',')[0];
-                return src===image.dataset.editImageTarget&&alt===image.alt;
-            });
-            const idx=candidates.length===1?candidates[0].i:null;
             if(figuresAvailable && event.target.closest('button.drawio-handle') && image?.hasAttribute('data-editable-diagram')){
                 const target=image.dataset.editImageTarget;
                 const result=await editFigure(target);
@@ -631,6 +611,26 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
                     return;
                 }
             }
+            const cell=event.target.closest('td,th');
+            if(cell&&el.contains(cell)){
+                const owner=localTable(b);if(!owner?.contains(cell))return;
+                if(cell.closest('table')===owner && event.target.closest('button.table-value-action') && editInsertedCell(b,cell,0))return;
+                edit(b,0);return;
+            }
+            if(localTable(b)){edit(b,0);return;}
+            const point=document.caretRangeFromPoint?.(event.clientX,event.clientY);
+            let offset=0;
+            if (point && el.contains(point.startContainer)) {
+                const r=document.createRange();r.selectNodeContents(el);r.setEnd(point.startContainer,point.startOffset);
+                offset=rawOffset(b,r.toString().length);
+            }
+            const parsed=image&&image.dataset.editImageTarget?imageMacros(b.raw):[];
+            const candidates=parsed.map((m,i)=>({m,i})).filter(({m})=>{
+                const dir=(b.imagesDir??b.group.imagesDir)?.replace(/\/$/,'');
+                const src=dir?dir+'/'+m[1]:m[1], alt=m[2].split(',')[0];
+                return src===image.dataset.editImageTarget&&alt===image.alt;
+            });
+            const idx=candidates.length===1?candidates[0].i:null;
             if(idx!==null&&!parsed[idx][0].startsWith('image::')){
                 const m=parsed[idx];editInline(b,image,{start:m.index,end:m.index+m[0].length,marker:null},m.index);return;
             }

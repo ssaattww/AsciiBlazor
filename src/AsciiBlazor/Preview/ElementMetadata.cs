@@ -16,11 +16,10 @@ internal static class ElementMetadata
         internal List<string> Children { get; } = [];
         public IReadOnlyList<string> ChildBoundaries => Children;
 
-        // The same HTML cell can mean either a table value or an admonition label.
-        // Preserve child controls only for the parsed block that owns them.
+        // Lists have separately owned entries. Ordinary table contents belong to
+        // the parser's whole-table source range; editor buttons are separate controls.
         public string? ChildControls => Context switch
         {
-            "table" => "td,th",
             "ulist" or "olist" or "dlist" => "li [data-live-id],dt [data-live-id],dd [data-live-id]",
             _ => null
         };
@@ -28,7 +27,15 @@ internal static class ElementMetadata
     internal sealed record ParagraphSource(int[] Lines, bool Attributes);
     internal sealed record Probe(string Source, string Key, int[] Map, int[] Starts, bool[] Trivia);
 
-    internal static bool MightHaveMetadata(string source) => Lines(source).Any(s => IsMetadataLine(s) || Fence(s) != '\0');
+    private static string? SingleLineContext(string line)
+    {
+        if (line.Length > 1 && line[0] is ' ' or '\t' && !string.IsNullOrWhiteSpace(line)) return "literal";
+        var colon = line.IndexOf(':');
+        return colon > 0 && colon + 1 < line.Length && line[colon + 1] is ' ' or '\t' &&
+            line[..colon] is "NOTE" or "TIP" or "IMPORTANT" or "WARNING" or "CAUTION" ? "admonition" : null;
+    }
+
+    internal static bool MightHaveMetadata(string source) => Lines(source).Any(s => IsMetadataLine(s) || Fence(s) != '\0' || SingleLineContext(s) != null);
 
     private static char Fence(string value)
     {
@@ -308,7 +315,15 @@ internal static class ElementMetadata
         }
         foreach (var n in parsed)
         {
-            if (n.Line < 0 || n.Line >= lines.Length || !IsBlock(n,lines[n.Line])) continue;
+            if (n.Line < 0 || n.Line >= lines.Length) continue;
+            if (n.Lines == 1 && SingleLineContext(lines[n.Line]) == n.Context)
+            {
+                // The parser, not the prefix alone, owns this physical line. A
+                // prefix inside a listing must remain ordinary listing content.
+                owners.TryAdd(n.Line,new(n.Line,n.Line,n.Line+1,n.Context));
+                continue;
+            }
+            if (!IsBlock(n,lines[n.Line])) continue;
             var opener = lines[n.Line].TrimEnd(' ', '\t');
             var close = Array.FindIndex(lines,n.Line+1,value => value.TrimEnd(' ','\t') == opener);
             if(close < 0) continue;

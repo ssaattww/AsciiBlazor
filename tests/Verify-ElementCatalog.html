@@ -77,6 +77,8 @@ try{
         const host=d.querySelector('[data-live-line="'+(line-1)+'"]');
         if(!host?.querySelector('p')||host.textContent.startsWith('原文'))throw Error('複数行段落の表示から編集できない: '+line);
     }
+    // This fixture exercises frame slots without a .NET host. The actual
+    // catalog tests also click notes and literals in the C#-owned full-line editor.
     for(const [line,selector] of [[35,'h3'],[112,'td'],[114,'td'],[116,'td'],[118,'td'],[120,'td'],[157,'pre'],[224,'p'],[279,'blockquote']]){
         const host=d.querySelector('[data-live-line="'+(line-1)+'"]');
         const rendered=host?.closest(selector)||host?.querySelector(selector);

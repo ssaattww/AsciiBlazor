@@ -119,9 +119,9 @@ async function insert(source,line,dir,{typed=null,earlier=null,cancel=false,smal
 }
 async function reopenSmall(enabled){
     const target='./assets/blank.drawio.svg', ordinary='./assets/pixel.drawio.svg';
-    const source='= T\n:imagesdir: ./assets/\n\nimage::blank.drawio.svg[図]\n\nimage::pixel.drawio.svg[通常画像]';
+    const source='= T\n:imagesdir: ./assets/\n\nimage::blank.drawio.svg[図]\n\nimage::pixel.drawio.svg[通常画像]\n\n[cols="1,1"]\n|===\n|image:blank.drawio.svg[図] |B\n|===';
     const view=await prepareDocument(source,true,true);
-    const shared=await view.render([tiny,tiny],[],false,[],[],[target]);
+    const shared=await view.render(view.imageTargets().map(()=>tiny),[],false,[],[],[target]);
     check(!shared.includes('data-editable-diagram')&&!shared.includes('図を編集'),'sharing includes editing affordance');
     const {html}=view.editable(true,[],enabled),frame=document.createElement('iframe');frame.allow='focus-without-user-activation *';frame.style='width:800px;height:450px';frame.sandbox.add('allow-scripts','allow-same-origin');document.body.append(frame);
     const calls=[];let current=tiny,nextImage=null;
@@ -139,6 +139,10 @@ async function reopenSmall(enabled){
         const getImage=t=>d.querySelector('img[data-edit-image-target="'+t+'"]');
         check(getImage(ordinary)&&!getImage(ordinary).nextElementSibling?.matches('button.drawio-handle'),'ordinary 1px image gained editing button');
         if(!enabled){check(!d.querySelector('button.drawio-handle'),'disabled plugin gained editing button');return;}
+        const inCell=d.querySelector('td button.drawio-handle');
+        check(inCell,'editable figure in a table cell missing its explicit button');
+        inCell.click();await until(()=>calls.length===1&&!d.body.inert,'table intercepted explicit diagram edit');
+        check(calls.pop()===target&&!d.querySelector('textarea'),'table opened source instead of official figure editor');
         const button=()=>d.querySelector('button.drawio-handle');
         await until(button,'reopened blank diagram missing button');
         button().click();await until(()=>calls.length===1&&!d.body.inert,'blank diagram did not enter editor');
