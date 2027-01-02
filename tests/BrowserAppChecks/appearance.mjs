@@ -1,3 +1,4 @@
+import {onlyTableSource} from "./click-owners.mjs";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -69,10 +70,11 @@ export async function verifyNestedTableCaptions({page,frame,action,pick,evidence
     await caption.scrollIntoViewIfNeeded();
     await page.screenshot({path:join(evidence,"table-caption-nested.png")});
     // Complex tables continue to use the original source editor.
-    await frame().getByText("確認",{exact:true}).click();
-    const raw=frame().locator("textarea:focus");
-    assert.equal((await raw.inputValue()).trim(),source);
-    await raw.press("Escape");
+    for(const label of ["確認","八度"]){
+        await frame().getByText(label,{exact:true}).click();
+        const raw=await onlyTableSource(page,frame,source);
+        await raw.press("Escape");await raw.waitFor({state:"hidden"});
+    }
     await caption.waitFor();
     assert.equal(await verify(caption),width);
 
@@ -110,9 +112,10 @@ export async function verifyAdmonitions({page,frame,action,evidence,browser}) {
         const phrase=label.locator("xpath=following-sibling::td[1]");
         const text=(await phrase.innerText()).trim();
         await phrase.getByText(text,{exact:true}).first().click();
-        const editor=frame().locator("textarea:focus").first();
-        assert.equal(await editor.inputValue(),text);
-        await editor.press("End"); await editor.fill(text+"追記"); assert.equal(await editor.inputValue(),text+"追記"); await editor.press("Enter");
+        const editor=page.getByRole("textbox",{name:"属性を含む要素の AsciiDoc 構文",exact:true});
+        const authored=kind.toUpperCase()+": "+text;
+        await editor.waitFor();assert.equal(await editor.inputValue(),authored);
+        await editor.fill(authored+"追記");assert.equal(await editor.inputValue(),authored+"追記");await editor.press("Escape");
         console.log("admonition edit",kind,await phrase.innerText());
         await phrase.getByText(text+"追記",{exact:true}).first().waitFor();
     }

@@ -28,7 +28,7 @@ export function tableGrid(raw, table) {
         for(let j=0;j<cols;j++){
             const cell=row.cells[j],value=parts[j].trim(), editor=cell.querySelector(':scope > textarea.live-input');
             if(cell.colSpan!==1||cell.rowSpan!==1)return null;
-            plain[j]=!!(editor||!cell.querySelector(':not(p)')&&cell.querySelectorAll('p').length<=1)&&
+            plain[j]=!!(editor||!cell.querySelector(':not(p,button.table-value-action)')&&cell.querySelectorAll('p').length<=1)&&
                 (editor?editor.value:cell.textContent.trim())===value&&!/[\r\n\\|]/.test(value);
             if(!plain[j])layout=false;
         }
@@ -68,7 +68,7 @@ export function tableGrid(raw, table) {
             row.parts.slice(0,ci).reduce((n,s)=>n+s.length+1,0)+part.length-part.trimStart().length;
         return {start,value:part.trim()};
     }
-    return {rows:rows.length,cols,head,layout,can,change,cellAt};
+    return {rows:rows.length,cols,head,layout,can,change,cellAt,canEditCell:(r,c)=>rows[r]?.plain[c]===true};
 }
 
 // Ignore editing decoration and paragraph wrappers in a plain table cell. For
@@ -78,6 +78,6 @@ export function tableSignature(table) {
     const structure=node=>node.nodeType===3?node.data:[node.tagName,...[...node.childNodes].map(structure)];
     return [...table.rows].map(row=>({section:row.parentElement.tagName,cells:[...row.cells].map(cell=>({
         tag:cell.tagName,colSpan:cell.colSpan,rowSpan:cell.rowSpan,text:cell.textContent.trim(),
-        shape:!cell.querySelector(':not(p)')&&cell.querySelectorAll('p').length<=1?'':JSON.stringify(structure(cell))
+        shape:!cell.querySelector(':not(p,button.table-value-action)')&&cell.querySelectorAll('p').length<=1?'':JSON.stringify(structure(cell))
     }))}));
 }

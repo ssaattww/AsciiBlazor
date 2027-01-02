@@ -99,13 +99,22 @@ try{
             await verifySource('* A1X\n* B2');
             continue;
         }
+        const retained=phase==='passive-release'||phase==='late-focus';
+        if(retained){
+            // A source read freezes the frame for saving; inspect the restored caret before that operation.
+            await controller.applyAppearance({});
+            const restored=field(), offset=savedBefore.focus.offset;
+            if(!restored || document.activeElement!==frame || active()!==restored || restored.value!=='* B2' ||
+                restored.selectionStart!==offset || restored.selectionEnd!==offset)
+                throw Error('受動的なフォーカス解除後の項目選択復元: '+phase+' '+JSON.stringify({
+                    owner:document.activeElement?.tagName,child:active()?.tagName,value:restored?.value,
+                    selection:[restored?.selectionStart,restored?.selectionEnd],expected:offset}));
+        }
         await verifySource('* A1\n* B2');
-        if (phase==='passive-release'||phase==='late-focus') {
-            if (document.activeElement!==frame || field()?.value!=='* B2') throw Error('受動的なフォーカス解除後の項目選択復元: '+phase);
-        } else if(phase==='outside-pointer'){
+        if(phase==='outside-pointer'){
             if(document.activeElement!==document.body||field())throw Error('外部操作後にフォーカスを奪った');
             frame.focus();
-        } else {
+        } else if(!retained){
             if(document.activeElement!==file || !save.getClientRects().length) throw Error('履歴復元でファイルメニューを閉じた: '+phase);
             save.focus();save.click();
             if(saves!==({ 'before-handoff':1,'in-transit':2,'late-focus-file':3,'late-focus-tab':4 })[phase]) throw Error('保存メニューを操作できない');

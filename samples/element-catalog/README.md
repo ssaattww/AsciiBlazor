@@ -30,4 +30,4 @@
 
 対応範囲の照合元：[AsciiDoc の構文リファレンス](https://docs.asciidoctor.org/asciidoc/latest/syntax-quick-reference/)・[言語ドキュメント](https://docs.asciidoctor.org/asciidoc/latest/)・[Asciidoctor.js の変換設定](https://docs.asciidoctor.org/asciidoctor.js/latest/processor/convert-options/)。同じ構文ファミリーには代表例を置きます。プラグイン独自構文と、別の出力形式専用の変換機能はこの文書の対象外です。
 
-[図の編集と共有](drawio.adoc)は 2 ページの Draw.io 図です。Windows 版で図をクリックして両方のページを見比べ、HTML を保存すると本文で見えていたページだけが共有されることを確認できます。
+[図の編集と共有](drawio.adoc)は 2 ページの Draw.io 図です。Windows 版で「図を編集」を選んで両方のページを見比べ、HTML を保存すると本文で見えていたページだけが共有されることを確認できます。
