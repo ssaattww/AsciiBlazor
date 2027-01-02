@@ -36,6 +36,8 @@ jobs:
       - name: Verify startup document arguments in the Windows app
         shell: powershell
         run: ./tests/Verify-StartupDocument.ps1 -ExePath artifacts/windows/AsciiBlazor.exe
+      - name: Publish standalone Draw.io setup for Windows x64
+        run: dotnet publish tools/InstallDrawio.cs -r win-x64 -c Release -o artifacts/drawio-setup
       - name: Exercise the locally installed official draw.io editor
         shell: powershell
         run: ./tests/Verify-DrawioPackage.ps1 -BuildDirectory artifacts/windows -EvidenceDirectory artifacts/verification
@@ -79,6 +81,13 @@ jobs:
         with:
           name: asciiblazor-diagrams-plugin
           path: artifacts/AsciiBlazor.Diagrams.zip
+          if-no-files-found: error
+          retention-days: 7
+      - name: Save independently installable Draw.io module
+        uses: actions/upload-artifact@v4
+        with:
+          name: asciiblazor-drawio-plugin
+          path: artifacts/AsciiBlazor.Drawio.zip
           if-no-files-found: error
           retention-days: 7
       - name: Save public verification evidence
