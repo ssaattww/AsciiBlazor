@@ -3,6 +3,7 @@ import { verifyCatalogClicks,verifyTableOwner } from "./click-owners.mjs";
 import { verifyBlockSource } from "./block-source.mjs";
 import { verifyListEntries, verifyListOwnership } from "./list-entries.mjs";
 import { verifyListScroll } from "./list-scroll.mjs";
+import { verifySaveFocus } from "./save-focus.mjs";
 import { verifyQuoteColor, verifyQuoteLimit } from "./quote-color.mjs";
 import { verifyInsertions, verifyDelayedInsertions } from "./insertions.mjs";
 import { verifyQuoteRanges } from "./quote-ranges.mjs";
@@ -162,6 +163,7 @@ try {
     await verifyImageEditing({page,frame,action,pick,evidence,temp});
     await verifyInsertions({page,frame,action,pick,evidence,temp});
     await verifyListScroll({page,frame,action,pick,evidence,temp});
+    await verifySaveFocus({page,frame,pick,evidence,temp});
     await verifyListEntries({page,frame,action,pick,evidence,temp,catalog});
     await verifyListOwnership({page,frame,action,pick,evidence,temp});
     await verifyBlockSource({page,frame,action,pick,evidence,temp,catalog});

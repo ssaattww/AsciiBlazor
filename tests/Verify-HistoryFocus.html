@@ -172,6 +172,16 @@ try{
     stroke('y',{ctrlKey:true});await verifySource('* A1\n* B',paint);
     append('X');await verifySource('* A1X\n* B',async()=>{await paint();openFile();});
     if(document.activeElement!==file||frame.contentDocument.querySelector('textarea'))throw Error('保存再開時に本文がメニューからフォーカスを奪った');
+    const second=frame.contentDocument.querySelector('[data-live-line="1"]');
+    second.focus();stroke('Enter');const nextField=active();
+    if(nextField?.tagName!=='TEXTAREA'||nextField.value!=='* B')throw Error('次の編集先を開けない');
+    // A late resume must leave a newer editor alone; repeated reads of that editor keep its own selection.
+    controller.resume();await controller.applyAppearance({});
+    if(active()!==nextField)throw Error('古い再開で編集先が変わった');
+    nextField.setSelectionRange(0,2,'backward');
+    await controller.read();await paint();await controller.read();controller.resume();await controller.applyAppearance({});
+    if(active()!==nextField||nextField.selectionStart!==0||nextField.selectionEnd!==2||nextField.selectionDirection!=='backward')
+        throw Error('連続読み取りで新しい編集先または選択範囲が変わった');
     document.querySelector('output').textContent='PASS';
 }catch(e){document.querySelector('output').textContent='FAIL: '+(e.stack||e.message);}
 </script></body></html>
