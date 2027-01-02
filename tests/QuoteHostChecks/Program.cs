@@ -7,6 +7,7 @@ using Microsoft.Extensions.Logging;
 
 await PluginManagementChecks.RunAsync(Path.Combine(AppContext.BaseDirectory,"plugins"));
 await ExportActions.RunAsync();
+await ImageInputChecks.RunAsync();
 await FilePreview.CheckOwnerSettingsAsync();
 await FilePreview.CheckMetadataCloseAsync();
 await FilePreview.CheckFigureTargetAsync();
