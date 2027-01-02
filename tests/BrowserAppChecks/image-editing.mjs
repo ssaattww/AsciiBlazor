@@ -39,7 +39,9 @@ export async function verifyImageEditing({page,frame,action,pick,evidence,temp})
     const copy=join(temp,"copy.adoc");await saved.saveAs(copy);
     const wanted=source.replace("a.svg[一枚目,24,12]","b.svg[改訂窓,80,40]").replace("b.svg[右]","b.svg[右だけ]");
     assert.equal(await readFile(copy,"utf8"),wanted);
-    await writeFile(join(folder,"pictures.adoc"),wanted);await action("ファイル","文書を閉じる");
+    await writeFile(join(folder,"pictures.adoc"),await readFile(copy));
+    await page.getByRole("button",{name:"コピーを取得できたことを確認",exact:true}).click();
+    await page.reload();await img("改訂窓").waitFor({state:"hidden"});
     await pick("フォルダを開く",folder);await page.getByRole("button",{name:"pictures.adoc",exact:true}).click();
     await img("右だけ").waitFor();await img("改訂窓").waitFor();
     await page.screenshot({path:join(evidence,"image-reopened.png")});

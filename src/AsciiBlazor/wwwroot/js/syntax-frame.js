@@ -1286,6 +1286,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
         submit(insertions.get(kind).raw);
     }
     async function requestTableLayout(input,insert){
+        if(imagePending)await imagePending;
         if(layoutOwner===active)return;
         const owner=layoutOwner=active, source=input.value;
         // An early context-menu action may precede the host handshake.

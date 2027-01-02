@@ -1146,6 +1146,10 @@ try {
     Click-VisibleButton $alt -Pointer
     Send-OwnedMenuKey '^a'
     Send-OwnedMenuKey 'Revised'
+    if ($ExportEvidencePath) {
+        $area=([System.Windows.Automation.AutomationElement]::FromHandle($AppHandle)).Current.BoundingRectangle
+        (Capture-GridPreview $area 'image-fields-windows').Dispose()
+    }
     Select-LiveLine '段落 3 行目' 'LeftRight'
     Send-OwnedMenuKey '{HOME}{RIGHT 4}'
     Open-MenuCommand '挿入' '表'
