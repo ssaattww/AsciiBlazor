@@ -1183,7 +1183,7 @@ try {
     }
     Send-OwnedMenuKey '+{F10}'
     $null=Wait-Until -Description 'Razor table row count is focused' -Condition {
-        $field=Find-VisibleName '行数'
+        $field=Find-RevealedName '行数' ([System.Windows.Automation.ControlType]::Spinner)
         $field -and $field.Current.HasKeyboardFocus
     }
     $image=Capture-GridPreview (Find-VisibleName '文書のプレビュー').Current.BoundingRectangle 'table-layout-windows'
