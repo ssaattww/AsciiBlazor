@@ -27,7 +27,7 @@
     {
         if (!first) return;
         await using var module = await JS.InvokeAsync<IJSObjectReference>("import", "./js/file-preview.js");
-        await module.InvokeVoidAsync("showTableInsertion", dialog);
+        await module.InvokeVoidAsync("showInlineEditor", dialog);
     }
     private Task Insert() => TemplateTableLayout.Empty.Resize(Count(rows), Count(columns), false) is { } raw
         ? Complete.InvokeAsync(raw) : Task.CompletedTask;

@@ -1,0 +1,46 @@
+import assert from "node:assert/strict";
+import {join} from "node:path";
+import {mkdir,readFile,writeFile} from "node:fs/promises";
+
+export async function verifyImageEditing({page,frame,action,pick,evidence,temp}){
+    const folder=join(temp,"images");await mkdir(folder);
+    const source="\ufeff= 画像\r\n\r\nimage::a.svg[一枚目,24,12]\r\n\r\n左 image:missing.svg[欠け] と image:b.svg[右] 奥\r\n\r\nNeighbor\r\n\r\n画像 image:a.svg[同名] と image:a.svg[同名]。\r\n\r\nimage::a.svg[名前,width=17,custom=keep]\r\n";
+    for(const name of ["a","b"])await writeFile(join(folder,name+".svg"),'<svg xmlns="http://www.w3.org/2000/svg" width="40" height="30"><rect width="40" height="30" fill="teal"/></svg>');
+    await writeFile(join(folder,"pictures.adoc"),source);
+    await pick("フォルダを開く",folder);
+    await page.getByRole("button",{name:"pictures.adoc",exact:true}).click();
+    const img=name=>frame().getByRole("img",{name,exact:true}).first();
+    const dlg=page.getByRole("dialog",{name:"画像の編集"});
+    const f=name=>dlg.getByRole("textbox",{name,exact:true});
+    const raw=dlg.locator("textarea");
+    await img("一枚目").click();await dlg.waitFor();
+    assert.equal(await raw.inputValue(),"image::a.svg[一枚目,24,12]");
+    await f("参照先").fill("b.svg");await f("代替テキスト").fill("改訂窓");
+    await f("表示幅").fill("10000");await dlg.getByRole("status").waitFor();
+    assert.equal(await raw.inputValue(),"image::b.svg[改訂窓,24,12]");
+    await f("表示幅").fill("80");await f("表示高さ").fill("40");
+    assert.equal(await raw.inputValue(),"image::b.svg[改訂窓,80,40]");
+    await page.screenshot({path:join(evidence,"image-fields.png")});
+    const neighbor=frame().getByText("Neighbor",{exact:true}).last();
+    await neighbor.click();const next=frame().locator("textarea:focus");
+    assert.equal(await next.inputValue(),"Neighbor");await img("改訂窓").waitFor();
+    assert.equal(await img("改訂窓").evaluate(e=>e.width),80);
+    await next.press("Control+z");await raw.waitFor();assert.equal(await raw.inputValue(),"image::a.svg[一枚目,24,12]");
+    await raw.press("Control+y");await page.waitForFunction(()=>document.querySelector(".image-source-editor textarea")?.value==="image::b.svg[改訂窓,80,40]");await neighbor.click();await img("改訂窓").waitFor();
+    await img("右").click();assert.equal(await raw.inputValue(),"image:b.svg[右]");
+    await f("代替テキスト").fill("破棄");await f("代替テキスト").press("Escape");await dlg.waitFor({state:"hidden"});await img("右").waitFor();
+    await img("右").click();await raw.fill("image:b.svg[手動]");
+    assert.equal(await f("代替テキスト").inputValue(),"手動");
+    await f("代替テキスト").fill("右だけ");await neighbor.click();await img("右だけ").waitFor();
+    await frame().getByRole("img",{name:"同名",exact:true}).last().click();
+    assert(await frame().locator("textarea:focus").evaluate(e=>e.readOnly));assert.equal(await dlg.count(),0);
+    await img("名前").click();assert.equal(await dlg.count(),0);
+    const [saved]=await Promise.all([page.waitForEvent("download"),action("ファイル","編集した文書のコピーをダウンロード")]);
+    const copy=join(temp,"copy.adoc");await saved.saveAs(copy);
+    const wanted=source.replace("a.svg[一枚目,24,12]","b.svg[改訂窓,80,40]").replace("b.svg[右]","b.svg[右だけ]");
+    assert.equal(await readFile(copy,"utf8"),wanted);
+    await writeFile(join(folder,"pictures.adoc"),wanted);await action("ファイル","文書を閉じる");
+    await pick("フォルダを開く",folder);await page.getByRole("button",{name:"pictures.adoc",exact:true}).click();
+    await img("右だけ").waitFor();await img("改訂窓").waitFor();
+    await page.screenshot({path:join(evidence,"image-reopened.png")});
+}

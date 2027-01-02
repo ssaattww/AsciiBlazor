@@ -10,13 +10,14 @@ const wait=ms=>new Promise(r=>setTimeout(r,ms));
 function check(value,msg){if(!value)throw Error(msg);}
 async function until(test,msg){for(let i=0;i<200;i++){if(test())return;await wait(10);}throw Error(msg);}
 const defaultTable='[cols="1,1"]\n|===\n|セル1・1 |セル1・2\n|セル2・1 |セル2・2\n|===';
-async function fixture(source,assets={},listEntries=[],layoutAnswer){
+async function fixture(source,assets={},listEntries=[],layoutAnswer,imageAnswer){
     const view=await prepareDocument(source,true,true);
     const plain=await view.render(view.imageTargets().map(t=>assets[t]),['External']);
     check(!plain.includes('live-block')&&!plain.includes('data-live-raw'),'export contains editor');
     const {html,slots}=view.editable(true), f=document.createElement('iframe');
     f.allow='focus-without-user-activation *';f.style='width:800px;height:450px';f.sandbox.add('allow-scripts','allow-same-origin');document.body.append(f);
     const calls=[];const ctrl=mountVisual(f,html,{invokeMethodAsync:async(method,...args)=>{
+        if(method==='EditImageSource')return imageAnswer?.(...args) ?? null;
         if(method==='EditTemplateTable')return layoutAnswer?layoutAnswer(...args):args[1]===null?{raw:defaultTable}:null;
         if(method==='ReadLiveImages')return {values:args[1].map(t=>assets[t]),editableFigures:[]};
         calls.push([method,...args]);return false;
@@ -248,25 +249,21 @@ try {
         const svg='data:image/svg+xml;base64,'+btoa('<svg xmlns="http://www.w3.org/2000/svg" width="16" height="8"/>');
         const assets={'fig/a.svg':svg,'fig/b.svg':svg};
         const source='= 画像\n:imagesdir: fig\n\n.観測窓\nimage::a.svg[一枚目,24,12]\n\n手前 image:a.svg[左] と image:b.svg[右] 奥';
-        const x=await fixture(source,assets);
-        async function clickImage(line,index){
-            const parent=x.at(line);check(parent,'no image slot '+line);const img=parent.querySelectorAll('img')[index];
-            check(img,'no rendered image '+line);img.click();await wait(0);return parent.querySelector('fieldset');
-        }
-        let box=await clickImage(4,0);check(box,'no block image helper');
-        function field(label,v){
-            const el=box.querySelector('[aria-label="'+label+'"]');el.focus();el.value=v;el.dispatchEvent(new Event('input',{bubbles:true}));
-        }
-        const dest=box.querySelector('[aria-label="参照先"]');
-        dest.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,button:0}));
-        x.input().blur();await Promise.resolve();
-        check(dest.isConnected,'image form removed while pointer moved from source to field');
-        dest.focus();dest.dispatchEvent(new PointerEvent('pointerup',{bubbles:true,button:0}));dest.click();
-        field('参照先','b.svg');field('代替テキスト','改訂窓');field('表示幅','80');field('表示高さ','40');
-        box.querySelector('[aria-label="表示高さ"]').blur();
+        // The product Razor fields run in BrowserAppChecks (image-editing.mjs).
+        // Here the real renderer and MessageChannel must address the exact source
+        // even when a delayed host answer arrives after the pointer moved away.
+        const seen=[];let answer;
+        const x=await fixture(source,assets,[],null,(session,raw,index)=>{
+            seen.push({session,raw,index});return new Promise(r=>answer=r);
+        });
+        x.at(4).querySelector('img').click();await until(()=>seen.length===1,'block image request');
+        check(seen[0].raw==='image::a.svg[一枚目,24,12]'&&seen[0].index===0,'wrong block reference');
+        answer({raw:'image::b.svg[改訂窓,80,40]',restoreFocus:false});
         await until(()=>x.at(4).querySelector('img')?.alt==='改訂窓'&&x.at(4).querySelector('img').width===80,'image repaint');
-        box=await clickImage(6,1);check(box,'no inline image helper');field('代替テキスト','右だけ');box.querySelector('[aria-label="代替テキスト"]').blur();
-        try { await until(()=>x.at(6).querySelectorAll('img')[1]?.alt==='右だけ','inline image repaint'); }catch(e){throw Error(e.message+' '+x.at(6).outerHTML.slice(0,1600)+' '+JSON.stringify(await x.read()));}
+        x.at(6).querySelectorAll('img')[1].click();await until(()=>seen.length===2,'inline image request');
+        check(seen[1].raw==='image:b.svg[右]'&&seen[1].index===0,'wrong inline reference');
+        answer({raw:'image:b.svg[右だけ]',restoreFocus:false});
+        await until(()=>x.at(6).querySelectorAll('img')[1]?.alt==='右だけ','inline image repaint');
         const changed=await x.read();
         check(changed.find(e=>e.line===4)?.text==='image::b.svg[改訂窓,80,40]','block image save');
         check(changed.find(e=>e.line===6)?.text==='手前 image:a.svg[左] と image:b.svg[右だけ] 奥','wrong inline image saved');
@@ -292,15 +289,14 @@ try {
     }
     {
         // Start with a raw macro, not a click on the rendered image.
-        const x=await fixture('= T\n\n左 image:a.svg[一] と image:b.svg[二] 右');
+        let requested;
+        const x=await fixture('= T\n\n左 image:a.svg[一] と image:b.svg[二] 右',{},[],null,(session,raw,index,caret,label,x,y,width,field)=>{
+            requested={raw,index,caret,field};return {raw:raw.replace('[二]','[手動]'),restoreFocus:false};
+        });
         x.focus(2);x.input().setSelectionRange(23,23);x.key('ContextMenu');
-        let field=x.d.querySelector('.image-options [aria-label="代替テキスト"]');
-        check(field?.value==='二','raw context picked the wrong image');
-        field.value='改訂';field.dispatchEvent(new Event('input',{bubbles:true}));
-        check(x.input().value==='左 image:a.svg[一] と image:b.svg[改訂] 右','image GUI and source diverged');
-        x.input().value='左 image:a.svg[一] と image:b.svg[手動] 右';x.input().dispatchEvent(new Event('input',{bubbles:true}));
-        check(field.value==='手動','raw image edit did not update GUI');
-        field.blur();await wait(0);check((await x.read()).length===1,'image edit lost');
+        await until(()=>!!requested,'raw context image request');
+        check(requested.index===1&&requested.caret===23&&requested.field,'raw context picked the wrong image');
+        check((await x.read())[0]?.text==='左 image:a.svg[一] と image:b.svg[手動] 右','image edit lost');
         x.ctrl.close();x.f.remove();
     }
     {
@@ -323,16 +319,18 @@ try {
     {
         const src='Photo image:missing.svg[First] and image:shown.svg[Second] end.';
         const svg='data:image/svg+xml;base64,'+btoa('<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12"/>');
-        const x=await fixture(src,{'shown.svg':svg});
+        let answer,selected;
+        const x=await fixture(src,{'shown.svg':svg},[],null,(session,raw)=>{selected=raw;return new Promise(r=>answer=r);});
         const image=x.at(0).querySelector('img');check(image.alt==='Second'&&x.at(0).querySelectorAll('img').length===1,'missing-image fixture');
-        image.click();const box=x.d.querySelector('.image-options');
-        check(x.input()?.value==='image:shown.svg[Second]'&&x.at(0).textContent.includes(' end.'),'inline macro replaced its paragraph');
-        check(box?.querySelector('[aria-label=参照先]').value==='shown.svg','absent image shifted macro identity');
-        const alt=box.querySelector('[aria-label=代替テキスト]');alt.value='Visible';alt.dispatchEvent(new Event('input',{bubbles:true}));
+        image.click();await until(()=>!!answer,'image next to missing image');
+        check(selected==='image:shown.svg[Second]'&&x.at(0).textContent.includes(' end.'),'inline macro replaced its paragraph');
+        answer({raw:'image:shown.svg[Visible]',restoreFocus:false});
         check((await x.read())[0].text===src.replace('Second','Visible'),'edited wrong macro in mixed results');
         x.ctrl.close();x.f.remove();
-        const y=await fixture('Photo image:shown.svg[Same] image:shown.svg[Same] end.',{'shown.svg':svg});
-        y.at(0).querySelectorAll('img')[1].click();check(!y.d.querySelector('.image-options')&&y.input().readOnly,'ambiguous identical images accepted a guessed index');
+        let requests=0;
+        const y=await fixture('Photo image:shown.svg[Same] image:shown.svg[Same] end.',{'shown.svg':svg},[],null,()=>{requests++;return null;});
+        y.at(0).querySelectorAll('img')[1].click();await wait(30);
+        check(requests===0&&y.input().readOnly,'ambiguous identical images accepted a guessed index');
         y.ctrl.close();y.f.remove();
     }
     {

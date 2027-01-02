@@ -354,7 +354,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
             if(e.key==='Escape'){e.preventDefault();if(helper){off();input.focus();return;}finish();b.el.focus();}
             if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();finish();b.el.focus();}
         });
-        if(!marker)imageFields(b,input,0,holder);
+        if(!marker)imageFields(input,0);
         input.focus({preventScroll:true});const caret=Math.min(original.length,Math.max(0,(offset??start)-start));
         input.setSelectionRange(caret,caret);width();
     }
@@ -1183,43 +1183,36 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
                 e.preventDefault();edit(next,up||down?Math.min(start,next.raw.length):dir<0?next.raw.length:0);
             }
         });
-        if(b.group.kind==='image'||imageIndex!==null||/^image::/.test(b.raw))imageFields(b,input,imageIndex??0);
+        if(b.group.kind==='image'||imageIndex!==null||/^image::/.test(b.raw))imageFields(input,imageIndex??0);
         input.focus({preventScroll:true});input.setSelectionRange(offset,offset);grow(input);
     }
     function imageMacros(raw){return [...raw.matchAll(/(?<![\\\w])image:{1,2}([^\s[\]]+)\[([^\]\n]*)\]/gu)];}
-    function imageFields(b,raw,index,owner=b.el){
-        // Positional macros have an unambiguous round trip. Named/quoted attributes
-        // remain available in the same inline source editor; never normalize or discard them.
-        const parse=()=>{
-            const candidates=imageMacros(raw.value);
-            const m=candidates[index];if(!m||/[="'\\]/.test(m[2]))return;
-            const args=m[2]?m[2].split(','):[];
-            if(args.length>3)return;
-            return {m,args,prefix:m[0].startsWith('image::')?'image::':'image:'};
+    let imagePending;
+    async function imageFields(input,index,field=false){
+        const owner=active, block=owner.block, source=input.value, original=block.raw;
+        await connected;
+        if(active!==owner||input.value!==source)return;
+        const rect=input.getBoundingClientRect(), channel=new MessageChannel();
+        const done=Promise.withResolvers();imagePending=done.promise;layoutOwner=owner;
+        block.el.style.paddingBottom='9rem';input.style.opacity='0';
+        channel.port1.onmessage=({data})=>{
+            channel.port1.close();if(imagePending===done.promise)imagePending=null;
+            if(layoutOwner===owner)layoutOwner=null;
+            block.el.style.removeProperty('padding-bottom');input.style.removeProperty('opacity');
+            if(typeof data?.raw==='string' && data.raw!==source && block.raw===original){
+                if(active===owner)setText(data.raw,owner.inline?0:input.selectionStart);
+                else {
+                    const old=snapshot(block.group), inline=owner.inline;
+                    setRaw(block,inline?inline.prefix+data.raw+inline.suffix:data.raw);
+                    record(block.group,old,snapshot(block.group),block.group.blocks.indexOf(block),inline?.start??0);
+                    if(active?.block!==block)paint(block);dirty();
+                }
+            }
+            if(data && active===owner){finish();if(data.restoreFocus)block.el.focus({preventScroll:true});}
+            if(typeof data?.history==='boolean')history(data.history);
+            done.resolve();
         };
-        if(!parse())return;
-        b.el.querySelector('.image-options')?.remove();
-        const box=document.createElement('fieldset'),legend=document.createElement('legend');box.className='image-options';legend.textContent='画像の設定';box.append(legend);
-        const fields=['参照先','代替テキスト','表示幅','表示高さ'].map((caption,i)=>{
-            const label=document.createElement('label'),el=document.createElement('input');label.textContent=caption;label.append(el);box.append(label);
-            el.setAttribute('aria-label',caption);
-            if(i>1)el.inputMode='numeric';
-            el.addEventListener('input',()=>{
-                const parsed=parse();if(!parsed)return;
-                const {m,args,prefix}=parsed, value=el.value;
-                const invalid=i>1?!/^(?:[1-9]\d{0,3})?$/.test(value):i===1?/[\[\]\r\n,\\"'=]/.test(value):!value||/[\s\[\]]/.test(value);
-                el.setCustomValidity(invalid?'表記を確認してください。':'');if(invalid){el.reportValidity();return;}
-                if(i)args[i-1]=value;
-                const adjusted=prefix+(i?m[1]:value)+'['+args.join(',')+']';
-                setText(raw.value.slice(0,m.index)+adjusted+raw.value.slice(m.index+m[0].length),m.index);
-            });
-            return el;
-        });
-        const sync=()=>{const p=parse();box.disabled=!p;if(p){[p.m[1],...p.args].forEach((v,i)=>fields[i].value=v);for(let i=1+p.args.length;i<4;i++)fields[i].value='';}};
-        sync();raw.oninput=sync;
-        box.addEventListener('focusout',()=>queueMicrotask(finishUnfocused));
-        box.addEventListener('keydown',e=>{if(e.key==='Escape'&&active?.block===b){e.preventDefault();setText(active.initial,0);finish();b.el.focus();}});
-        owner.append(box);
+        port.postMessage({type:'image-editor',raw:source,index,caret:input.selectionStart,label:input.getAttribute('aria-label'),field,x:rect.left,y:rect.top,width:rect.width},[channel.port2]);
     }
     function canTitle(b){return b.group.blocks[0]===b && (b.group.line===headerLine || (empty && b.group.tail) || (headerLine===null && b.group.line===0));}
     function changeKind(prefix){
@@ -1323,13 +1316,9 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
         if(active.cellStart!==undefined){finish();edit(b,0);input=active.input;}
         off();
         if(active.inline&&active.inline.marker!==null){inlineStyleMenu(b,input);return;}
-        const macros=[...input.value.matchAll(/(?<![\\\w])image:{1,2}[^\s[\]]+\[[^\]\n]*\]/gu)];
+        const macros=imageMacros(input.value);
         const index=macros.findIndex(m=>m.index<=input.selectionStart&&input.selectionStart<=m.index+m[0].length);
-        if(index>=0||b.group.kind==='image'){
-            imageFields(b,input,Math.max(0,index),active.inline?.holder||b.el);
-            const field=b.el.querySelector('.image-options input');
-            if(field){field.focus();field.select();return;}
-        }
+        if(index>=0){imageFields(input,index,true);return;}
         if(port&&input.value.startsWith('[cols=')){requestTableLayout(input);return;}
         genericHelper();
     }
@@ -1605,7 +1594,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
             if(option)option.disabled=false;
             for(const image of document.querySelectorAll('img[data-editable-diagram]'))syncFigureHandle(image);
         }
-        port.onmessage=({data,ports})=>{
+        port.onmessage=async({data,ports})=>{
             if(data?.type==='appearance'){ports[0]?.postMessage(replaceAppearance(data.layout));return;}
             if(data?.type==='colored-code'){
                 const b=groups.flatMap(g=>g.blocks).find(b=>b.id===data.id);
@@ -1771,6 +1760,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
                 return;
             }
             pendingHistoryFocus?.(false);
+            if(imagePending)await imagePending;
             const value=changes();document.body.inert=true;ports[0]?.postMessage(value);
         };
         dirty();

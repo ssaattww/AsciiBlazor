@@ -114,6 +114,10 @@ else if (visual is not null)
         {
             <ElementMetadataEditor @key="meta" @ref="elementEditor" Text="@meta.Draft" InitialOffset="@meta.InitialOffset" Label="@(meta.EntryPart is int part ? $"項目本文 {meta.FrameLine+1} 行目 {part} 番目の AsciiDoc 構文" : "属性を含む要素の AsciiDoc 構文")" TextChanged="text => UpdateMetadataDraft(meta, text)" PositionStyle="@meta.Position.Style" Commit="exit => CommitMetadataAsync(meta, exit)" />
         }
+        @if (imageEdit is { } image)
+        {
+            <ImageSourceEditor @key="image" Source="@image.Original" Label="@image.Label" Index="image.Index" Caret="image.Caret" FocusField="image.Field" X="image.X" Y="image.Y" Width="image.Width" Changed="s => { image.Raw=s; CloseGuard.IsDirty=Dirty; }" Close="cancel => FinishImage(image,cancel)" History="reverse => FinishImage(image,false,reverse)" Save="async () => { await SaveDocumentAsync(); }" />
+        }
         @if (tableLayout is { } layout)
         {
             @if (layout.X is int x && layout.Y is int y)
@@ -149,7 +153,7 @@ else if (preview is not null)
     private bool openExportAfterRender;
     private bool busy { get => CloseGuard.IsBusy || panel == Panel.Settings; set => CloseGuard.IsBusy = value; }
     private bool requiresExportWarning, editing, confirmOpen;
-    private bool Dirty => metadataEdit?.HasChanges == true || (visual is null ? buffer?.IsDirty == true : visualDirty || visualSource != buffer?.Original);
+    private bool Dirty => imageEdit is { } im && im.Raw != im.Original || metadataEdit?.HasChanges == true || (visual is null ? buffer?.IsDirty == true : visualDirty || visualSource != buffer?.Original);
     private DocumentEditBuffer? buffer;
     private int quoteCount;
     private string path = "";
