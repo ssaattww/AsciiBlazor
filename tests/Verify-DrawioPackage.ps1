@@ -97,6 +97,7 @@ try {
     [xml]$saved=[IO.File]::ReadAllText($sample)
     [xml]$model=$saved.DocumentElement.GetAttribute('content')
     if (!$saved.DocumentElement.InnerText.Contains('CI-Edited') -or @($model.mxfile.diagram).Count -ne 2 -or (Get-FileHash $doc).Hash -ne $base) { throw 'Existing draw.io model or source document changed unexpectedly.' }
+    & $test -ExePath $exe -StartupArguments @($doc) -DrawioMode 'reopen-saved' -DrawioEvidence $evidence
     & $test -ExePath $exe -StartupArguments @($doc) -DrawioMode 'new' -DrawioEvidence $evidence
     $updated=[IO.File]::ReadAllText($doc)
     $refs=[regex]::Matches($updated,'image::(figure-[0-9a-f]{32}\.drawio\.svg)\[図\]')
