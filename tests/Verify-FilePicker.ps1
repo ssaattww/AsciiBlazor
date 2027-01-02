@@ -1209,6 +1209,18 @@ try {
         }
         Write-Host "Native mouse move: requested=$($point.X),$($point.Y) actual=$($actual.X),$($actual.Y)"
     }
+    function Click-GridPencil([string]$value, [string]$label) {
+        $r=(Get-GridCell $value).Current.BoundingRectangle
+        $p=[AppSmokeInput+POINT]::new()
+        $p.X=[int]($r.Left+$r.Width/2);$p.Y=[int]($r.Top+$r.Height/2)
+        $area=(Find-VisibleName '文書のプレビュー').Current.BoundingRectangle
+        $pids=@($process.Id)+@(Get-CimInstance Win32_Process -Filter "Name = 'msedgewebview2.exe'" | Where-Object { $_.CommandLine -like "*$userData*" } | ForEach-Object { $_.ProcessId })
+        Move-GridPointer $p $area $pids
+        $button=Wait-Until -Description "Hover reveals $label" -Condition { Get-PickerItem $label }
+        $image=Capture-GridPreview $area ("grid-pencil-"+($label -replace '[^0-9]+','-')+"hover")
+        $image.Dispose()
+        Click-VisibleButton $button -Pointer
+    }
     function Capture-GridPreview($area,[string]$Name) {
         if ([AppSmokeInput]::GetForegroundWindow() -ne $AppHandle) { throw 'Grid screenshot lost foreground.' }
         $bitmap=[Drawing.Bitmap]::new([int]$area.Width,[int]$area.Height)
@@ -1350,8 +1362,7 @@ try {
     $gridEmpty=$gridBefore.Replace('cols="1,1"','cols="1,1,1"').Replace('|Name|Value','|Name||Value').Replace('|Left|Right',"|||`r`n|Left||Right")
     Assert-GridBytes $gridEmpty
     Use-FilePicker $gridPath
-    $emptyCell=Get-GridCell '空のセル (2 行 2 列)'
-    Click-VisibleButton $emptyCell -Pointer
+    Click-GridPencil '空のセル (2 行 2 列)' '2 行 2 列の値を編集'
     $null=Wait-Until -Description 'Empty center opens its own editor, not the adjacent plus' -Condition {
         $edit=Get-PickerItem '2 行 2 列のセル' $true
         $edit -and $edit.Current.HasKeyboardFocus -and $edit.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -ceq ''
@@ -1362,8 +1373,7 @@ try {
         $edit -and $edit.Current.HasKeyboardFocus -and $edit.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -ceq 'New'
     }
     # Distinct header/body text proves the exact cell still owns input after an empty column reopens.
-    $item=Get-GridCell 'Right'
-    Click-VisibleButton $item -Pointer
+    Click-GridPencil 'Right' '3 行 3 列の値を編集'
     $null=Wait-Until -Description 'Click opened the original neighboring cell' -Condition {
         $edit=Get-PickerItem '3 行 3 列のセル' $true
         $edit -and $edit.Current.HasKeyboardFocus -and $edit.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -ceq 'Right'
@@ -1820,7 +1830,8 @@ try {
     [IO.File]::WriteAllText($liveQuoteFile,$unsaved,$withBom)
     Use-FilePicker $liveQuoteFile
     Assert-PreviewText @('READ-THREE') @('READ-FOUR','READ-FIVE')
-    Select-LiveLine '原文 6 行目' $directive
+    Click-VisibleButton (Wait-Until -Description 'Edit quotation target and range' -Condition { Get-PickerItem '引用元・範囲を変更' }) -Pointer
+    $null=Wait-Until -Description 'Only the include directive is editable' -Condition { (Read-ListEditor '原文 6 行目') -ceq $directive }
     Assert-PreviewText @('READ-THREE','引用元と範囲') @('READ-FOUR','READ-FIVE')
     $null=Assert-PreviewFillsWindow 'live-quote-selected' '文書のプレビュー'
     $excerpt=Wait-Until -Description 'Selected quotation excerpt' -Condition { Find-RevealedName '引用内容（読み取り専用）' ([System.Windows.Automation.ControlType]::Group) $true }
@@ -1831,7 +1842,8 @@ try {
         !$shown.Contains('引用元と範囲') -and $shown.Contains('READ-THREE') -and !$shown.Contains('READ-FOUR') -and !$shown.Contains('READ-FIVE') -and $null -eq (Read-ListEditor '原文 6 行目')
     }
     $null=Assert-PreviewFillsWindow 'live-quote-reclick-escape' '文書のプレビュー'
-    Select-LiveLine '原文 6 行目' $directive
+    Click-VisibleButton (Wait-Until -Description 'Edit quotation target and range' -Condition { Get-PickerItem '引用元・範囲を変更' }) -Pointer
+    $null=Wait-Until -Description 'Only the include directive is editable' -Condition { (Read-ListEditor '原文 6 行目') -ceq $directive }
     Send-OwnedMenuKey '{END}{LEFT}{BACKSPACE}5'
     Select-LiveLine '段落 9 行目' 'Neighbor'
     Assert-PreviewText @('READ-THREE','READ-FOUR','READ-FIVE') @('SKIP-SECOND','SKIP-LAST','引用元を取得できません')
@@ -1871,7 +1883,17 @@ try {
     }
     Assert-LiveQuota $false
     $firstDirective='include::quote-assets/Q0.cs[lines=1]'
-    Select-LiveLine '原文 5 行目' $firstDirective
+    # Five quotes have the same action label; click only the action in Q0's owned group.
+    $firstQuote=Wait-Until -Description 'First quota citation group' -Condition {
+        Find-RevealedName '原文 5 行目' ([System.Windows.Automation.ControlType]::Group) $true
+    }
+    $firstRange=Wait-Until -Description 'Range action inside the first quota citation' -Condition {
+        Find-DialogControl $firstQuote ([System.Windows.Automation.AutomationElement]::NameProperty) '引用元・範囲を変更'
+    }
+    Click-VisibleButton $firstRange -Pointer
+    $null=Wait-Until -Description 'Only Q0 include directive focused for live budget edit' -Condition {
+        (Read-ListEditor '原文 5 行目' -RequireKeyboardFocus) -ceq $firstDirective
+    }
     Send-OwnedMenuKey '^a'
     [Windows.Forms.Clipboard]::SetText('ordinary source')
     Send-OwnedMenuKey '^v'

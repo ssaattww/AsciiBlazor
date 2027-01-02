@@ -54,10 +54,10 @@ internal sealed class EditableDiagramSvg
         if (!HasEmbeddedModel(svg)) return svg;
         var xml = Parse(new UTF8Encoding(false, true).GetString(svg).TrimStart('\uFEFF'));
         if (xml.Root?.Name != Svg + "svg" || xml.Root.Attribute("content") is not { } embedded) return svg;
-        // Draw.io exports an empty canvas as a transparent 1×1 SVG. Keep the
-        // shared image as-is but provide a separate editing affordance.
-        needsEditHandle = xml.Root.Attribute("width")?.Value is "1" or "1px" &&
-            xml.Root.Attribute("height")?.Value is "1" or "1px" && ModelOf(xml) is not null;
+        // A usable embedded model gets its own edit button, irrespective of the picture's size.
+        // A malformed model cannot be edited; its stripped SVG can still be displayed.
+        try { needsEditHandle = ModelOf(xml) is not null; }
+        catch (XmlException) { needsEditHandle = false; }
         // Include only the SVG drawing. In particular do not share other pages from the mxfile.
         embedded.Remove();
         xml.Descendants(Svg + "metadata").Remove();

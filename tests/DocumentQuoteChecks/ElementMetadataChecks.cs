@@ -21,6 +21,7 @@ internal static class ElementMetadataChecks
             ("[source,java]", "----  \nint x;\n----  ", "listing", 1),
             ("[NOTE]", "====  \nFirst\nSecond\n====  ", "admonition", 0),
             ("[cols=\"1,1\"]", "|===  \n|Left|Right\n|===  ", "table", 0),
+            ("[#weather.custom]\n// 注記\n.観測\n[cols=\"1,1\"]", "|===\n|朝 |八度\n|昼 |十二度\n|===", "table", 0),
         })
         {
             const int start = 3;
@@ -38,6 +39,15 @@ internal static class ElementMetadataChecks
                 "Incorrect physical ownership: " + metadata);
             var edited = expected + "X";
             Require(ElementMetadata.Replace(source, range!, edited) == source.Replace(local, local + "X"), "Untouched original bytes changed: " + metadata);
+        }
+
+        foreach (var (text,context) in new[] { ("NOTE: 調整","admonition"), ("TIP: 助言","admonition"), ("  字下げ","literal") })
+        {
+            var doc = text+"\r\n\r\nNeighbor";
+            ElementMetadata.Node[] nodes = [new(0,context,null,1), new(2,"paragraph",null,1)];
+            var owner = ElementMetadata.Resolve(doc,ElementMetadata.Prepare(doc,nodes),nodes,[]);
+            Require(ElementMetadata.MightHaveMetadata(doc) && ElementMetadata.Read(doc,owner[0]) == text &&
+                !owner.ContainsKey(2),"Unattributed one-line element retains its tag or indentation");
         }
 
         foreach (var (style, delimiter, context) in new (string, string, string)[]

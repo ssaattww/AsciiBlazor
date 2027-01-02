@@ -49,7 +49,7 @@ try{
     frame.allow='focus-without-user-activation *';
     frame.sandbox.add('allow-scripts','allow-same-origin');
     document.body.append(frame);
-    const control=mountVisual(frame,again.html,{invokeMethodAsync:async(method,...args)=>method==='ReadLiveImages'?{values:args[1].map(()=>data),smallEditableFigures:[]}:null},1);
+    const control=mountVisual(frame,again.html,{invokeMethodAsync:async(method,...args)=>method==='ReadLiveImages'?{values:args[1].map(()=>data),editableFigures:[]}:null},1);
     async function readEdits(){
         const edits=await control.read();control.resume();
         for(let i=0;i<100&&frame.contentDocument.body.inert;i++)await new Promise(r=>setTimeout(r,1));
@@ -78,6 +78,8 @@ try{
         const host=d.querySelector('[data-live-line="'+(line-1)+'"]');
         if(!host?.querySelector('p')||host.textContent.startsWith('原文'))throw Error('複数行段落の表示から編集できない: '+line);
     }
+    // This fixture exercises frame slots without a .NET host. The actual
+    // catalog tests also click notes and literals in the C#-owned full-line editor.
     for(const [line,selector] of [[36,'h3'],[113,'td'],[115,'td'],[117,'td'],[119,'td'],[121,'td'],[158,'pre'],[225,'p'],[280,'blockquote']]){
         const host=d.querySelector('[data-live-line="'+(line-1)+'"]');
         const rendered=host?.closest(selector)||host?.querySelector(selector);

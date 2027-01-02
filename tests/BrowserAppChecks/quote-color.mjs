@@ -5,6 +5,11 @@ import {join} from "node:path";
 // The browser distribution intentionally has no dynamic lexical plugin. The
 // actual C# host still computes markers; the installed DLL is exercised by
 // QuoteHostChecks and native Windows CI.
+function rangeAction(code){
+    return code.locator("xpath=ancestor::*[contains(concat(' ',normalize-space(@class),' '),' live-block ')][1]")
+        .getByRole("button",{name:"引用元・範囲を変更",exact:true});
+}
+
 export async function verifyQuoteColor({page,frame,action,pick,evidence,temp,measure=false}){
     const dir=join(temp,"quote-colors"), file=join(dir,"colors.adoc"), asset=join(dir,"Reading.cs");
     await mkdir(dir,{recursive:true});
@@ -72,7 +77,7 @@ export async function verifyQuoteColor({page,frame,action,pick,evidence,temp,mea
         assert.equal(await quoted().locator('[class^="tok-"]').count(),0);
     }
     async function select(attrs){
-        await quoted().click();await quoteEditor.waitFor();await quoteEditor.press("Home");
+        await rangeAction(quoted()).click();await quoteEditor.waitFor();await quoteEditor.press("Home");
         assert.equal(await quoteEditor.inputValue(),directive(attrs));
     }
     async function set(before,after,expected){
@@ -155,7 +160,7 @@ export async function verifyQuoteLimit({page,frame,action,pick,evidence,temp,obs
         await cells.nth(2).scrollIntoViewIfNeeded();
     }
     const select=async text=>{
-        await last().locator("xpath=ancestor::*[contains(concat(' ',normalize-space(@class),' '),' live-block ')][1]").focus();
+        await rangeAction(last()).focus();
         await page.keyboard.press("Enter");await textbox.waitFor();
         assert.equal(await textbox.inputValue(),text);
     };

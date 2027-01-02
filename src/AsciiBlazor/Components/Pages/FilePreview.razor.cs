@@ -41,7 +41,7 @@ public partial class FilePreview : IAsyncDisposable
             await controller.InvokeVoidAsync("insertElement", kind);
     }
 
-    public sealed record LiveImages(string[] Values, string[] SmallEditableFigures);
+    public sealed record LiveImages(string[] Values, string[] EditableFigures);
 
     [JSInvokable]
     public async Task<LiveImages> ReadLiveImages(int session, string[] targets)
@@ -51,7 +51,7 @@ public partial class FilePreview : IAsyncDisposable
         var resolver = new DocumentImages(path);
         var result = new List<string>(targets.Length);
         foreach (var target in targets) result.Add(await resolver.ReadAsync(target));
-        return session == visualSession ? new(result.ToArray(), resolver.SmallEditableFigures.Count != 0 && FigureEditor is not null ? [.. resolver.SmallEditableFigures] : []) : new([], []);
+        return session == visualSession ? new(result.ToArray(), resolver.EditableFigures.Count != 0 && FigureEditor is not null ? [.. resolver.EditableFigures] : []) : new([], []);
     }
 
     /// <summary>編集中のコードだけを現在有効なプラグインで色分けします。</summary>
@@ -85,6 +85,16 @@ public partial class FilePreview : IAsyncDisposable
             }).ToArray();
         }
         catch (Exception ex) when (ex is not (OutOfMemoryException or AccessViolationException)) { return null; }
+    }
+
+    /// <summary>表の原文編集を閉じる前に、保存時と同じ基準で一つの表として読み戻せるかを確かめます。</summary>
+    [JSInvokable]
+    public async Task<bool> ValidateTableSource(int session, string raw, Dictionary<string, string>? context)
+    {
+        if (session != visualSession || !syntaxMode || visual is null) return false;
+        await using var module = await JS.InvokeAsync<IJSObjectReference>("import", "./js/file-preview.js");
+        return await module.InvokeAsync<bool>("verifyTableRanges",
+            new TableVerification(null, [], [new TableFragment(raw, context)]));
     }
 
     /// <summary>一つの表で、原文と表示セルの境界が一致する場合だけ挿入候補を返します。</summary>

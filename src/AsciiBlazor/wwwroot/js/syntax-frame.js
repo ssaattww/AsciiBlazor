@@ -125,14 +125,28 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
     const cellName=(cell,value)=>value||'空のセル ('+(cell.parentElement.rowIndex+1)+' 行 '+(cell.cellIndex+1)+' 列)';
     function syncFigureHandle(image){
         const existing=image.nextElementSibling?.matches('button.drawio-handle')?image.nextElementSibling:null;
-        if(!figuresAvailable||!image.hasAttribute('data-small-diagram')){existing?.remove();return;}
+        if(!figuresAvailable||!image.hasAttribute('data-editable-diagram')){existing?.remove();return;}
         if(existing)return;
         const button=document.createElement('button');
         button.type='button';button.className='drawio-handle';button.textContent='図を編集';image.after(button);
     }
+    // Keep the button free of authored text: copying a cell or comparing its
+    // rendered value must never include the pencil icon.
+    function showCellValueAction(cell){
+        const button=document.createElement('button');
+        button.type='button';button.className='table-value-action';button.tabIndex=-1;
+        button.ariaLabel=(cell.parentElement.rowIndex+1)+' 行 '+(cell.cellIndex+1)+' 列の値を編集';
+        button.title=button.ariaLabel;cell.append(button);
+    }
     function paint(b) {
         paintContent(b);
-        for(const image of b.el.querySelectorAll('img[data-small-diagram]'))syncFigureHandle(image);
+        if(b.group.quoteDirective){
+            const button=document.createElement('button');
+            button.type='button';button.className='quote-range-action';button.textContent='引用元・範囲を変更';
+            button.onclick=e=>{e.stopPropagation();edit(b,0);};
+            b.el.append(button);
+        }
+        for(const image of b.el.querySelectorAll('img[data-editable-diagram]'))syncFigureHandle(image);
         // A newly restored block must not reuse a picture allocated by an older document quota.
         if(port)for(const node of b.el.querySelectorAll('[data-diagram-line]')){
             if(node.querySelector('img'))updateDiagram(node,b.raw,'作図を更新中…');
@@ -140,8 +154,10 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
         const table=localTable(b);
         b.el.classList.toggle('editable-table',!!table);
         if(table){
+            const grid=tableGrid(b.raw,table);
             for(const row of table.rows)for(const cell of row.cells){
                 cell.tabIndex=0;cell.setAttribute('aria-label',cellName(cell,cell.textContent.trim()));
+                if(grid?.canEditCell(row.rowIndex,cell.cellIndex))showCellValueAction(cell);
             }
         }
         if(b.el.parentElement?.tagName==='LI')b.el.parentElement.setAttribute('aria-label',b.el.textContent);
@@ -576,38 +592,15 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
             // Restore the previous inline token without replacing the newly clicked sibling.
             if(active?.inline && active.block===b)finish(true);
             if(g.definition){edit(b,0);return;}
-            const cell=event.target.closest('td,th');
-            if(cell&&el.contains(cell)){
-                if(cell.closest('table')!==localTable(b))return;
-                const caret=document.caretRangeFromPoint?.(event.clientX,event.clientY);
-                let at=null;if(caret&&cell.contains(caret.startContainer)){
-                    const r=document.createRange();r.selectNodeContents(cell);r.setEnd(caret.startContainer,caret.startOffset);at=r.toString().length;
-                }
-                if(editInsertedCell(b,cell,at))return;
-            }
-            if(!cell&&localTable(b)){edit(b,0);return;}
-            const point=document.caretRangeFromPoint?.(event.clientX,event.clientY);
-            let offset=0;
-            if (point && el.contains(point.startContainer)) {
-                const r=document.createRange();r.selectNodeContents(el);r.setEnd(point.startContainer,point.startOffset);
-                offset=rawOffset(b,r.toString().length);
-            }
             const image=event.target.closest('img')??event.target.closest('button.drawio-handle')?.previousElementSibling;
-            const parsed=image&&image.dataset.editImageTarget?imageMacros(b.raw):[];
-            const candidates=parsed.map((m,i)=>({m,i})).filter(({m})=>{
-                const dir=(b.imagesDir??b.group.imagesDir)?.replace(/\/$/,'');
-                const src=dir?dir+'/'+m[1]:m[1], alt=m[2].split(',')[0];
-                return src===image.dataset.editImageTarget&&alt===image.alt;
-            });
-            const idx=candidates.length===1?candidates[0].i:null;
-            if(figuresAvailable && image && /\.(?:dio|drawio)\.svg$/i.test(image.dataset.editImageTarget??'')){
+            if(figuresAvailable && event.target.closest('button.drawio-handle') && image?.hasAttribute('data-editable-diagram')){
                 const target=image.dataset.editImageTarget;
                 const result=await editFigure(target);
                 if(!result?.ordinary){
                     if(result?.image){
                         function update(node){
                             if(node.dataset.editImageTarget!==target)return false;
-                            node.src=result.image;node.toggleAttribute('data-small-diagram',!!result.needsEditHandle);
+                            node.src=result.image;node.toggleAttribute('data-editable-diagram',!!result.needsEditHandle);
                             if(node.isConnected)syncFigureHandle(node);
                             return true;
                         }
@@ -626,6 +619,26 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
                     return;
                 }
             }
+            const cell=event.target.closest('td,th');
+            if(cell&&el.contains(cell)){
+                const owner=localTable(b);if(!owner?.contains(cell))return;
+                if(cell.closest('table')===owner && event.target.closest('button.table-value-action') && editInsertedCell(b,cell,0))return;
+                edit(b,0);return;
+            }
+            if(localTable(b)){edit(b,0);return;}
+            const point=document.caretRangeFromPoint?.(event.clientX,event.clientY);
+            let offset=0;
+            if (point && el.contains(point.startContainer)) {
+                const r=document.createRange();r.selectNodeContents(el);r.setEnd(point.startContainer,point.startOffset);
+                offset=rawOffset(b,r.toString().length);
+            }
+            const parsed=image&&image.dataset.editImageTarget?imageMacros(b.raw):[];
+            const candidates=parsed.map((m,i)=>({m,i})).filter(({m})=>{
+                const dir=(b.imagesDir??b.group.imagesDir)?.replace(/\/$/,'');
+                const src=dir?dir+'/'+m[1]:m[1], alt=m[2].split(',')[0];
+                return src===image.dataset.editImageTarget&&alt===image.alt;
+            });
+            const idx=candidates.length===1?candidates[0].i:null;
             if(idx!==null&&!parsed[idx][0].startsWith('image::')){
                 const m=parsed[idx];editInline(b,image,{start:m.index,end:m.index+m[0].length,marker:null},m.index);return;
             }
@@ -767,7 +780,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
                 notify(block);
             }
         }
-        else if(keepTable&&cellStart!==undefined){const cell=input.closest('td,th');input.replaceWith(document.createTextNode(input.value));if(cell)cell.setAttribute('aria-label',cellName(cell,input.value));}else paint(block);
+        else if(keepTable&&cellStart!==undefined){const cell=input.closest('td,th');input.replaceWith(document.createTextNode(input.value));if(cell){cell.setAttribute('aria-label',cellName(cell,input.value));showCellValueAction(cell);}}else paint(block);
         // An empty, newly split paragraph is only a caret position until the user types.
         if ((!block.raw || block.raw===block.placeholder) && block.group.blocks.length>1) {
             const g=block.group,index=g.blocks.indexOf(block);
@@ -1047,6 +1060,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
         // Undo/Redo may return to a source row after its owner lost focus.
         const panel=b.el.closest('[data-source-panel]');
         if(panel){selectSourceOwner(panel);panel.open=true;}
+        const tableSource=!!localTable(b)||b.group.tableRange||!!b.tableExpected;
         const input=document.createElement('textarea');input.rows=1;input.spellcheck=false;
         input.className='live-input';
         const prior=b.el.firstElementChild;
@@ -1057,6 +1071,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
             // Keep the already rendered excerpt read-only; only the local directive is editable.
             const excerpt=document.createElement('div'), notice=document.createElement('small');
             excerpt.setAttribute('role','group');excerpt.setAttribute('aria-label','引用内容（読み取り専用）');
+            b.el.querySelector(':scope > .quote-range-action')?.remove();
             excerpt.append(...b.el.childNodes);
             const label=document.createElement('label');label.textContent='引用元と範囲';
             input.id='quote-source-'+b.id;label.htmlFor=input.id;
@@ -1071,7 +1086,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
             const choose=e=>{if(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home','End'].includes(e.key)||((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='a'))unlock();};
             input.addEventListener('pointerdown',unlock);input.addEventListener('keydown',choose,true);offset=0;
         }
-        active={block:b,input,quoteView,initial:b.raw,initialState:b.group.tableRange||b.tableExpected||b.lineMap?blockState(b):null};
+        active={block:b,input,quoteView,initial:b.raw,initialState:tableSource||b.lineMap?blockState(b):null};
         let compositionStart;
         input.addEventListener('compositionstart',()=>{composing=true;requestColor(b);compositionStart=snapshot(b.group);});
         input.addEventListener('compositionend',()=>{
@@ -1094,8 +1109,27 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
             if(e.key==='Escape'){
                 e.preventDefault();
                 if(helper){off();input.focus();return;}
-                // Table raw editing has its own invalid-draft recovery contract.
-                if(b.group.tableRange||b.tableExpected)setText(active.initial,0);
+                if(tableSource && input.value!==active.initial){
+                    const {initial,initialState}=active;
+                    if(initialState.invalidTable===initial){
+                        // Esc in the recovery editor returns to the original rejected cell draft.
+                        setText(initial,0);
+                    }else{
+                        if(!port)return;
+                        const draft=input.value,query=new MessageChannel();
+                        query.port1.onmessage=({data:valid})=>{
+                            query.port1.close();
+                            if(active?.input!==input||input.value!==draft)return;
+                            if(typeof valid!=='boolean'){
+                                if(!b.el.querySelector('[role=status]')){const status=document.createElement('small');status.setAttribute('role','status');status.textContent='表の原文を確認できませんでした。Esc で再試行できます。';b.el.append(status);}
+                                return;
+                            }
+                            if(!valid)setText(initial,0);
+                            finish();b.el.focus();
+                        };
+                        port.postMessage({type:'validate-table-source',raw:draft,context:b.group.tableContext??null},[query.port2]);return;
+                    }
+                }
                 finish();b.el.focus();return;
             }
             if(input.readOnly)return;
@@ -1407,8 +1441,10 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
     }
     function metadataOwner(target){
         if(target.closest('textarea,input,button,summary,details[data-source-drawer],.table-cell-menu'))return null;
-        if(target.closest('[data-quote-directive],[data-diagram-line],.drawio-handle') ||
-            target.closest('img[data-edit-image-target]')?.closest('[data-live-id]'))return null;
+        // An open range editor owns its excerpt as well as its directive input.
+        if(active?.quoteView && active.block.el.contains(target))return null;
+        if(target.closest('[data-diagram-line],.drawio-handle') ||
+            target.closest('img[data-edit-image-target]')?.closest('[data-live-id]') && target.closest('[data-block-origin]')?.dataset.originContext!=='image')return null;
         let block=target.closest('[data-block-origin]');
         if(block?.dataset.originContext==='paragraph' && block.dataset.metadataLine==null)
             {
@@ -1424,7 +1460,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
         const target=destination?.b??ordered().find(b=>b.el===event.target.closest('[data-live-id]'));
         const owner=target?.el.dataset.entryPart?null:metadataOwner(event.target);
         const ownerLine=owner?Number(owner.dataset.metadataLine):null;
-        const cell=event.target.closest('td,th');
+        const cell=event.target.closest('button.table-value-action')?.closest('td,th');
         let offset=destination?.pos??null;
         if(cell){offset=null;if(caret&&cell.contains(caret.startContainer)){
             const range=document.createRange();range.selectNodeContents(cell);range.setEnd(caret.startContainer,caret.startOffset);offset=range.toString().length;
@@ -1591,7 +1627,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
         if(figuresAvailable){
             const option=helper?.querySelector('option[value="insert:drawing"]');
             if(option)option.disabled=false;
-            for(const image of document.querySelectorAll('img[data-small-diagram]'))syncFigureHandle(image);
+            for(const image of document.querySelectorAll('img[data-editable-diagram]'))syncFigureHandle(image);
         }
         port.onmessage=({data,ports})=>{
             if(data?.type==='appearance'){ports[0]?.postMessage(replaceAppearance(data.layout));return;}

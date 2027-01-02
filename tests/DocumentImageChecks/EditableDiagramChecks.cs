@@ -78,7 +78,7 @@ static class EditableDiagramChecks
             var blankImages = new DocumentImages(doc);
             var blankDisplay = await blankImages.ReadAsync(name);
             var shownBlank = XElement.Parse(Encoding.UTF8.GetString(Convert.FromBase64String(blankDisplay.Split(',')[1])));
-            if (!blankImages.SmallEditableFigures.SetEquals([name]) || shownBlank.Attribute("content") is not null ||
+            if (!blankImages.EditableFigures.SetEquals([name]) || shownBlank.Attribute("content") is not null ||
                 shownBlank.Attribute("width")?.Value != "1px" || shownBlank.Attribute("height")?.Value != "1px" ||
                 (await EditableDiagramSvg.OpenAsync(doc,name))?.Model != model || await File.ReadAllTextAsync(file) != blankRaw)
                 throw new Exception("Empty editable diagram lost its model, unchanged sharing dimensions or editing affordance.");
@@ -86,14 +86,14 @@ static class EditableDiagramChecks
             await File.WriteAllTextAsync(file, blank.ToString(SaveOptions.DisableFormatting));
             var ordinaryTiny = new DocumentImages(doc);
             await ordinaryTiny.ReadAsync(name);
-            if (ordinaryTiny.SmallEditableFigures.Count != 0) throw new Exception("A normal 1x1 SVG was offered to the diagram editor.");
+            if (ordinaryTiny.EditableFigures.Count != 0) throw new Exception("A normal 1x1 SVG was offered to the diagram editor.");
             blank.SetAttributeValue("content", model);
             blank.SetAttributeValue("width", "200px");
             await File.WriteAllTextAsync(file, blank.ToString(SaveOptions.DisableFormatting));
             var nonBlank = new DocumentImages(doc);
             await nonBlank.ReadAsync(name);
-            if (nonBlank.SmallEditableFigures.Count != 0) throw new Exception("A normal-sized editable figure was given a redundant button.");
-            Console.WriteLine("PASS: only an editable 1x1 SVG gets an editing affordance; display remains 1x1, model and original unchanged.");
+            if (!nonBlank.EditableFigures.SetEquals([name])) throw new Exception("A normal-sized editable figure lacks its explicit edit button.");
+            Console.WriteLine("PASS: editable SVGs of both sizes get a separate edit button; display remains 1x1, model and original unchanged.");
             Console.WriteLine("PASS: 2-page editable SVG preserved; HTML image omits private model/metadata, retains rich Japanese label. Cancel, existing/new conflicts and invalid editor output preserve original.");
         }
         finally { dir.Delete(recursive: true); }

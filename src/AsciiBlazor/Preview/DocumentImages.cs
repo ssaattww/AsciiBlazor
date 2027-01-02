@@ -7,7 +7,7 @@ internal sealed class DocumentImages(string documentPath)
 {
     private const int MiB = 1024 * 1024;
     private int remaining = 24 * MiB;
-    internal HashSet<string> SmallEditableFigures { get; } = [];
+    internal HashSet<string> EditableFigures { get; } = [];
 
     // 画像の取得結果は、この文書の変換中だけ使う。元文書に書かれた URL を WebView に渡さない。
     internal async Task<string> ReadAsync(string reference)
@@ -42,7 +42,7 @@ internal sealed class DocumentImages(string documentPath)
             if (EditableDiagramSvg.Supports(path))
             {
                 bytes = EditableDiagramSvg.Presentation(bytes, out var needsEditHandle);
-                if (needsEditHandle) SmallEditableFigures.Add(reference);
+                if (needsEditHandle) EditableFigures.Add(reference);
             }
             return $"data:{mime};base64,{Convert.ToBase64String(bytes)}";
         }
