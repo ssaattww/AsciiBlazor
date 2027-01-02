@@ -37,7 +37,7 @@ try{
     const [file,save]=nav.querySelectorAll('button');let saves=0;save.onclick=()=>saves++;
     const openFile=()=>{file.focus();file.click();};
     const replacement=await prepareDocument(initial,true,true);
-    for (const phase of ['before-handoff','in-transit','passive-release','outside-pointer']) {
+    for (const phase of ['before-handoff','in-transit','passive-release','outside-pointer','late-focus','late-focus-file','late-focus-tab','late-focus-new-edit']) {
         frame.focus();controller.holdKeyboard(owner);controller.close(true);
         const oldDocument=frame.contentDocument;
         controller=mountVisual(frame,replacement.editable(true,[],false,true).html,priorHost,++session,false,[],true);
@@ -49,20 +49,61 @@ try{
         if (phase==='before-handoff') openFile();
         if (phase==='outside-pointer') document.body.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}));
         if (phase==='passive-release'||phase==='outside-pointer') owner.blur();
-        // Restore not just the selection but the text and undo stack captured before indentation.
-        await controller.focusListItem({line:1,offset:1},null,savedBefore,owner);
-        if (phase==='in-transit') openFile();
+        // Native WebView focus transfer must begin only after the new body has been hydrated.
+        const originalFocus=frame.focus,originalPost=MessagePort.prototype.postMessage;
+        let focusedInert=false, releaseGrant;
+        frame.focus=function(...args){focusedInert ||= frame.contentDocument.body.inert;return originalFocus.apply(this,args);};
+        if(phase.startsWith('late-focus'))MessagePort.prototype.postMessage=function(message,...args){
+            if(message?.type==='history-focus-activate'&&message.keepFocus){
+                releaseGrant=()=>originalPost.call(this,message,...args);return;
+            }
+            return originalPost.call(this,message,...args);
+        };
+        try{
+            // Restore not just the selection but the text and undo stack captured before indentation.
+            await controller.focusListItem({line:1,offset:1},null,savedBefore,owner);
+            if(focusedInert)throw Error('履歴復元前のフレームにフォーカスを渡した');
+            if(phase==='in-transit')openFile();
+            if(phase==='passive-release')await until(()=>active()?.tagName==='TEXTAREA');
+            if(phase.startsWith('late-focus')){
+                if(!releaseGrant)throw Error('フォーカス引渡しを分離できない');
+                frame.blur(); // Actual child focus delivery is delayed independently of data restoration.
+                if(phase==='late-focus-file')openFile();
+                if(phase==='late-focus-tab'){
+                    owner.dispatchEvent(new KeyboardEvent('keydown',{key:'Tab',bubbles:true}));
+                    openFile();
+                }
+                if(phase==='late-focus-new-edit'){
+                    // The restored document can now accept a different selection.
+                    const first=frame.contentDocument.querySelector('[data-live-line="0"]');
+                    first.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}));
+                    first.focus();stroke('Enter');append('X');
+                }
+                releaseGrant();
+                await controller.applyAppearance({});
+                if(field())throw Error('フォーカス到着前に編集を復帰した');
+                if(phase==='late-focus'){
+                    frame.focus();
+                    await until(()=>active()?.tagName==='TEXTAREA');
+                }
+            }
+        }finally{frame.focus=originalFocus;MessagePort.prototype.postMessage=originalPost;}
         // A read on the same channel acknowledges all preceding messages.
+        if(phase==='late-focus-new-edit'){
+            if(active()?.value!=='* A1X')throw Error('新しい選択を上書きした');
+            await verifySource('* A1X\n* B2');
+            continue;
+        }
         await verifySource('* A1\n* B2');
-        if (phase==='passive-release') {
-            if (document.activeElement!==frame || field()?.value!=='* B2') throw Error('受動的なフォーカス解除後の項目選択復元');
+        if (phase==='passive-release'||phase==='late-focus') {
+            if (document.activeElement!==frame || field()?.value!=='* B2') throw Error('受動的なフォーカス解除後の項目選択復元: '+phase);
         } else if(phase==='outside-pointer'){
             if(document.activeElement!==document.body||field())throw Error('外部操作後にフォーカスを奪った');
             frame.focus();
         } else {
             if(document.activeElement!==file || !save.getClientRects().length) throw Error('履歴復元でファイルメニューを閉じた: '+phase);
             save.focus();save.click();
-            if(saves!==(phase==='before-handoff'?1:2)) throw Error('保存メニューを操作できない');
+            if(saves!==({ 'before-handoff':1,'in-transit':2,'late-focus-file':3,'late-focus-tab':4 })[phase]) throw Error('保存メニューを操作できない');
             frame.focus();
         }
         stroke('z',{ctrlKey:true});await verifySource('* A1\n* B');
@@ -90,8 +131,8 @@ try{
     await releaseOrdinary();await verifySource('* A1\n* B');
     stroke('z',{ctrlKey:true});await verifySource(initial);
     stroke('z',{ctrlKey:true});await until(()=>savedRedo?.length>0);
-    controller.close();const redoDoc=frame.contentDocument,releaseRedo=holdReady();
-    owner.focus();controller=mountVisual(frame,replacement.editable(true,[],false,true).html,priorHost,++session,false,[],true);
+    frame.focus();controller.holdKeyboard(owner);controller.close(true);const redoDoc=frame.contentDocument,releaseRedo=holdReady();
+    controller=mountVisual(frame,replacement.editable(true,[],false,true).html,priorHost,++session,false,[],true);
     await until(()=>frame.contentDocument!==redoDoc&&frame.contentDocument.querySelector('[data-live-line="0"]'));
     // A timed-out read sends resume even while the frame has not connected.
     let timedOut=false;await controller.read().catch(error=>{if(error.message!=='visual frame unavailable')throw error;timedOut=true;});
@@ -104,6 +145,7 @@ try{
     pending.focus();
     if(!frame.contentDocument.body.inert||active()===pending||frame.contentDocument.querySelector('textarea'))throw Error('Redo復元前に編集を開始できる');
     await controller.focusListItem({line:0,offset:1},savedRedo,null,owner);
+    await until(()=>active()?.tagName==='TEXTAREA');
     await verifySource(initial);
     stroke('y',{ctrlKey:true});await verifySource('* A1\n* B');
     append('X');await verifySource('* A1X\n* B');

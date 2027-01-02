@@ -10,7 +10,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
     const groups = [], undo = [], redo = [], listRegions = [];
     let localBranchChanged = false, traceHistory = false;
     const focusTrace=()=>({time:performance.timeOrigin+performance.now(),activeTag:document.activeElement?.tagName,hasFocus:document.hasFocus(),inert:document.body.inert,textarea:!!document.querySelector("textarea"),editorFocused:document.activeElement?.tagName==="TEXTAREA"});
-    let port, active, helper, lastCaret, listRequestFocus, composing = false, pointerTransfer = false, listPending = false, nextId = 0, revision = 0;
+    let port, active, helper, lastCaret, pendingHistoryFocus, listRequestFocus, composing = false, pointerTransfer = false, listPending = false, nextId = 0, revision = 0;
     const pending = new Map();
     let deferredLayout, quoteRefreshQueued = false;
     let diagramRevision=0, diagramTimer, diagramSignature;
@@ -1613,6 +1613,9 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
             }
             if(data?.type==='metadata-scroll'){window.scrollTo(0,data.scroll);return;}
             if(data?.type==='insert-element'){insertAtCaret(data.kind);return;}
+            if(data?.type==='history-focus-activate'){
+                pendingHistoryFocus?.(data.keepFocus);return;
+            }
             if(data?.type==='focus-list-item'){
                 const restoreViewport=()=>{
                     // A replacement document starts at the top. Reveal the final editor
@@ -1621,49 +1624,63 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
                     window.scrollTo({top:data.focus.viewportY,behavior:'instant'});
                     active.input.scrollIntoView({block:'nearest',inline:'nearest',behavior:'instant'});
                 };
-                // The host may receive another click or Tab while this message is in transit.
-                const canFocus = !data.guardFocus || data.keepFocus && document.hasFocus();
                 const diagnosticBefore=traceHistory?focusTrace():null;
-                try {
                 if(data.redo)restoreSteps(redo,data.redo);
+                let restoreEditor;
                 if(data.beforeFrame){
                     const prior=data.beforeFrame;
                     restoreSteps(undo,prior.undo);
                     for(const {group,state} of prior.current)rebuild(groups[group],Object.assign(state.map(s=>s.raw),{states:state}));
                     layoutLists();
-                    finishInitialRecovery();
-                    const b=groups[prior.focus.group]?.blocks[prior.focus.index];
-                    if(b && canFocus){
+                    restoreEditor=()=>{
+                        const b=groups[prior.focus.group]?.blocks[prior.focus.index];
+                        if(b){b.el.scrollIntoView({block:'nearest'});edit(b,prior.focus.offset);restoreViewport();}
+                    };
+                    dirty();
+                } else {
+                    restoreEditor=()=>{
+                        const f=data.focus;
+                        const g=groups.find(g=>g.line===f.line&&(f.rawOffset||f.displayOnly?g.part===f.part:g.listPrefix||g.kind==='paragraph'&&g.original==='{empty}'));
+                        const b=g?.blocks[0];if(!b){
+                            if(f.displayOnly){const owner=document.querySelector('[data-metadata-line="'+f.line+'"]');(owner?.closest('[data-live-id]')??owner)?.focus({preventScroll:true});}
+                            return;
+                        }
                         b.el.scrollIntoView({block:'nearest'});
-                        edit(b,prior.focus.offset);restoreViewport();
-                    }
-                    dirty();return;
+                        if(f.displayOnly){b.el.focus({preventScroll:true});return;}
+                        if(f.cellRow!=null&&f.cellColumn!=null){
+                            const cell=localTable(b)?.rows[f.cellRow]?.cells[f.cellColumn];
+                            if(cell&&editInsertedCell(b,cell,f.offset))return;
+                        }
+                        const prefix=g.listPrefix?.length??0;
+                        edit(b,f.rawOffset?f.offset:prefix+f.offset);
+                        if(active?.block===b){
+                            if(f.selectAll)active.input.setSelectionRange(prefix,active.input.value.length);
+                            else if(f.end!=null&&!active.input.readOnly)active.input.setSelectionRange(f.offset,f.end);
+                            restoreViewport();
+                        }
+                    };
                 }
                 finishInitialRecovery();
-                if(!canFocus)return;
-                const f=data.focus;
-                const g=groups.find(g=>g.line===f.line&&(f.rawOffset||f.displayOnly?g.part===f.part:g.listPrefix||g.kind==='paragraph'&&g.original==='{empty}'));
-                const b=g?.blocks[0];if(!b){
-                    if(f.displayOnly){const owner=document.querySelector('[data-metadata-line="'+f.line+'"]');(owner?.closest('[data-live-id]')??owner)?.focus({preventScroll:true});}
-                    return;
-                }
-                b.el.scrollIntoView({block:'nearest'});
-                if(f.displayOnly){b.el.focus({preventScroll:true});return;}
-                if(f.cellRow!=null&&f.cellColumn!=null){
-                    const cell=localTable(b)?.rows[f.cellRow]?.cells[f.cellColumn];
-                    if(cell&&editInsertedCell(b,cell,f.offset))return;
-                }
-                const prefix=g.listPrefix?.length??0;
-                edit(b,f.rawOffset?f.offset:prefix+f.offset);
-                if(active?.block===b){
-                    if(f.selectAll)active.input.setSelectionRange(prefix,active.input.value.length);
-                    else if(f.end!=null&&!active.input.readOnly)active.input.setSelectionRange(f.offset,f.end);
-                    restoreViewport();
-                }
+                const restored=canFocus=>{
+                    try{if(canFocus)restoreEditor();}
+                    finally{if(traceHistory)port.postMessage({type:'history-focus-trace',state:{guardFocus:data.guardFocus,keepFocus:canFocus,canFocus,before:diagnosticBefore,after:focusTrace()}});}
+                };
+                if(!data.guardFocus){restored(true);return;}
+                // The frame is now ready. Parent grants the current keyboard lease;
+                // WebView2 may deliver native child focus after the parent call returns.
+                const abort=new AbortController(), options={capture:true,signal:abort.signal};
+                let granted=false;
+                const complete=canFocus=>{
+                    abort.abort();pendingHistoryFocus=null;
+                    try{restored(canFocus);}finally{port.postMessage({type:'history-focus-complete'});}
+                };
+                const tryFocus=()=>{if(granted&&document.hasFocus())complete(true);};
+                pendingHistoryFocus=keepFocus=>{if(!keepFocus){complete(false);return;}granted=true;tryFocus();};
+                window.addEventListener('focus',tryFocus,options);
+                window.addEventListener('pointerdown',()=>complete(false),options);
+                window.addEventListener('keydown',()=>complete(false),options);
+                port.postMessage({type:'history-focus-ready',state:traceHistory?focusTrace():null});
                 return;
-                } finally {
-                    if(traceHistory)port.postMessage({type:'history-focus-trace',state:{guardFocus:data.guardFocus,keepFocus:data.keepFocus,canFocus,before:diagnosticBefore,after:focusTrace()}});
-                }
             }
             if(data?.type==='table-selection'){
                 const selected=selectedTableCell;
@@ -1741,6 +1758,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
                 }
                 return;
             }
+            pendingHistoryFocus?.(false);
             const value=changes();document.body.inert=true;ports[0]?.postMessage(value);
         };
         dirty();

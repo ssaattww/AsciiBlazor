@@ -628,10 +628,25 @@ export function mountVisual(frame, html, dotnet, generation, figures = false, li
         if(stage==='child-restored')flushTrace();
         else if(historyTraceTimer===undefined)historyTraceTimer=setTimeout(flushTrace,1500);
     };
-    let latestQuoteRevision=0,latestDiagramRevision=0,latestBoundary=0;
+    let latestQuoteRevision=0,latestDiagramRevision=0,latestBoundary=0, pendingFocus;
     const ready = new Promise((resolve) => {
         port1.onmessage = e => {
             if(e.data?.type==='history-focus-trace'){trace('child-restored',e.data.state);return;}
+            if(e.data?.type==='history-focus-ready'&&pendingFocus){
+                const request=pendingFocus;
+                trace('restore-ready',{child:e.data.state});
+                const handoff=keyboardHandoffs.get(frame);
+                request.handoff=handoff;
+                if(handoff)handoff.onCancel=()=>port1.postMessage({type:'history-focus-activate',keepFocus:false});
+                const keepFocus=returnKeyboard(request.owner,true);
+                port1.postMessage({type:'history-focus-activate',keepFocus});
+                recoverySent?.(); request.resolve();
+                return;
+            }
+            if(e.data?.type==='history-focus-complete'&&pendingFocus){
+                if(keyboardHandoffs.get(frame)===pendingFocus.handoff)cancelKeyboardHandoff();
+                pendingFocus=null;return;
+            }
             if (e.data?.type === 'edit-figure' && e.ports[0]) {
                 const reply=e.ports[0];
                 if (!figures) { reply.postMessage(null);reply.close();return; }
@@ -785,10 +800,10 @@ export function mountVisual(frame, html, dotnet, generation, figures = false, li
         handoff?.cancel();
         return handoff;
     }
-    function returnKeyboard(owner) {
+    function returnKeyboard(owner, retain=false) {
         trace("return-before",{ownerActive:document.activeElement===owner});
-        const handoff = cancelKeyboardHandoff();
-        if (!document.hasFocus()) {trace("return-after",{keepFocus:false});return false;}
+        const handoff = retain ? keyboardHandoffs.get(frame) : cancelKeyboardHandoff();
+        if (!document.hasFocus() || retain && handoff?.owner!==owner) {trace("return-after",{keepFocus:false});return false;}
         const active = document.activeElement;
         // Native accessibility/iframe replacement can release DOM focus to BODY
         // without a user leaving the editor. Only a retained handoff may recover it.
@@ -805,8 +820,12 @@ export function mountVisual(frame, html, dotnet, generation, figures = false, li
             if (!document.hasFocus() || !(active === frame || active === owner ||
                 owner.contains(active) && active.matches('textarea.element-metadata-editor'))) {trace('hold-rejected');return;}
             const abort = new AbortController();
-            const cancel = (reason="release") => { trace("lease-cancel",{reason});abort.abort(); keyboardHandoffs.delete(frame); };
-            keyboardHandoffs.set(frame,{owner,cancel,generation});
+            const handoff = {owner,generation,cancel(reason="release"){
+                trace("lease-cancel",{reason});abort.abort(); keyboardHandoffs.delete(frame);
+                if(reason!=="release")handoff.onCancel?.();
+            }};
+            const cancel=reason=>handoff.cancel(reason);
+            keyboardHandoffs.set(frame,handoff);
             const options = {capture:true,signal:abort.signal};
             document.addEventListener('pointerdown', e=>{if(e.target!==frame)cancel('pointerdown');}, options);
             document.addEventListener('focusin', e=>{
@@ -829,10 +848,14 @@ export function mountVisual(frame, html, dotnet, generation, figures = false, li
         insertElement(kind) { return Promise.all([ready,recoveryReady]).then(()=>port1.postMessage({type:'insert-element',kind})); },
         focusListItem(focus,redo=null,beforeFrame=null,keyboardOwner=null) {
             return ready.then(()=>{
-                const keepFocus = !keyboardOwner || returnKeyboard(keyboardOwner);
-                trace('restore-send',{keepFocus,guardFocus:!!keyboardOwner,beforeFrame:!!beforeFrame,redoCount:redo?.length??null,line:focus.line,part:focus.part,displayOnly:!!focus.displayOnly});
-                port1.postMessage({type:'focus-list-item',focus,redo,beforeFrame,guardFocus:!!keyboardOwner,keepFocus});
-                recoverySent?.();
+                trace('restore-send',{guardFocus:!!keyboardOwner,beforeFrame:!!beforeFrame,redoCount:redo?.length??null,line:focus.line,part:focus.part,displayOnly:!!focus.displayOnly});
+                const request={type:'focus-list-item',focus,redo,beforeFrame,guardFocus:!!keyboardOwner};
+                if(keyboardOwner){
+                    // Hydrate the replacement while the article still owns the keyboard.
+                    // Focusing an inert frame can report parent focus before its child is focusable.
+                    return new Promise(resolve=>{pendingFocus={owner:keyboardOwner,resolve};port1.postMessage(request);});
+                }
+                port1.postMessage(request);recoverySent?.();
             });
         },
         applyAppearance(layout) {
@@ -850,6 +873,7 @@ export function mountVisual(frame, html, dotnet, generation, figures = false, li
         close(preserveKeyboard = false) {
             trace("close",{preserveKeyboard});
             if (!preserveKeyboard) cancelKeyboardHandoff();
+            pendingFocus?.resolve();pendingFocus=null;
             window.removeEventListener('message', connect);
             port1.close();
             if (mounts.get(frame)?.controller === controller) mounts.delete(frame);

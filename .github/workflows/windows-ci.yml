@@ -40,11 +40,12 @@ jobs:
         shell: powershell
         run: ./tests/Verify-DrawioPackage.ps1 -BuildDirectory artifacts/windows -EvidenceDirectory artifacts/verification
       - name: Diagnose actual Windows history focus (isolated cases)
-        continue-on-error: true
+        id: history_diagnostics
         timeout-minutes: 8
         shell: powershell
         run: ./tests/Verify-HistoryDiagnostics.ps1 -ExePath artifacts/windows/AsciiBlazor.exe -EvidenceDirectory artifacts/verification/history-diagnostics
       - name: Exercise actual Windows app
+        if: ${{ !cancelled() && steps.history_diagnostics.outcome != 'skipped' }}
         shell: powershell
         run: ./tests/Verify-PluginPackage.ps1 -BuildDirectory artifacts/windows
       - name: Verify representative HTML structure in Edge
