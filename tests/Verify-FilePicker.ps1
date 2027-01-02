@@ -1142,6 +1142,10 @@ try {
     [IO.File]::WriteAllText($catalogEdit,$catalogText,$withBom)
     Use-FilePicker $catalogEdit
     Select-LiveLine '画像 5 行目' 'image::catalog-window.svg[Window,24,12]'
+    $null=Wait-Until -Description 'Image source and settings are open' -Condition {Get-PickerItem '代替テキスト' $true}
+    Send-OwnedMenuKey '{END}{ENTER}'
+    $null=Wait-Until -Description 'Enter commits the image source without appending a newline' -Condition {-not (Get-PickerItem '代替テキスト' $true)}
+    Select-LiveLine '画像 5 行目' 'image::catalog-window.svg[Window,24,12]'
     $alt=Wait-Until -Description 'In-document image description field' -Condition {Get-PickerItem '代替テキスト' $true}
     Click-VisibleButton $alt -Pointer
     Send-OwnedMenuKey '^a'

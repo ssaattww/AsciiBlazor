@@ -635,14 +635,11 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
                 offset=rawOffset(b,r.toString().length);
             }
             const parsed=image&&image.dataset.editImageTarget?imageMacros(b.raw):[];
-            const candidates=parsed.map((m,i)=>({m,i})).filter(({m})=>{
-                const dir=(b.imagesDir??b.group.imagesDir)?.replace(/\/$/,'');
-                const src=dir?dir+'/'+m[1]:m[1], alt=m[2].split(',')[0];
-                return src===image.dataset.editImageTarget&&alt===image.alt;
-            });
-            const idx=candidates.length===1?candidates[0].i:null;
-            if(idx!==null&&!parsed[idx][0].startsWith('image::')){
-                const m=parsed[idx];editInline(b,image,{start:m.index,end:m.index+m[0].length,marker:null},m.index);return;
+            const dir=(b.imagesDir??b.group.imagesDir)?.replace(/\/$/,'');
+            const matches=parsed.filter(m=>(dir?dir+'/'+m[1]:m[1])===image.dataset.editImageTarget && m[2].split(',')[0]===image.alt);
+            const m=matches.length===1?matches[0]:null,idx=m?parsed.indexOf(m):null;
+            if(m&&!m[0].startsWith('image::')){
+                editInline(b,image,{start:m.index,end:m.index+m[0].length,marker:null},m.index);return;
             }
             const styled=event.target.closest('strong,em,code,mark,sub,sup,span.underline,span.line-through'), tok=formattedToken(b,styled);
             if(tok){
@@ -1213,6 +1210,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
                 }
             }
             if(data && active===owner){finish();if(data.restoreFocus)block.el.focus({preventScroll:true});}
+            if(!data && field && active===owner)genericHelper();
             if(typeof data?.history==='boolean')history(data.history);
             done.resolve();
         };

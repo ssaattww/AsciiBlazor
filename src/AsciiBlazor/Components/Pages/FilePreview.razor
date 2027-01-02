@@ -116,7 +116,7 @@ else if (visual is not null)
         }
         @if (imageEdit is { } image)
         {
-            <ImageSourceEditor @key="image" Source="@image.Original" Label="@image.Label" Index="image.Index" Caret="image.Caret" FocusField="image.Field" X="image.X" Y="image.Y" Width="image.Width" Changed="s => { image.Raw=s; CloseGuard.IsDirty=Dirty; }" Close="cancel => FinishImage(image,cancel)" History="reverse => FinishImage(image,false,reverse)" Save="async () => { await SaveDocumentAsync(); }" />
+            <ImageSourceEditor @key="image" Source="@image.Original" Label="@image.Label" Index="image.Index" Caret="image.Caret" FocusField="image.Field" X="image.X" Y="image.Y" Width="image.Width" Changed="s => { image.Raw=s; CloseGuard.IsDirty=Dirty; }" Close="cancel => FinishImage(image,cancel)" Accept="() => FinishImage(image,false,restoreFocus:true)" History="reverse => FinishImage(image,false,reverse)" Save="async () => { await SaveDocumentAsync(); }" />
         }
         @if (tableLayout is { } layout)
         {

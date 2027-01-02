@@ -4,7 +4,7 @@ import {mkdir,readFile,writeFile} from "node:fs/promises";
 
 export async function verifyImageEditing({page,frame,action,pick,evidence,temp}){
     const folder=join(temp,"images");await mkdir(folder);
-    const source="\ufeff= 画像\r\n\r\nimage::a.svg[一枚目,24,12]\r\n\r\n左 image:missing.svg[欠け] と image:b.svg[右] 奥\r\n\r\nNeighbor\r\n\r\n並ぶ image:a.svg[南] と image:b.svg[北] 隣\r\n\r\n画像 image:a.svg[同名] と image:a.svg[同名]。\r\n\r\nimage::a.svg[名前,width=17,custom=keep]\r\n";
+    const source="\ufeff= 画像\r\n\r\nimage::a.svg[一枚目,24,12]\r\n\r\n左 image:missing.svg[欠け] と image:b.svg[右] 奥\r\n\r\nNeighbor\r\n\r\nＸＸＸＸＸＸＸＸＸＸＸＸ image:b.svg[右端]\r\n\r\n並ぶ image:a.svg[南] と image:b.svg[北] 隣\r\n\r\n画像 image:a.svg[同名] と image:a.svg[同名]。\r\n\r\nimage::a.svg[名前,width=17,custom=keep]\r\n";
     for(const name of ["a","b"])await writeFile(join(folder,name+".svg"),'<svg xmlns="http://www.w3.org/2000/svg" width="40" height="30"><rect width="40" height="30" fill="teal"/></svg>');
     await writeFile(join(folder,"pictures.adoc"),source);
     await pick("フォルダを開く",folder);
@@ -13,6 +13,21 @@ export async function verifyImageEditing({page,frame,action,pick,evidence,temp})
     const dlg=page.getByRole("dialog",{name:"画像の編集"});
     const f=name=>dlg.getByRole("textbox",{name,exact:true});
     const raw=dlg.locator("textarea");
+    // Plain Enter commits the original macro; Shift+Enter is ordinary textarea input.
+    for(const name of ["一枚目","右"]){
+        await img(name).click();const original=await raw.inputValue();
+        await raw.press("End");await raw.press("Enter");await dlg.waitFor({state:"hidden"});
+        await img(name).click();assert.equal(await raw.inputValue(),original);
+        await raw.dispatchEvent("keydown",{key:"Enter",isComposing:true,bubbles:true});assert(await raw.isVisible());
+        await raw.press("End");await raw.press("Shift+Enter");assert.equal(await raw.inputValue(),original+"\n");
+        await raw.press("Escape");await dlg.waitFor({state:"hidden"});
+    }
+    const viewport=page.viewportSize();await page.setViewportSize({width:640,height:800});
+    await img("右端").click();await dlg.waitFor();
+    const rectangles=await dlg.locator("textarea,input").evaluateAll(fields=>fields.map(e=>{const r=e.getBoundingClientRect();return [r.left,r.right];}));
+    console.log("image controls at 640px",JSON.stringify(rectangles));assert.equal(rectangles.length,5);assert(rectangles.every(([left,right])=>left>=0&&right<=640),JSON.stringify(rectangles));
+    await page.screenshot({path:join(evidence,"image-fields-narrow.png")});
+    await f("表示高さ").click();await f("表示高さ").press("Escape");await dlg.waitFor({state:"hidden"});await page.setViewportSize(viewport);
     await img("一枚目").click();await dlg.waitFor();
     assert.equal(await raw.inputValue(),"image::a.svg[一枚目,24,12]");
     await f("参照先").fill("b.svg");await f("代替テキスト").fill("改訂窓");
@@ -41,6 +56,9 @@ export async function verifyImageEditing({page,frame,action,pick,evidence,temp})
     await next.press("Control+z");await neighbor.click();await img("北").waitFor();await img("南改").waitFor();
     await next.press("Control+y");await neighbor.click();await img("北改").waitFor();await img("南改").waitFor();
     await img("名前").click();assert.equal(await dlg.count(),0);
+    await next.press("Home");await next.press("Shift+F10");
+    const kinds=frame().getByLabel("要素の種類",{exact:true});await kinds.waitFor();await kinds.press("Escape");
+    assert.equal(await next.inputValue(),"image::a.svg[名前,width=17,custom=keep]");
     const [saved]=await Promise.all([page.waitForEvent("download"),action("ファイル","編集した文書のコピーをダウンロード")]);
     const copy=join(temp,"copy.adoc");await saved.saveAs(copy);
     const wanted=source.replace("a.svg[一枚目,24,12]","b.svg[改訂窓,80,40]").replace("b.svg[右]","b.svg[右だけ]").replace("a.svg[南]","a.svg[南改]").replace("b.svg[北]","b.svg[北改]");

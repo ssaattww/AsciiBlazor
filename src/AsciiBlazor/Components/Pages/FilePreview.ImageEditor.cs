@@ -20,11 +20,11 @@ public partial class FilePreview
         internal TaskCompletionSource<ImageAnswer> Answer { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
     private ImageEdit? imageEdit;
-    private void FinishImage(ImageEdit? edit, bool cancel, bool? history=null)
+    private void FinishImage(ImageEdit? edit, bool cancel, bool? history=null, bool restoreFocus=false)
     {
         if (edit is null || imageEdit != edit) return;
         imageEdit = null;
-        edit.Answer.TrySetResult(new(cancel ? edit.Original : edit.Raw, cancel, history));
+        edit.Answer.TrySetResult(new(cancel ? edit.Original : edit.Raw, cancel || restoreFocus, history));
     }
 
     /// <summary>選択した画像の原文と設定を同じフォームで編集し、閉じた時点の原文を返します。</summary>

@@ -3,7 +3,7 @@
 @inject IJSRuntime JS
 
 <dialog @ref="dialog" class="image-source-editor" aria-label="画像の編集" closedby="closerequest" style="@Position" @onkeydown="Key" @oncancel="Cancel" @oncancel:preventDefault @onclose="Leave">
-    <textarea aria-label="@Label" rows="1" spellcheck="false" value="@raw" @oninput="ChangeSource"></textarea>
+    <textarea aria-label="@Label" rows="1" spellcheck="false" value="@raw" @oninput="ChangeSource" @onkeydown="SourceKey"></textarea>
     @if (macro is not null)
     {
         <fieldset><legend>画像の設定</legend>
@@ -28,6 +28,7 @@
     [Parameter] public int Width { get; set; }
     [Parameter] public EventCallback<string> Changed { get; set; }
     [Parameter] public EventCallback<bool> History { get; set; }
+    [Parameter] public EventCallback Accept { get; set; }
     [Parameter] public EventCallback Save { get; set; }
     [Parameter] public EventCallback<bool> Close { get; set; }
     private static readonly (ImageMacro.Field, string)[] Fields = [(ImageMacro.Field.Target,"参照先"),(ImageMacro.Field.Alt,"代替テキスト"),(ImageMacro.Field.Width,"表示幅"),(ImageMacro.Field.Height,"表示高さ")];
@@ -36,7 +37,7 @@
     private string raw = "";
     private ImageMacro? macro;
     private ImageMacro.Field? invalid;
-    private string Position => $"--source-width:{Width}px;left:clamp(0px,{X}px,100vw);top:clamp(0px,{Y}px,max(0px,100dvh - 6rem));width:min(100vw,max(30rem,{Width}px))";
+    private string Position => $"--source-width:{Width}px;--anchor-x:{X}px;top:clamp(0px,{Y}px,max(0px,100dvh - 6rem))";
     protected override void OnInitialized() => Read(Source);
     private void Read(string next)
     {
@@ -67,6 +68,7 @@
         var key = e.Key.ToLowerInvariant();
         return key is "z" or "y" ? History.InvokeAsync(key=="y" || e.ShiftKey) : Task.CompletedTask;
     }
+    private Task SourceKey(KeyboardEventArgs e) => e.Key == "Enter" && !e.IsComposing && !e.ShiftKey && !e.CtrlKey && !e.MetaKey ? Accept.InvokeAsync() : Task.CompletedTask;
     private Task Cancel() => Close.InvokeAsync(true);
     private Task Leave() => Close.InvokeAsync(false);
 }
