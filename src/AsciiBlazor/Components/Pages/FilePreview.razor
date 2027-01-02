@@ -110,6 +110,10 @@ else if (visual is not null)
         {
             <ElementMetadataEditor @key="meta" @ref="elementEditor" Text="@meta.Draft" InitialOffset="@meta.InitialOffset" Label="@(meta.EntryPart is int part ? $"項目本文 {meta.FrameLine+1} 行目 {part} 番目の AsciiDoc 構文" : "属性を含む要素の AsciiDoc 構文")" TextChanged="text => UpdateMetadataDraft(meta, text)" PositionStyle="@meta.Position.Style" Commit="exit => CommitMetadataAsync(meta, exit)" />
         }
+        @if (tableLayout is { } layout)
+        {
+            <TableLayoutEditor @key="layout" Layout="layout.Table" Complete="CloseLayout" />
+        }
         @if (tableMenu is { } menu)
         {
             <TableSelectionMenu @key="menu" Row="menu.Row" Column="menu.Column" EndRow="menu.EndRow" EndColumn="menu.EndColumn" SpanReason="@menu.SpanChoice.Reason" HorizontalReason="@menu.HorizontalChoice.Reason" VerticalReason="@menu.VerticalChoice.Reason" Split="menu.Split" X="menu.X" Y="menu.Y" RowReason="@menu.RowChoice.Reason" ColumnReason="@menu.ColumnChoice.Reason" Choose="CloseTableMenu" />

@@ -1,0 +1,43 @@
+@namespace AsciiBlazor.Components.Pages
+@using AsciiBlazor.Preview
+@inject IJSRuntime JS
+
+<dialog aria-label="表の設定" class="table-options" @ref="dialog"
+        @oncancel="Cancel" @oncancel:preventDefault @onclick="Cancel">
+    <fieldset @onclick:stopPropagation>
+        <legend>表の設定</legend>
+        <label>行数<input type="number" min="1" max="@Math.Max(Layout.Rows, 32)" value="@rows" @oninput="ChangeRows" autofocus /></label>
+        <label>列数<input type="number" min="1" max="@Math.Max(Layout.Columns, 32)" value="@columns" @oninput="ChangeColumns" /></label>
+        @if (Shrinking)
+        {
+            <label><input type="checkbox" @bind="consent" />末尾の行・列とその内容を削除</label>
+        }
+        <button type="button" @onclick="Apply" disabled="@(!Layout.CanResize(rows ?? 0, columns ?? 0, consent))">表に反映</button>
+        <button type="button" @onclick="Cancel">閉じる</button>
+    </fieldset>
+</dialog>
+
+@code {
+    [Parameter, EditorRequired] public TemplateTableLayout Layout { get; set; } = default!;
+    [Parameter] public EventCallback<string?> Complete { get; set; }
+    private ElementReference dialog;
+    private int? rows, columns;
+    private bool consent;
+    private bool Shrinking => rows < Layout.Rows || columns < Layout.Columns;
+    protected override void OnInitialized() => (rows, columns) = (Layout.Rows, Layout.Columns);
+    protected override async Task OnAfterRenderAsync(bool first)
+    {
+        if (!first) return;
+        await using var module = await JS.InvokeAsync<IJSObjectReference>("import", "./js/file-preview.js");
+        await module.InvokeVoidAsync("showTableMenu", dialog);
+    }
+    private void ChangeRows(ChangeEventArgs e) => Change(ref rows, e);
+    private void ChangeColumns(ChangeEventArgs e) => Change(ref columns, e);
+    private void Change(ref int? value, ChangeEventArgs e)
+    {
+        value = int.TryParse(e.Value?.ToString(), out var count) ? count : null;
+        if (!Shrinking) consent = false;
+    }
+    private Task Apply() => Layout.Resize(rows ?? 0, columns ?? 0, consent) is { } raw ? Complete.InvokeAsync(raw) : Task.CompletedTask;
+    private Task Cancel() => Complete.InvokeAsync(null);
+}
