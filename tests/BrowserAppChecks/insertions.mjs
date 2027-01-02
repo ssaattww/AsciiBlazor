@@ -66,6 +66,15 @@ export async function verifyInsertions({page,frame,action,pick,evidence,temp,mea
     }
     await newRows.press("Escape");await active.waitFor();
     assert.equal(await active.inputValue(),"LeftRight");assert.equal(await active.evaluate(e=>e.selectionStart),4);
+    await action("挿入","表");await newRows.waitFor();
+    // One ordinary click leaves the helper and edits the clicked paragraph itself.
+    await frame().getByText("Neighbor",{exact:true}).last().click({timeout:2500});
+    await form.waitFor({state:"detached"});assert.equal(await active.inputValue(),"Neighbor");
+    await active.press("Escape");await caret();
+    await action("挿入","表");await newRows.waitFor();
+    await page.getByRole("button",{name:"ファイル",exact:true}).click();
+    await form.waitFor({state:"detached"});await page.getByRole("button",{name:"文書を開く",exact:true}).waitFor();
+    await page.keyboard.press("Escape");await caret();
     await action("挿入","表");await newRows.waitFor();await newCols.fill("3");
     await page.screenshot({path:join(evidence,"new-table-at-caret.png")});
     const confirmed=performance.now();

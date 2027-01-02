@@ -5,14 +5,18 @@ namespace AsciiBlazor.Components.Pages;
 
 public partial class FilePreview
 {
-    private sealed record LayoutRequest(TemplateTableLayout Table, int? X, int? Y, TaskCompletionSource<string?> Answer);
+    private sealed record LayoutAnswer(string? Raw, bool RestoreFocus);
+    private sealed record LayoutRequest(TemplateTableLayout Table, int? X, int? Y, TaskCompletionSource<LayoutAnswer> Answer);
     private LayoutRequest? tableLayout;
 
-    private void CloseLayout(string? raw)
+    private void CloseLayout(string? raw) => FinishLayout(new(raw, true));
+    private void LeaveLayout() => FinishLayout(new(null, false));
+
+    private void FinishLayout(LayoutAnswer result)
     {
         var pending = tableLayout;
         tableLayout = null;
-        pending?.Answer.TrySetResult(raw);
+        pending?.Answer.TrySetResult(result);
     }
 
     /// <summary>新規挿入または既存の表設定を開き、確定した表の原文を返します。</summary>
@@ -25,7 +29,7 @@ public partial class FilePreview
         CloseLayout(null);
         var pending = tableLayout = new(table, x, y, new(TaskCreationOptions.RunContinuationsAsynchronously));
         await InvokeAsync(StateHasChanged);
-        var source = await pending.Answer.Task;
-        return new { raw = session == visualSession ? source : null };
+        var answer = await pending.Answer.Task;
+        return new { raw = session == visualSession ? answer.Raw : null, restoreFocus = answer.RestoreFocus };
     }
 }

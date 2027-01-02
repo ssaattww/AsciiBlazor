@@ -118,7 +118,7 @@ else if (visual is not null)
         {
             @if (layout.X is int x && layout.Y is int y)
             {
-                <TableInsertionEditor @key="layout" X="x" Y="y" Complete="CloseLayout" />
+                <TableInsertionEditor @key="layout" X="x" Y="y" Complete="CloseLayout" Depart="LeaveLayout" />
             }
             else
             {

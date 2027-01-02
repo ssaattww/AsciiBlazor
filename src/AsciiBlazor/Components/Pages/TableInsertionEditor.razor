@@ -4,7 +4,7 @@
 @inject IJSRuntime JS
 
 <dialog class="table-insertion" aria-label="表の挿入" @ref="dialog" style="@Position"
-        @oncancel="Cancel" @oncancel:preventDefault @onclick="Cancel">
+        closedby="closerequest" @oncancel="Cancel" @oncancel:preventDefault @onclose="Depart" @onclick="Cancel">
     <form @onsubmit="Insert" @onsubmit:preventDefault @onclick:stopPropagation @onkeydown:stopPropagation>
         <label>行数<input type="number" min="1" max="32" required autofocus value="@rows" @oninput="e => rows = e.Value?.ToString()" /></label>
         <label>列数<input type="number" min="1" max="32" required value="@columns" @oninput="e => columns = e.Value?.ToString()" /></label>
@@ -16,6 +16,7 @@
     [Parameter] public int X { get; set; }
     [Parameter] public int Y { get; set; }
     [Parameter] public EventCallback<string?> Complete { get; set; }
+    [Parameter] public EventCallback Depart { get; set; }
     private ElementReference dialog;
     private string? rows = "2", columns = "2";
     private static int Count(string? value) => double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var n) &&
@@ -26,7 +27,7 @@
     {
         if (!first) return;
         await using var module = await JS.InvokeAsync<IJSObjectReference>("import", "./js/file-preview.js");
-        await module.InvokeVoidAsync("showTableMenu", dialog, true);
+        await module.InvokeVoidAsync("showTableInsertion", dialog);
     }
     private Task Insert() => TemplateTableLayout.Empty.Resize(Count(rows), Count(columns), false) is { } raw
         ? Complete.InvokeAsync(raw) : Task.CompletedTask;

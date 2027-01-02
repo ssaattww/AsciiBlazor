@@ -1299,11 +1299,14 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
         if(!port)await connected;
         if(active!==owner||!input.isConnected||layoutOwner!==owner||input.value!==source){if(layoutOwner===owner)layoutOwner=null;return;}
         const channel=new MessageChannel();
+        if(insert)input.style.marginBlockEnd='3.5rem';
         channel.port1.onmessage=({data})=>{
             channel.port1.close();
+            if(insert)input.style.removeProperty('margin-block-end');
             if(layoutOwner!==owner)return;
             layoutOwner=null;
             if(active!==owner||input.value!==source||!input.isConnected)return;
+            if(data?.restoreFocus===false){finishUnfocused();return;}
             if(!data&&!insert){genericHelper();return;}
             if(typeof data?.raw==='string'){
                 if(insert){insert(data.raw);return;}
