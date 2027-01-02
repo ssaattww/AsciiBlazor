@@ -94,6 +94,54 @@ internal static class ElementMetadataChecks
             var actual = ElementMetadata.Caret(source,owner,hint,rendered,column,count,scope);
             Require(actual==expected,$"Caret {context}: expected {expected}, actual {actual}");
         }
+        // Exact outputs of the bundled converter, including substitutions that
+        // disprove the assumption that visible text is a source subsequence.
+        foreach (var (bodyText, displayed, clicked, expected) in new (string, string, int, int?)[]
+        {
+            ("前 -- 後", "前\u2009—\u2009後", 4, 10),
+            ("先 (C) 後", "先 © 後", 4, 11),
+            ("前 {foo} 後", "前 展開済み 後", 7, 13),
+            ("前 {foo} 後", "前 foo 後", 3, null), // expansion is not the attribute name
+            ("最初の行\n// コメント\n最後の行", "最初の行\n最後の行", 5, 18),
+            ("前 ... -> footnote:[脚注] 後", "前 …\u200b → [1] 後", 11, 28),
+            ("前 -- 後", "前\u2009—\u2009後", 2, null),
+            ("AAXAA", "AAA", 1, null), // repeated candidates remain ambiguous
+        })
+        {
+            string raw = "____\n" + bodyText + "\n____";
+            string[] parserLines = bodyText.Split('\n').Where(l => !l.StartsWith("// ", StringComparison.Ordinal)).ToArray();
+            ElementMetadata.Node[] parsed = [new(0,"quote",null), new(1,"paragraph",null,parserLines.Length,0,SourceLines:parserLines,Attributes:true)];
+            var owner = ElementMetadata.Resolve(raw,ElementMetadata.Prepare(raw,parsed),parsed,[])[0];
+            var actual = ElementMetadata.Caret(raw,owner,1,displayed,clicked,parserLines.Length,"paragraph");
+            Require(actual==expected,$"Transformed paragraph: {bodyText}, caret {actual}, expected {expected}");
+        }
+        const string codeRaw = "[source,csharp]\n----\nvar temperature = 8; // <1>\n----";
+        const string codeDisplay = "var temperature = 8; // (1)";
+        ElementMetadata.Node[] codeNodes = [new(1,"listing",null,1,Style:"source",SourceLines:["var temperature = 8; // <1>"],LinePreserving:true)];
+        var codePlan = ElementMetadata.Prepare(codeRaw,codeNodes);
+        var codeOwner = ElementMetadata.Resolve(codeRaw,codePlan,codeNodes,[new(Array.IndexOf(codePlan.Map,1),"listing",0,1)])[1];
+        Require(ElementMetadata.Caret(codeRaw,codeOwner,-1,codeDisplay,0,0,"body") == 21,"Code callout must preserve preceding character position");
+        const string titleRaw = ".タイトル\n====\n本文\n====";
+        ElementMetadata.Node[] titleNodes = [new(1,"example",null),new(2,"paragraph",null,1,0,SourceLines:["本文"])];
+        var titlePlan = ElementMetadata.Prepare(titleRaw,titleNodes);
+        var titleOwner = ElementMetadata.Resolve(titleRaw,titlePlan,titleNodes,[new(Array.IndexOf(titlePlan.Map,1),"example",0)])[1];
+        Require(ElementMetadata.Caret(titleRaw,titleOwner,-1,"Example 1. タイトル",11,0,"title",11)==1 &&
+                ElementMetadata.Caret(titleRaw,titleOwner,-1,"Example 1. タイトル",4,0,"title",11)==null,"Caption is generated; title is authored");
+        // A repetitive large code block is narrowed to the parser-proven
+        // physical preformatted line; transformed unproven scopes are bounded.
+        string[] largeLines = Enumerable.Repeat("var x=1; // <1>", 5000).ToArray();
+        string largeRaw = "----\n" + string.Join('\n',largeLines) + "\n----";
+        ElementMetadata.Node[] largeNodes = [new(0,"listing",null,largeLines.Length,SourceLines:largeLines,LinePreserving:true)];
+        var largeOwner = ElementMetadata.Resolve(largeRaw,ElementMetadata.Prepare(largeRaw,largeNodes),largeNodes,[])[0];
+        var largeVisible = string.Join('\n', largeLines.Select(l=>l.Replace("<1>","(1)")));
+        var lastLine = largeVisible.LastIndexOf("var",StringComparison.Ordinal);
+        Require(ElementMetadata.Caret(largeRaw,largeOwner,-1,largeVisible,lastLine,0,"body") ==
+            largeRaw.LastIndexOf("var",StringComparison.Ordinal),"Long transformed listing selects the physical line");
+        var largeAmbiguous = "____\n" + new string('A',3000) + "B\n____";
+        ElementMetadata.Node[] ambiguousNodes = [new(0,"quote",null),new(1,"paragraph",null,1,0)];
+        var ambiguousOwner = ElementMetadata.Resolve(largeAmbiguous,ElementMetadata.Prepare(largeAmbiguous,ambiguousNodes),ambiguousNodes,[])[0];
+        Require(ElementMetadata.Caret(largeAmbiguous,ambiguousOwner,1,new string('A',3000)+"X",1500,1,"paragraph")==null,
+            "Large unproven transformed scopes decline quadratic alignment");
         const string setting = "[.before]\n:station: North\n[custom=\"x\"]\nUnique";
         ElementMetadata.Node[] settingParsed = [new(3, "paragraph", null, 1)];
         var settingProbe = ElementMetadata.Prepare(setting, settingParsed);

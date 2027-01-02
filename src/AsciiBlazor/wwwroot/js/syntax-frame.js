@@ -1409,8 +1409,11 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
         const n=caret?.startContainer;
         if(n?.nodeType!==Node.TEXT_NODE || !owner.contains(n))return null;
         const parent=n.parentElement, paragraph=parent.closest('[data-origin-context="paragraph"]');
-        let scope='metadata', target=parent, line=-1, count=0;
-        if(paragraph && owner.contains(paragraph)){
+        if(parent.closest('[data-generated-inline]'))return null;
+        const title=parent.closest('[data-block-title]');
+        let scope='metadata', target=parent, line=-1, count=0, generatedPrefix=0;
+        if(title&&owner.contains(title)){scope='title';target=title;generatedPrefix=Number(title.dataset.blockTitle);}
+        else if(paragraph && owner.contains(paragraph)){
             scope='paragraph';target=parent.closest('p')??paragraph;
             line=Number(paragraph.dataset.blockOrigin);count=Number(paragraph.dataset.originLines);
         }else{
@@ -1420,7 +1423,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
         }
         const prefix=document.createRange();prefix.selectNodeContents(target);
         prefix.setEnd(n,caret.startOffset);
-        return {line,text:target.textContent,column:prefix.toString().length,count,scope};
+        return {line,text:target.textContent,column:prefix.toString().length,count,scope,generatedPrefix};
     }
     function openListEntry(el,offset){
         const last=undo.at(-1);

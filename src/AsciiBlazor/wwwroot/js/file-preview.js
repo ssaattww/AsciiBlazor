@@ -359,6 +359,8 @@ export async function metadataNodes(source, key) {
     const indexes=new Map(nodes.map((n,i)=>[n,i]));
     return nodes.map(n=>({line:n.sourceLocation.file?-1:n.sourceLocation.lineno-1,context:n.context,
         parent:indexes.get(n.parent)??-1,lines:n.lines?.length??0,style:n.style??null,
+        sourceLines:['paragraph','listing','literal','verse'].includes(n.context)?n.lines:null,attributes:n.subs?.includes('attributes')??false,
+        linePreserving:['listing','literal','verse'].includes(n.context)&&(n.subs??[]).every(s=>['specialcharacters','callouts'].includes(s)),
         citation:n.lines?.length===1?slots.localLine(n.lines[0])??null:null,
         marker:key&&Object.hasOwn(n.attributes??{},key)?Number(n.attributes[key]):null}));
 }

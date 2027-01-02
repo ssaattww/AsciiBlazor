@@ -30,6 +30,12 @@ export async function verifyBlockSource({page,frame,action,pick,evidence,temp,ca
         ["quote-inline","____\n*同じ* と *同じ*\n____","同じ"],
         ["quote-link","____\nlink:https://example.com[example]\n____","example"],
         ["quote-open","[quote]\n--\n一段落目。\n\n二段落目。\n--","二段落目。"],
+        ["quote-comment","____\n最初の行\n// コメント\n最後の行\n____","最後の行"],
+        ["quote-dash","____\n前 -- 終点\n____","終点"],
+        ["quote-copyright","____\n先 (C) 終点\n____","終点"],
+        ["quote-attribute","____\n前 {foo} 終点\n____","終点"],
+        ["quote-footnote","____\n前 ... -> footnote:[脚注] 終点\n____","終点"],
+        ["block-title",".タイトル\n====\n本文\n====","タイトル"],
         ["pass-text","++++\nplain text only\n++++","text"],
         ["pass-roots","++++\n<strong>左</strong><em>右</em>\n++++","右"],
     ];
@@ -44,7 +50,8 @@ export async function verifyBlockSource({page,frame,action,pick,evidence,temp,ca
             assert(open>=0&&close>open);raw=authored.slice(0,close+1).join("\n");
         }
         // Each case has an independently checkable preceding and following paragraph.
-        const original=prologue+"直前。\n\n"+raw.replaceAll("\n","\r\n")+"\r\n\n直後。\r\n";
+        const header=id==="quote-attribute"?prologue.replace("\r\n\r\n","\r\n:foo: 展開済み\r\n\r\n"):prologue;
+        const original=header+"直前。\n\n"+raw.replaceAll("\n","\r\n")+"\r\n\n直後。\r\n";
         const input=join(temp,"block-"+id+".adoc");await writeFile(input,original);
         await pick("文書を開く",input);
         const body=()=>frame().getByText(label,{exact:false}).filter({visible:true}).last();
@@ -70,13 +77,14 @@ export async function verifyBlockSource({page,frame,action,pick,evidence,temp,ca
         const caret=await editor.evaluate(e=>e.selectionStart);
         const expected=raw.lastIndexOf(label);
         assert(Math.abs(caret-expected)<=1,id+" caret "+caret+" expected "+expected);
-        if(id!=="quote"&&id!=="edge"){
+        if(id!=="quote"&&id!=="edge"&&id!=="quote-comment"){
             if(extra.some(f=>f[0]===id))await page.screenshot({path:join(evidence,"block-"+id+"-edit.png")});
             await editor.press("Escape");await editor.waitFor({state:"hidden"});
             await action("ファイル","文書を閉じる");
             console.log("PASS block source:",id,"whole raw, caret",caret);continue;
         }
         await page.screenshot({path:join(evidence,"block-"+id+"-edit.png")});
+        const shown=word=>frame().getByText(word,{exact:id!=="quote-comment"}).filter({visible:true}).last();
         const replacement=label+"変更";
         const changed=raw.replace(label,replacement);
         await editor.fill(changed);
@@ -87,21 +95,21 @@ export async function verifyBlockSource({page,frame,action,pick,evidence,temp,ca
             await editor.dispatchEvent("compositionend");
         }
         await editor.press("Escape");
-        await frame().getByText(replacement,{exact:true}).waitFor();
+        await shown(replacement).waitFor();
         await page.keyboard.press("Control+z");
-        await frame().getByText(label,{exact:true}).waitFor();
+        await shown(label).waitFor();
         await page.keyboard.press("Control+y");
-        await frame().getByText(replacement,{exact:true}).waitFor();
+        await shown(replacement).waitFor();
         const [download]=await Promise.all([page.waitForEvent("download"),action("ファイル","編集した文書のコピーをダウンロード")]);
         const saved=join(temp,"block-"+id+"-saved.adoc");await download.saveAs(saved);
         assert.deepEqual(await readFile(saved),Buffer.from(original.replace(label,replacement)),id+" saved bytes");
         await page.getByRole("button",{name:"コピーを取得できたことを確認",exact:false}).click();
         await action("ファイル","文書を閉じる");
         await pick("文書を開く",saved);
-        await frame().getByText(replacement,{exact:true}).waitFor();
+        await shown(replacement).waitFor();
         await frame().getByText("直後。",{exact:true}).waitFor();
         await page.screenshot({path:join(evidence,"block-"+id+"-reopened.png")});
-        await frame().getByText(replacement,{exact:true}).click();await editor.waitFor();
+        await shown(replacement).click();await editor.waitFor();
         assert.equal(await editor.inputValue(),changed);
         await frame().getByText('直後。',{exact:true}).click();
         await editor.waitFor({state:'hidden'});await page.keyboard.press('Escape');

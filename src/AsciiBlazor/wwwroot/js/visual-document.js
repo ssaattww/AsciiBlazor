@@ -40,10 +40,10 @@ export function visualMapping(source, live = false, quoteLine = ()=>undefined, u
     const lines = source.split(/\r\n|\r|\n/);
     const structure = { headerLine: null, bodyStartLine: 0, empty: source.trim() === '' };
     const key = 'data-ab-' + crypto.randomUUID();
-    const slots = new Map(), anchors = new Map(), anchorNodes = new Map(), stemBodies = new Set(), listItems = [], definitions = [], listOwnership = [];
+    const slots = new Map(), anchors = new Map(), anchorNodes = new Map(), stemBodies = new Set(), blockTitles = new Map(), generatedNodes = new Set(), listItems = [], definitions = [], listOwnership = [];
     let completeListStructure = true;
     const incompleteListRoots=new Set();
-    const anchorKey=key+'-block', stemKey=key+'-stem';
+    const anchorKey=key+'-block', stemKey=key+'-stem', titleKey=key+'-title';
     const allowed = /^[\p{L}\p{N}（「『(][\p{L}\p{M}\p{N} （）「」『』()、。！？・，．,.!?]*$/u;
     function local(node) {
         if (node.sourceLocation?.file || node.document.isNested()) return false;
@@ -145,9 +145,15 @@ export function visualMapping(source, live = false, quoteLine = ()=>undefined, u
                     const owner=document.createElement('div');owner.setAttribute(anchorKey,String(id));
                     owner.append(tpl.content);return owner.outerHTML;
                 }
-                if(node.context==='stem'){
+                if(node.context==='stem'||node.hasTitle()&&['quote','verse','admonition','example','sidebar','open','literal','listing'].includes(node.context)){
                     const tpl=document.createElement('template');tpl.innerHTML=value;
-                    tpl.content.firstElementChild?.querySelector(':scope > .content')?.setAttribute(stemKey,'');
+                    const root=tpl.content.firstElementChild;
+                    if(node.context==='stem')root?.querySelector(':scope > .content')?.setAttribute(stemKey,'');
+                    const title=root?.querySelector(':scope > .title');
+                    if(title){
+                        const caption=node.caption??'';
+                        if(title.textContent.startsWith(caption))title.setAttribute(titleKey,String(caption.length));
+                    }
                     value=tpl.innerHTML;
                 }
                 return mapLiteralBody(value,node)?.replace(/^<[a-z][a-z0-9]*\b/i,m=>m+' '+anchorKey+'="'+id+'"');
@@ -403,6 +409,8 @@ export function visualMapping(source, live = false, quoteLine = ()=>undefined, u
         rememberImage(node,target,small){resolvedImages.set(node,{target,small});},
         remember(input, output) {
             if(input.hasAttribute(stemKey))stemBodies.add(output);
+            if(input.hasAttribute(titleKey))blockTitles.set(output,Number(input.getAttribute(titleKey)));
+            if(input.matches("b.conum,sup.footnote"))generatedNodes.add(output);
             if(input.hasAttribute(anchorKey)){
                 const loc=anchors.get(Number(input.getAttribute(anchorKey)));if(loc)anchorNodes.set(output,loc);
             }
@@ -436,6 +444,8 @@ export function visualMapping(source, live = false, quoteLine = ()=>undefined, u
                 }
                 if(anchorNodes.has(original))editableAnchors.set(clone,anchorNodes.get(original));
                 if(stemBodies.has(original))clone.dataset.stemBody='true';
+                if(blockTitles.has(original))clone.dataset.blockTitle=String(blockTitles.get(original));
+                if(generatedNodes.has(original))clone.dataset.generatedInline='true';
             }
             // Add an editor only to the live clone; exported markup and native <dt>/<em>
             // retain their original structure, and a checkbox stays outside the input.

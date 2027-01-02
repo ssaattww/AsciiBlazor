@@ -3,10 +3,13 @@ namespace AsciiBlazor.Preview;
 /// <summary>ローカル原文のメタデータ候補を、解析器で実際に属性を受け取ったブロックに対応付けます。</summary>
 internal static class ElementMetadata
 {
-    internal sealed record Node(int Line, string Context, int? Marker, int Lines = 0, int Parent = -1, int? Citation = null, string? Style = null);
+    internal sealed record Node(int Line, string Context, int? Marker, int Lines = 0, int Parent = -1, int? Citation = null, string? Style = null, string[]? SourceLines = null, bool Attributes = false, bool LinePreserving = false);
     internal sealed record Range(int Start, int Body, int End, string Context, int? Citation = null)
     {
         public bool BlockSource { get; init; }
+        internal bool Attributes { get; init; }
+        internal bool LinePreserving { get; init; }
+        internal Dictionary<int, ParagraphSource> Paragraphs { get; } = [];
         internal List<string> Children { get; } = [];
         public IReadOnlyList<string> ChildBoundaries => Children;
 
@@ -20,6 +23,7 @@ internal static class ElementMetadata
             _ => null
         };
     }
+    internal sealed record ParagraphSource(int[] Lines, bool Attributes);
     internal sealed record Probe(string Source, string Key, int[] Map, int[] Starts, bool[] Trivia);
 
     internal static bool MightHaveMetadata(string source) => Lines(source).Any(s => IsMetadataLine(s) || Fence(s) != '\0');
@@ -35,98 +39,171 @@ internal static class ElementMetadata
         or ("literal", '.') or ("sidebar", '*') or ("admonition" or "example", '=') or ("pass" or "stem", '+')
         || opener.TrimEnd(' ', '\t') == "--" && node.Context is "quote" or "verse" or "literal" or "admonition" or "example" or "sidebar" or "pass" or "stem");
 
-    // Use the complete rendered scope and its UTF-16 position. Equal words/lines
-    // are distinguished by their actual order, not by finding a clicked word.
-    internal static int? Caret(string source, Range range, int hint, string? text, int column, int count, string? scope)
+    // Both the parser's physical extent and the browser's complete visible
+    // scope are needed. The visible scope can contain replacements and generated
+    // text; it is not in general a substring or a subsequence of the raw source.
+    internal static int? Caret(string source, Range range, int hint, string? text, int column, int count, string? scope, int generatedPrefix = 0)
     {
         if (!range.BlockSource || string.IsNullOrEmpty(text) || column < 0 || column > text.Length) return null;
         var lines = Lines(source);
-        var first = scope switch { "paragraph" => hint, "body" => range.Body + 1, "metadata" => range.Start, _ => -1 };
-        var end = scope switch { "paragraph" => hint + count, "body" => range.End - 1, "metadata" => range.Body, _ => -1 };
-        if (first < range.Start || first >= end || end > range.End ||
-            scope == "paragraph" && (first <= range.Body || end >= range.End)) return null;
-        var raw = string.Join('\n', lines[first..end]);
-        var offset = lines[range.Start..first].Sum(line => line.Length + 1);
+        int[] selected;
+        var attributes = range.Attributes;
+        int firstColumn = 0;
+        switch (scope)
+        {
+            case "paragraph":
+                if (!range.Paragraphs.TryGetValue(hint, out var paragraph) || paragraph.Lines.Length != count) return null;
+                selected = paragraph.Lines;
+                attributes = paragraph.Attributes;
+                break;
+            case "body":
+                selected = Enumerable.Range(range.Body + 1, range.End - range.Body - 2).ToArray();
+                if (range.LinePreserving)
+                {
+                    // The parser proved these preformatted lines have only
+                    // within-line substitutions; a line index is meaningful.
+                    var displayedLines = text.Split('\n');
+                    if (displayedLines.Length == selected.Length)
+                    {
+                        int index = 0;
+                        while (index + 1 < displayedLines.Length && column > displayedLines[index].Length)
+                            column -= displayedLines[index++].Length + 1;
+                        text = displayedLines[index];
+                        selected = [selected[index]];
+                    }
+                }
+                break;
+            case "title":
+                selected = Enumerable.Range(range.Start, range.Body - range.Start)
+                    .Where(i => lines[i].Length > 1 && lines[i][0] == '.' && lines[i][1] != '.' && !char.IsWhiteSpace(lines[i][1])).ToArray();
+                if (selected.Length != 1 || generatedPrefix < 0 || generatedPrefix > column || generatedPrefix > text.Length) return null;
+                firstColumn = 1;
+                text = text[generatedPrefix..];
+                column -= generatedPrefix;
+                attributes = true;
+                break;
+            case "metadata":
+                selected = Enumerable.Range(range.Start, range.Body - range.Start).ToArray();
+                attributes = true;
+                break;
+            default:
+                return null;
+        }
+        if (selected.Length == 0 || selected[0] < range.Start || selected[^1] >= range.End || text.Length == 0) return null;
+        // Each projected character retains its original block-relative UTF-16 position.
+        // A parser-omitted comment is absent from the projection, not from the file.
+        var positions = new List<int>();
+        var rawBuilder = new System.Text.StringBuilder();
+        int sourceLine = range.Start, offset = 0;
+        foreach (var line in selected)
+        {
+            while (sourceLine < line) offset += lines[sourceLine++].Length + 1;
+            if (positions.Count > 0)
+            {
+                rawBuilder.Append('\n');
+                positions.Add(offset - 1);
+            }
+            for (int i = line == selected[0] ? firstColumn : 0; i < lines[line].Length; i++)
+            {
+                rawBuilder.Append(lines[line][i]);
+                positions.Add(offset + i);
+            }
+        }
+        var raw = rawBuilder.ToString();
+        if (raw.Length == 0) return null;
+        var excluded = new bool[raw.Length];
+        // A parser-enabled attribute reference is a source directive, not a
+        // literal copy of its expansion. Exclude the reference itself rather
+        // than guessing which characters of the expansion belong to its name.
+        if (attributes)
+            foreach (System.Text.RegularExpressions.Match reference in System.Text.RegularExpressions.Regex.Matches(raw, @"(?<!\\)\{[\w][\w-]*(?::[^{}\r\n]*)?\}"))
+                Array.Fill(excluded, true, reference.Index, reference.Length);
 
-        // The HTML converter adds layout whitespace and, for STEM, math wrappers.
-        // Strip only known generated content, adjusting the DOM caret with it.
-        var leading = text.Length - text.TrimStart('\n', '\r').Length;
-        column -= leading;
-        text = text.Trim('\n', '\r');
-        if (range.Context == "stem" && scope == "body")
-        {
-            foreach (var (open, close) in new[] { ("\\$", "\\$"), ("\\[", "\\]") })
-                if (text.StartsWith(open, StringComparison.Ordinal) && text.EndsWith(close, StringComparison.Ordinal) &&
-                    text.Length >= open.Length + close.Length && !(raw.StartsWith(open, StringComparison.Ordinal) && raw.EndsWith(close, StringComparison.Ordinal)))
-                {
-                    text = text[open.Length..^close.Length];
-                    column -= open.Length;
-                    break;
-                }
-        }
-        if (scope == "metadata" && text.StartsWith("— ", StringComparison.Ordinal) && !raw.Contains("— ", StringComparison.Ordinal))
-        {
-            text = text[2..];
-            column -= 2;
-        }
+        // A rendered labelled link has the actual label and the application's
+        // generated link notice. The URI and brackets are not its visible label.
+        // Accept this specific source span only when the complete label+notice
+        // occurs in render order; other transformations are handled by alignment.
         const string linkNotice = "［参照先の読み込みは後続対応］";
-        if (!raw.Contains(linkNotice, StringComparison.Ordinal))
+        if (scope == "paragraph" && text.Contains(linkNotice, StringComparison.Ordinal) && !raw.Contains(linkNotice, StringComparison.Ordinal))
         {
-            for (int i = text.IndexOf(linkNotice, StringComparison.Ordinal); i >= 0; i = text.IndexOf(linkNotice, i, StringComparison.Ordinal))
+            int from = 0;
+            foreach (System.Text.RegularExpressions.Match link in System.Text.RegularExpressions.Regex.Matches(raw, @"(?:link:)?https?://[^\s\[\]]+\[(?<label>[^\[\]\n]+)\]"))
             {
+                var label = link.Groups["label"];
+                int renderedAt = text.IndexOf(label.Value + linkNotice, from, StringComparison.Ordinal);
+                if (renderedAt < 0) continue;
+                from = renderedAt + label.Length + linkNotice.Length;
+                Array.Fill(excluded, true, link.Index, label.Index - link.Index);
+                Array.Fill(excluded, true, label.Index + label.Length, link.Index + link.Length - label.Index - label.Length);
+            }
+            // The notice itself has no authored character position.
+            for (int i = text.IndexOf(linkNotice, StringComparison.Ordinal); i >= 0; i = text.IndexOf(linkNotice, i + linkNotice.Length, StringComparison.Ordinal))
                 if (column >= i && column < i + linkNotice.Length) return null;
-                if (column >= i + linkNotice.Length) column -= linkNotice.Length;
-                text = text.Remove(i, linkNotice.Length);
-            }
         }
-        if (text.Length == 0 || column < 0 || column > text.Length) return null;
-        if (scope == "paragraph")
-        {
-            // The renderer exposes a labelled link as its label, not the URI.
-            // Project this specific macro form before aligning the whole paragraph.
-            // Keep all original positions; unknown substitutions fail closed.
-            var links = System.Text.RegularExpressions.Regex.Matches(raw, @"(?:link:)?https?://[^\s\[\]]+\[(?<label>[^\[\]\n]+)\]");
-            if (links.Count > 0)
-            {
-                var positions = new List<int>();
-                int cursor = 0;
-                foreach (System.Text.RegularExpressions.Match link in links)
-                {
-                    var label = link.Groups["label"];
-                    for (; cursor < link.Index; cursor++) positions.Add(cursor);
-                    for (int i = label.Index; i < label.Index + label.Length; i++) positions.Add(i);
-                    cursor = link.Index + link.Length;
-                }
-                for (; cursor < raw.Length; cursor++) positions.Add(cursor);
-                var projected = new string(positions.Select(i => raw[i]).ToArray());
-                if (AlignedCaret(projected, text, column) is int site)
-                    return offset + (site == positions.Count ? positions[^1] + 1 : positions[site]);
-            }
-        }
-        return AlignedCaret(raw, text, column) is int position ? offset + position : null;
+        var selectedCharacter = Math.Min(column, text.Length - 1);
+        return AlignedCharacter(raw, excluded, text, selectedCharacter) is int site
+            ? positions[site] + (column == text.Length ? 1 : 0) : null;
     }
 
-    private static int? AlignedCaret(string raw, string visible, int column)
+    // A complete subsequence, when one exists, is the linear-time case of the
+    // same optimum. Otherwise calculate only two LCS rows around the click.
+    // A character is proven only when all optimal alignments must match it to
+    // the same source character (including the alternative of skipping it).
+    private static int? AlignedCharacter(string raw, bool[] excluded, string visible, int selected)
     {
-        // A complete monotonic alignment has a unique clicked character only if
-        // scanning from both ends agrees there. Neither an ambiguous nor a
-        // generated character is silently attributed to the first occurrence.
-        var selected = Math.Min(column, visible.Length - 1);
-        int left = -1, right = raw.Length, earliest = -1, latest = -1;
+        int left = 0, earliest = -1;
+        bool complete = true;
         for (int i = 0; i < visible.Length; i++)
         {
-            left = raw.IndexOf(visible[i], left + 1);
-            if (left < 0) return null;
+            while (left < raw.Length && (excluded[left] || raw[left] != visible[i])) left++;
+            if (left == raw.Length) { complete = false; break; }
             if (i == selected) earliest = left;
+            left++;
         }
-        for (int i = visible.Length - 1; i >= 0; i--)
+        if (complete)
         {
-            if (right == 0) return null;
-            right = raw.LastIndexOf(visible[i], right - 1);
-            if (right < 0) return null;
-            if (i == selected) latest = right;
+            int right = raw.Length - 1;
+            for (int i = visible.Length - 1; i >= selected; i--)
+            {
+                while (right >= 0 && (excluded[right] || raw[right] != visible[i])) right--;
+                if (i == selected) return earliest == right ? earliest : null;
+                right--;
+            }
         }
-        return earliest == latest ? earliest + (column == visible.Length ? 1 : 0) : null;
+        // Keep interactive work bounded even in a large transformed listing.
+        // Exact/subsequence mapping above remains linear for long plain listings.
+        const long maxAlignmentCells = 4_000_000;
+        if ((long)raw.Length * visible.Length > maxAlignmentCells) return null;
+        int[] before = AlignmentRow(raw, excluded, visible.AsSpan(0, selected), false);
+        int[] after = AlignmentRow(raw, excluded, visible.AsSpan(selected + 1), true);
+        int bestMatch = -1, bestSkip = -1, site = -1;
+        for (int i = 0; i <= raw.Length; i++)
+        {
+            bestSkip = Math.Max(bestSkip, before[i] + after[raw.Length - i]);
+            if (i == raw.Length || excluded[i] || raw[i] != visible[selected]) continue;
+            int score = before[i] + 1 + after[raw.Length - i - 1];
+            if (score > bestMatch) { bestMatch = score; site = i; }
+            else if (score == bestMatch) site = -1;
+        }
+        return bestMatch > bestSkip && site >= 0 ? site : null;
+    }
+
+    private static int[] AlignmentRow(string raw, bool[] excluded, ReadOnlySpan<char> visible, bool reverse)
+    {
+        var row = new int[raw.Length + 1];
+        for (int v = 0; v < visible.Length; v++)
+        {
+            char character = visible[reverse ? visible.Length - v - 1 : v];
+            int diagonal = 0;
+            for (int i = 1; i <= raw.Length; i++)
+            {
+                int previous = row[i], index = reverse ? raw.Length - i : i - 1;
+                row[i] = !excluded[index] && raw[index] == character
+                    ? diagonal + 1 : Math.Max(previous, row[i - 1]);
+                diagonal = previous;
+            }
+        }
+        return row;
     }
 
     internal static Probe Prepare(string source, Node[] parsed)
@@ -170,6 +247,7 @@ internal static class ElementMetadata
         marked = NormalizeQuotes(marked, Lines(probe.Source));
         var byLocation = parsed.Select((node, index) => (node, index)).ToLookup(p => (p.node.Line, p.node.Context));
         var ends = parsed.Select(n => n.Line + Math.Max(n.Lines, 1)).ToArray();
+        var physicalLocations = parsed.Where(n => n.Line >= 0).Select(n => n.Line).Distinct().Order().ToArray();
         for (int i = parsed.Length - 1; i >= 0; i--)
             if (parsed[i].Parent is var parent && parent >= 0 && parent < i)
                 ends[parent] = Math.Max(ends[parent], ends[i]);
@@ -209,7 +287,8 @@ internal static class ElementMetadata
             if(close < 0) continue;
             var current = owners.GetValueOrDefault(n.Line);
             if(current is not null && current.Context != n.Context) continue;
-            owners[n.Line] = new(current?.Start ?? n.Line,n.Line,close+1,n.Context) { BlockSource=true };
+            owners[n.Line] = new(current?.Start ?? n.Line,n.Line,close+1,n.Context) { BlockSource=true, Attributes=n.Attributes,
+                LinePreserving=n.LinePreserving && n.SourceLines is { } authored && authored.SequenceEqual(lines[(n.Line + 1)..close]) };
         }
         // A nested child can end an enclosing raw region without becoming editable.
         // Heading attributes belong to the heading line, not to all following blocks.
@@ -223,6 +302,9 @@ internal static class ElementMetadata
                 if (parent.Line != child.Line && owners.TryGetValue(parent.Line, out var owner) &&
                     owner.Context == parent.Context && child.Line >= owner.Body && child.Line < owner.End)
                 {
+                    if (owner.BlockSource && child.Context == "paragraph" &&
+                        ParagraphLines(lines, probe.Trivia, physicalLocations, child, owner) is { } physical)
+                        owner.Paragraphs[child.Line] = new(physical, child.Attributes);
                     owner.Children.Add($"{child.Line}:{child.Context}");
                     break;
                 }
@@ -232,6 +314,24 @@ internal static class ElementMetadata
             }
         }
         return owners;
+    }
+
+    private static int[]? ParagraphLines(string[] lines, bool[] trivia, int[] physicalLocations, Node node, Range owner)
+    {
+        if (node.Lines <= 0 || node.Line <= owner.Body || node.SourceLines is { } expected && expected.Length != node.Lines) return null;
+        int next = Array.BinarySearch(physicalLocations, node.Line) + 1;
+        int limit = Math.Min(owner.End - 1, next > 0 && next < physicalLocations.Length ? physicalLocations[next] : lines.Length);
+        var physical = new List<int>();
+        for (int i = node.Line; i < limit; i++)
+        {
+            if (string.IsNullOrWhiteSpace(lines[i])) return null;
+            if (trivia[i]) continue;
+            if (node.SourceLines is { } authored &&
+                authored[physical.Count].TrimEnd(' ', '\t') != lines[i].TrimEnd(' ', '\t')) return null;
+            physical.Add(i);
+            if (physical.Count == node.Lines) return [.. physical];
+        }
+        return null;
     }
 
     private static int? PhysicalBodyEnd(string[] lines, bool[] trivia, Node[] parsed, int body, int remaining)
