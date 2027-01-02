@@ -49,10 +49,21 @@ try {
     [IO.File]::WriteAllLines($fixture,@('= Without plugin','','Startup body','','image::assets/window.svg[普通の画像]','','image::assets/drawio-pages.drawio.svg[温度の作図例]'))
     & $test -ExePath $exe -StartupArguments @($fixture) -StartupExpected @('Startup body','普通の画像','温度の作図例') -StartupEdit
     & $test -ExePath $exe -StartupArguments @($fixture) -DrawioMode 'uninstalled' -DrawioEvidence $evidence
-    $html=[IO.File]::ReadAllText([IO.Path]::ChangeExtension($fixture,'.html'))
-    $embedded=[regex]::Matches($html,'data:image/svg\+xml;base64,([A-Za-z0-9+/=]+)')
-    $visible=@($embedded | ForEach-Object { [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($_.Groups[1].Value)) })
-    if (!$html.Contains('Saved body') -or $visible.Count -ne 2 -or !($visible -match '温度の図') -or ($visible -match 'PRIVATE-PAGE-8730|<mxfile')) { throw 'Missing plugin changed edited text, images or exported diagram content.' }
+    $export=[IO.Path]::ChangeExtension($fixture,'.html')
+    Copy-Item -LiteralPath $export -Destination (Join-Path $evidence 'drawio-without-plugin.html')
+    $html=[IO.File]::ReadAllText($export)
+    if (!$html.Contains('Saved body')) { throw 'Export omitted the saved paragraph.' }
+    # The shared stylesheet also embeds five SVG icons. Inspect only the two document images.
+    $images=@{}
+    foreach ($tag in [regex]::Matches($html,'(?i)<img\b[^>]*>')) {
+        $img=[Net.WebUtility]::HtmlDecode($tag.Value)
+        $alt=[regex]::Match($img,'(?i)\balt="([^"]*)"')
+        $src=[regex]::Match($img,'(?i)\bsrc="data:image/svg\+xml;base64,([A-Za-z0-9+/=]+)"')
+        if (!$alt.Success -or !$src.Success) { throw 'Exported image has no alt text or embedded SVG.' }
+        $images.Add($alt.Groups[1].Value,[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($src.Groups[1].Value)))
+    }
+    if ($images.Count -ne 2 -or $images['普通の画像'] -notmatch '#ffce69') { throw 'Ordinary SVG missing from the document images.' }
+    if ($images['温度の作図例'] -notmatch '温度の図' -or $images['温度の作図例'] -match 'PRIVATE-PAGE-8730|mxfile|\scontent="') { throw 'Exported Draw.io SVG missing its visible diagram or exposing its private model.' }
     if ((Get-FileHash $sample).Hash -ne $imageHash) { throw 'Missing plugin changed the image.' }
     Expand-Archive -LiteralPath $zip -DestinationPath $runPlugins
     $installer=Join-Path $runPlugins "$module/InstallDrawio.exe"
