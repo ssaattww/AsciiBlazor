@@ -1,5 +1,5 @@
 ﻿# Called from Verify-WindowsApp.ps1 after the app has opened in its isolated profile.
-param([IntPtr]$AppHandle, [string]$ExportEvidencePath, [switch]$PluginUnavailable, [ValidateSet("Structural","MixedTag")][string]$HistoryDiagnosticsCase)
+param([IntPtr]$AppHandle, [string]$ExportEvidencePath, [switch]$PluginUnavailable, [ValidateSet("Structural","MixedTag")][string]$HistoryDiagnosticsCase, [ValidateSet('Disable','Reinstall','Active')][string]$PluginManagerCase, [string]$PluginArchive, [string]$ManagerEvidence)
 
 function Get-OwnedOpenDialog {
     $root = [System.Windows.Automation.AutomationElement]::FromHandle($AppHandle)
@@ -178,6 +178,10 @@ function Use-FilePicker([string]$Fixture, [switch]$AlreadyRequested, [switch]$Fo
 
 $fixtures = [IO.Directory]::CreateDirectory((Join-Path ([IO.Path]::GetTempPath()) ([Guid]::NewGuid().ToString())))
 try {
+    if ($PluginManagerCase) {
+        . (Join-Path $PSScriptRoot 'PluginManagerSteps.ps1')
+        return
+    }
     if ($HistoryDiagnosticsCase) {
         $withBom=[Text.UTF8Encoding]::new($true)
         $null=[AppSmokeInput]::ShowWindow($AppHandle,3)

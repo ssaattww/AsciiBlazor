@@ -1,6 +1,5 @@
 @namespace AsciiBlazor.Components.Pages
 @using AsciiBlazor.Preview
-@using Microsoft.AspNetCore.Components.Forms
 @inject IServiceProvider Services
 
 <section aria-labelledby="plugin-manager-heading">
@@ -12,15 +11,15 @@
     else
     {
         <p>プラグインはアプリと同じ権限で動きます。提供元を信頼できる ZIP または DLL を選択してください。</p>
-        <label>プラグインを追加 <InputFile OnChange="InstallAsync" accept=".zip,.dll" disabled="@busy" /></label>
+        <button type="button" @onclick="InstallAsync" disabled="@busy">プラグインを追加</button>
         @if (entries.Count == 0 && !failedRead) { <p>導入済みのプラグインはありません。</p> }
         @foreach (var item in entries)
         {
             <section @key="item.Name" aria-label="@item.Name">
                 <strong>@item.Name</strong> <span>@item.Version</span>
                 <span>@item.Status</span> <span>次回起動：@(item.Enabled ? "有効" : "無効")</span>
-                <button type="button" disabled="@busy" @onclick="() => Toggle(item)">@(item.Enabled ? "無効にする" : "有効にする")</button>
-                <button type="button" disabled="@(busy || !item.CanRemove)" @onclick="() => deleting = item.Name">削除</button>
+                <button type="button" aria-label="@(item.Name + (item.Enabled ? " を無効にする" : " を有効にする"))" disabled="@busy" @onclick="() => Toggle(item)">@(item.Enabled ? "無効にする" : "有効にする")</button>
+                <button type="button" aria-label="@(item.Name + " を削除")" disabled="@(busy || !item.CanRemove)" @onclick="() => deleting = item.Name">削除</button>
                 @if (deleting == item.Name)
                 {
                     <p>「@item.Name」の DLL と専用フォルダーを削除します。</p>
@@ -34,6 +33,7 @@
 </section>
 
 @code {
+    [Parameter, EditorRequired] public Func<Task<string?>> PickPackage { get; set; } = default!;
     private IPluginManagement? Manager => Services.GetService(typeof(IPluginManagement)) as IPluginManagement;
     private IReadOnlyList<PluginEntry> entries = [];
     private bool busy, failedRead;
@@ -47,10 +47,12 @@
         { failedRead = true; entries = []; message = "一覧を読み込めません。インストール先のアクセス権と設定を確認してください。"; }
     }
 
-    private Task InstallAsync(InputFileChangeEventArgs args) => Run(async () =>
+    private Task InstallAsync() => Run(async () =>
     {
-        await using var stream = args.File.OpenReadStream(128L * 1024 * 1024);
-        var name = await Manager!.InstallAsync(args.File.Name, stream);
+        var path = await PickPackage();
+        if (path is null) return "追加を取り消しました。";
+        await using var stream = File.OpenRead(path);
+        var name = await Manager!.InstallAsync(Path.GetFileName(path), stream);
         return name + " を追加しました。次回起動時の設定を確認してください。";
     });
 

@@ -30,8 +30,8 @@ public partial class FilePreview
         ]),
         new("設定", [
             Command("引用元の設定", OpenQuoteSettingsAsync),
-            PanelCommand("プラグイン管理", Panel.Plugins),
-            PanelCommand("文書の表示設定", Panel.Appearance)
+            PanelCommand("文書の表示設定", Panel.Appearance),
+            PanelCommand("プラグイン管理", Panel.Plugins)
         ]),
         new("ヘルプ", [PanelCommand("AsciiBlazor について", Panel.About)])
     ];
