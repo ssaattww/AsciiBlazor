@@ -179,6 +179,13 @@ if ($StartupArguments) {
 }
 $start.EnvironmentVariables['WEBVIEW2_USER_DATA_FOLDER'] = $userData
 $start.EnvironmentVariables['WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS'] = '--force-renderer-accessibility'
+$historyTracePath=$null
+if ($ExportEvidencePath -and $env:GITHUB_ACTIONS -eq 'true' -and $env:RUNNER_ENVIRONMENT -eq 'github-hosted') {
+    $evidenceDir=[IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($ExportEvidencePath))
+    $null=[IO.Directory]::CreateDirectory($evidenceDir)
+    $historyTracePath=Join-Path $evidenceDir 'history-focus.jsonl'
+    $start.EnvironmentVariables['ASCIIBLAZOR_HISTORY_TRACE']=$historyTracePath
+}
 Write-Host 'Launching the extracted application with an isolated WebView profile.'
 $process = [Diagnostics.Process]::Start($start)
 Write-Host "Application process started: PID=$($process.Id)."
@@ -284,6 +291,12 @@ catch {
     throw
 }
 finally {
+    if ($historyTracePath) {
+        if (Test-Path -LiteralPath $historyTracePath) {
+            Write-Host 'History focus diagnostic (last 100 stages):'
+            Get-Content -LiteralPath $historyTracePath -Tail 100 | ForEach-Object { Write-Host $_ }
+        } else { Write-Host 'History focus diagnostic file was not created.' }
+    }
     $process.Refresh()
     if (-not $process.HasExited) {
         $null = $process.CloseMainWindow()

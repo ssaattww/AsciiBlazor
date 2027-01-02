@@ -8,7 +8,8 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
         recoveringHistory=false;document.body.inert=false;document.body.removeAttribute("aria-busy");
     }
     const groups = [], undo = [], redo = [], listRegions = [];
-    let localBranchChanged = false;
+    let localBranchChanged = false, traceHistory = false;
+    const focusTrace=()=>({time:performance.timeOrigin+performance.now(),activeTag:document.activeElement?.tagName,hasFocus:document.hasFocus(),inert:document.body.inert,textarea:!!document.querySelector("textarea"),editorFocused:document.activeElement?.tagName==="TEXTAREA"});
     let port, active, helper, lastCaret, listRequestFocus, composing = false, pointerTransfer = false, listPending = false, nextId = 0, revision = 0;
     const pending = new Map();
     let deferredLayout, quoteRefreshQueued = false;
@@ -880,7 +881,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
     function history(reverse) {
         const from=reverse?redo:undo,to=reverse?undo:redo,step=from.pop();
         if (!step){
-            if(port&&!listPending){listPending=true;document.body.inert=true;port.postMessage({type:'list-history',reverse,redo:reverse?null:exportSteps(redo),branchChanged:localBranchChanged,viewportY:window.scrollY});}
+            if(port&&!listPending){const before=traceHistory?focusTrace():null;listPending=true;document.body.inert=true;port.postMessage({type:'list-history',reverse,redo:reverse?null:exportSteps(redo),branchChanged:localBranchChanged,viewportY:window.scrollY,...(traceHistory?{diagnostic:{before,after:focusTrace()}}:{})});}
             return;
         }
         if(active){const b=active.block;active=null;off();paint(b);}
@@ -1581,7 +1582,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
     window.addEventListener('blur',()=>{pointerTransfer=false;if (!composing && active) finish();});
     window.addEventListener('message',function connect(e){
         if(e.source!==parent||e.data?.type!=='ascii-visual-connect'||!e.ports[0])return;
-        window.removeEventListener('message',connect);port=e.ports[0];
+        window.removeEventListener('message',connect);port=e.ports[0];traceHistory=e.data.traceHistory===true;
         for(const site of e.data.listEntries||[]){
             const b=groups.find(g=>g.line===site.line&&g.part===site.part)?.blocks[0];
             if(b)b.el.dataset.entryPart=String(site.part);
@@ -1622,6 +1623,8 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
                 };
                 // The host may receive another click or Tab while this message is in transit.
                 const canFocus = !data.guardFocus || data.keepFocus && document.hasFocus();
+                const diagnosticBefore=traceHistory?focusTrace():null;
+                try {
                 if(data.redo)restoreSteps(redo,data.redo);
                 if(data.beforeFrame){
                     const prior=data.beforeFrame;
@@ -1658,6 +1661,9 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
                     restoreViewport();
                 }
                 return;
+                } finally {
+                    if(traceHistory)port.postMessage({type:'history-focus-trace',state:{guardFocus:data.guardFocus,keepFocus:data.keepFocus,canFocus,before:diagnosticBefore,after:focusTrace()}});
+                }
             }
             if(data?.type==='table-selection'){
                 const selected=selectedTableCell;

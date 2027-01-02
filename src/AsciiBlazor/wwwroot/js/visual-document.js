@@ -593,6 +593,8 @@ export function editableDocument(sourceTree, baseCss, policy, mapping, syntax = 
 
 const mounts = new WeakMap();
 const keyboardHandoffs = new WeakMap();
+const historyTraceBatch = [];
+let historyTraceTimer;
 export function initializeSourceEditor(editor,offset){
     let composing=false;
     editor.addEventListener('compositionstart',()=>{composing=true;});
@@ -604,14 +606,32 @@ export function initializeSourceEditor(editor,offset){
     if(offset!==null)editor.setSelectionRange(offset,offset);
 }
 
-export function mountVisual(frame, html, dotnet, generation, figures = false, listEntries = [], restorePending = false) {
+export function mountVisual(frame, html, dotnet, generation, figures = false, listEntries = [], restorePending = false, traceHistory = false) {
     const existing = mounts.get(frame);
     if (existing?.generation === generation) return existing.controller;
     existing?.controller.close();
     const { port1, port2 } = new MessageChannel();
+    const flushTrace = ()=>{
+        clearTimeout(historyTraceTimer); historyTraceTimer=undefined;
+        if(historyTraceBatch.length)dotnet.invokeMethodAsync('HistoryFocusDiagnostic',historyTraceBatch.splice(0)).catch(()=>{});
+    };
+    const trace = (stage, details={})=>{
+        if(!traceHistory)return;
+        const active=document.activeElement;
+        historyTraceBatch.push({session:generation,stage,state:{
+            time:performance.timeOrigin+performance.now(), active:active?.tagName,
+            frameActive:active===frame, hasFocus:document.hasFocus(),
+            lease:keyboardHandoffs.has(frame), leaseGeneration:keyboardHandoffs.get(frame)?.generation??null, ...details
+        }});
+        if(historyTraceBatch.length>256)historyTraceBatch.shift();
+        // Do not add interop traffic in the focus handoff itself.
+        if(stage==='child-restored')flushTrace();
+        else if(historyTraceTimer===undefined)historyTraceTimer=setTimeout(flushTrace,1500);
+    };
     let latestQuoteRevision=0,latestDiagramRevision=0,latestBoundary=0;
     const ready = new Promise((resolve) => {
         port1.onmessage = e => {
+            if(e.data?.type==='history-focus-trace'){trace('child-restored',e.data.state);return;}
             if (e.data?.type === 'edit-figure' && e.ports[0]) {
                 const reply=e.ports[0];
                 if (!figures) { reply.postMessage(null);reply.close();return; }
@@ -741,6 +761,7 @@ export function mountVisual(frame, html, dotnet, generation, figures = false, li
                 return;
             }
             if(e.data?.type==='list-history'){
+                trace('history-request',{reverse:e.data.reverse,child:e.data.diagnostic});
                 dotnet.invokeMethodAsync('LiveListHistory',generation,e.data.reverse===true,e.data.redo??null,e.data.branchChanged===true,e.data.viewportY)
                     .then(ok=>{if(ok!==true)port1.postMessage('resume');}).catch(()=>port1.postMessage('resume'));
                 return;
@@ -753,7 +774,7 @@ export function mountVisual(frame, html, dotnet, generation, figures = false, li
     function connect(e) {
         if (e.source !== frame.contentWindow || e.data !== 'ascii-visual-ready') return;
         window.removeEventListener('message', connect);
-        frame.contentWindow.postMessage({type:'ascii-visual-connect',figures,listEntries}, '*', [port2]);
+        frame.contentWindow.postMessage({type:'ascii-visual-connect',figures,listEntries,traceHistory}, '*', [port2]);
     }
     window.addEventListener('message', connect);
     frame.srcdoc = html;
@@ -765,31 +786,35 @@ export function mountVisual(frame, html, dotnet, generation, figures = false, li
         return handoff;
     }
     function returnKeyboard(owner) {
+        trace("return-before",{ownerActive:document.activeElement===owner});
         const handoff = cancelKeyboardHandoff();
-        if (!document.hasFocus()) return false;
+        if (!document.hasFocus()) {trace("return-after",{keepFocus:false});return false;}
         const active = document.activeElement;
         // Native accessibility/iframe replacement can release DOM focus to BODY
         // without a user leaving the editor. Only a retained handoff may recover it.
         if (active === owner || active === document.body && handoff?.owner === owner)
             frame.focus({preventScroll:true});
-        return document.activeElement === frame;
+        const keepFocus=document.activeElement===frame;trace("return-after",{keepFocus});
+        return keepFocus;
     }
     const controller = {
         holdKeyboard(owner) {
+            trace("hold-before",{ownerActive:document.activeElement===owner});
             cancelKeyboardHandoff();
             const active = document.activeElement;
             if (!document.hasFocus() || !(active === frame || active === owner ||
-                owner.contains(active) && active.matches('textarea.element-metadata-editor'))) return;
+                owner.contains(active) && active.matches('textarea.element-metadata-editor'))) {trace('hold-rejected');return;}
             const abort = new AbortController();
-            const cancel = () => { abort.abort(); keyboardHandoffs.delete(frame); };
-            keyboardHandoffs.set(frame,{owner,cancel});
+            const cancel = (reason="release") => { trace("lease-cancel",{reason});abort.abort(); keyboardHandoffs.delete(frame); };
+            keyboardHandoffs.set(frame,{owner,cancel,generation});
             const options = {capture:true,signal:abort.signal};
-            document.addEventListener('pointerdown', e=>{if(e.target!==frame)cancel();}, options);
+            document.addEventListener('pointerdown', e=>{if(e.target!==frame)cancel('pointerdown');}, options);
             document.addEventListener('focusin', e=>{
-                if(e.target!==owner&&e.target!==frame&&e.target!==document.body)cancel();
+                if(e.target!==owner&&e.target!==frame&&e.target!==document.body)cancel('focusin');
             }, options);
-            document.addEventListener('keydown', e=>{if(e.key==='Tab')cancel();}, options);
+            document.addEventListener('keydown', e=>{if(e.key==='Tab')cancel('Tab');}, options);
             owner.focus({preventScroll:true});
+            trace("hold-after",{ownerActive:document.activeElement===owner});
         },
         returnKeyboard,
         read() {
@@ -805,6 +830,7 @@ export function mountVisual(frame, html, dotnet, generation, figures = false, li
         focusListItem(focus,redo=null,beforeFrame=null,keyboardOwner=null) {
             return ready.then(()=>{
                 const keepFocus = !keyboardOwner || returnKeyboard(keyboardOwner);
+                trace('restore-send',{keepFocus,guardFocus:!!keyboardOwner,beforeFrame:!!beforeFrame,redoCount:redo?.length??null,line:focus.line,part:focus.part,displayOnly:!!focus.displayOnly});
                 port1.postMessage({type:'focus-list-item',focus,redo,beforeFrame,guardFocus:!!keyboardOwner,keepFocus});
                 recoverySent?.();
             });
@@ -822,6 +848,7 @@ export function mountVisual(frame, html, dotnet, generation, figures = false, li
         metadataSpace(height,line,token,focus,part=null) { return ready.then(()=>port1.postMessage({type:'metadata-space',height,line,token,focus,part})); },
         metadataScroll(scroll) { return ready.then(()=>port1.postMessage({type:'metadata-scroll',scroll})); },
         close(preserveKeyboard = false) {
+            trace("close",{preserveKeyboard});
             if (!preserveKeyboard) cancelKeyboardHandoff();
             window.removeEventListener('message', connect);
             port1.close();

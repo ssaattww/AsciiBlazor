@@ -1197,8 +1197,20 @@ try {
         (Read-ListEditor $siblingLabel) -ceq '* Sibling' -and (Get-ListEditorLeft $siblingLabel) -lt ($innerLeft-4)
     }
     Send-OwnedMenuKey '^z'
-    $null=Wait-Until -Description 'Structural undo remounted Sibling editor' -Condition {
-        (Read-ListEditor $siblingLabel) -ceq '** Sibling' -and (Get-ListEditorLeft $siblingLabel) -gt ($outerLeft+4)
+    try {
+        $null=Wait-Until -Description 'Structural undo remounted Sibling editor' -Condition {
+            (Read-ListEditor $siblingLabel) -ceq '** Sibling' -and (Get-ListEditorLeft $siblingLabel) -gt ($outerLeft+4)
+        }
+    } catch {
+        try {
+            $focused=[System.Windows.Automation.AutomationElement]::FocusedElement
+            $undoValue=Read-ListEditor $siblingLabel
+            $undoLeft=Get-ListEditorLeft $siblingLabel
+            Write-Host "Structural undo: value=[$undoValue] left=$undoLeft expectedLeftGreaterThan=$($outerLeft+4) focus=$($focused.Current.Name) type=$($focused.Current.ControlType.ProgrammaticName)"
+        } catch { Write-Host "Structural undo diagnostic unavailable: $_" }
+        try { $null=Assert-PreviewFillsWindow 'structural-undo-failure' '文書のプレビュー' }
+        catch { Write-Host "Structural undo screenshot unavailable: $_" }
+        throw
     }
     Send-OwnedMenuKey '^y'
     $null=Wait-Until -Description 'Structural redo remounted Sibling editor' -Condition {
