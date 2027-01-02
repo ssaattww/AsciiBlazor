@@ -83,7 +83,7 @@ try {
             }
         }
         Save-DrawioWindow "plugin-manager-drawio-$DrawioMode"
-        Click-VisibleButton (Wait-Until -Description 'Close manager' -Condition { Find-VisibleName 'パネルを閉じる' }) -Pointer
+        Click-VisibleButton (Wait-Until -Description 'Close manager' -Condition { Find-RevealedName 'パネルを閉じる' ([System.Windows.Automation.ControlType]::Button) }) -Pointer
     }
     switch ($DrawioMode) {
         'missing' {

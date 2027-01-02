@@ -40,6 +40,32 @@ internal static class PluginManagementChecks
                 Require(File.ReadAllText(manifest+".saved")==original && !Directory.EnumerateFiles(folder.FullName,".enabled-*").Any(),"manifest failure preserves prior data");
             }
             finally { Directory.Delete(manifest); File.Move(manifest+".saved",manifest); }
+            // Two separate manager instances disable different rows in the same manifest.
+            var second = new DesktopPluginManagement(folder.FullName);
+            for (int i=0; i<20; i++)
+            {
+                await File.WriteAllLinesAsync(manifest, ["OtherPlugin",id,"Keep"]);
+                using var start = new ManualResetEventSlim();
+                Task<bool> Disable(DesktopPluginManagement instance,string name) => Task.Run(() =>
+                {
+                    start.Wait();
+                    try { instance.SetEnabled(name,false); return true; }
+                    catch (InvalidDataException ex) when (ex.InnerException is IOException && ex.Message.Contains("ロック")) { return false; }
+                });
+                var firstWrite=Disable(manager,id); var secondWrite=Disable(second,"OtherPlugin"); start.Set();
+                var results=await Task.WhenAll(firstWrite,secondWrite);
+                var remaining=File.ReadAllLines(manifest);
+                Require(results.Any(applied=>applied) && remaining.Contains("Keep") &&
+                    remaining.Contains(id)!=results[0] && remaining.Contains("OtherPlugin")!=results[1],"both writes applied or explicitly refused");
+            }
+            await File.WriteAllTextAsync(manifest,original);
+            using (var otherProcess = new FileStream(Path.Combine(folder.FullName,".manager.lock"),FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None))
+            {
+                try { second.SetEnabled("OtherPlugin",false); throw new Exception("Contended update unexpectedly succeeded."); }
+                catch (InvalidDataException ex) when (ex.InnerException is IOException && ex.Message.Contains("ロック")) { }
+                Require(File.ReadAllText(manifest)==original,"rejected write retains the original manifest");
+            }
+            Console.WriteLine("PASS: 20 concurrent two-instance manifest updates and a held external lock; no successful update was lost.");
             manager.SetEnabled(id,true);
             Require(Item().Enabled && !Item().Loaded && Item().Status.Contains("再起動"),"pending activation");
             manager.Registered(id);

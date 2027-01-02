@@ -63,6 +63,7 @@ internal sealed class DesktopPluginManagement(string directory) : IPluginManagem
             lock (gate)
             {
                 CheckRoot();
+                using var write = BeginUpdate();
                 var target = Dll(id);
                 var dependencies = Path.Combine(directory,id);
                 if (Exists(target) || Exists(dependencies))
@@ -92,6 +93,7 @@ internal sealed class DesktopPluginManagement(string directory) : IPluginManagem
         lock (gate)
         {
             RequireId(id); CheckRoot();
+            using var write = BeginUpdate();
             var lines = ReadManifest();
             if (enabled)
             {
@@ -119,6 +121,7 @@ internal sealed class DesktopPluginManagement(string directory) : IPluginManagem
         lock (gate)
         {
             RequireId(id); CheckRoot();
+            using var write = BeginUpdate();
             if (registered.Contains(id) || ReadManifest().Any(s => s.Trim().Equals(id,StringComparison.OrdinalIgnoreCase)))
                 throw new InvalidDataException("無効化し、再起動してから削除してください。");
             var dll = Dll(id);
@@ -156,6 +159,15 @@ internal sealed class DesktopPluginManagement(string directory) : IPluginManagem
     {
         try { Directory.Delete(directory,true); return true; }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
+    }
+    // Keeping the zero-byte lock file avoids deleting/recreating its identity while another process has it open.
+    private FileStream BeginUpdate()
+    {
+        var path = Path.Combine(directory,".manager.lock");
+        if (IsLink(path)) throw new InvalidDataException("プラグインの管理ロックがリンクです。");
+        try { return new FileStream(path,FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None); }
+        catch (IOException ex)
+        { throw new InvalidDataException("プラグインの保存先をロックできません。他のウィンドウでの変更終了後に再試行し、続く場合は保存先を確認してください。",ex); }
     }
     private string Dll(string id) => Path.Combine(directory,id+".dll");
     private static void RequireId(string id) { if (!IsId(id)) throw new InvalidDataException("プラグイン名が不正です。"); }

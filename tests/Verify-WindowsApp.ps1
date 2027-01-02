@@ -99,6 +99,40 @@ function Find-VisibleName {
     }
 }
 
+function Find-RevealedName([string]$Name, [System.Windows.Automation.ControlType]$Type = [System.Windows.Automation.ControlType]::Text, [bool]$PreviewOnly = $false) {
+    $condition = [System.Windows.Automation.AndCondition]::new(
+        [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, $Name),
+        [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, $Type))
+    $roots = if ($PreviewOnly) { @(Get-PreviewRoots) } else { @(Get-AppRoots) }
+    foreach ($root in $roots) {
+        foreach ($item in $root.FindAll([System.Windows.Automation.TreeScope]::Subtree, $condition)) {
+            if (!$item.Current.IsEnabled) { continue }
+            if (!$item.Current.IsOffscreen) { return $item }
+            $scroll = $null
+            if ($item.TryGetCurrentPattern([System.Windows.Automation.ScrollItemPattern]::Pattern, [ref]$scroll)) {
+                $scroll.ScrollIntoView()
+            } elseif ($item.Current.IsKeyboardFocusable) {
+                $item.SetFocus()
+            } else {
+                # Chromium text nodes can expose only their owning document's text range.
+                $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
+                for ($p = $walker.GetParent($item); $p; $p = $walker.GetParent($p)) {
+                    if ($p.Current.ProcessId -ne $item.Current.ProcessId) { break }
+                    $pattern = $null
+                    if ($p.TryGetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern, [ref]$pattern)) {
+                        $range = $pattern.DocumentRange.FindText($Name, $false, $false)
+                        if ($range) { $range.ScrollIntoView($true); break }
+                    }
+                }
+            }
+            # Reacquire after the UI change before acting on the element.
+            foreach ($current in $root.FindAll([System.Windows.Automation.TreeScope]::Subtree, $condition)) {
+                if ($current.Current.IsEnabled -and !$current.Current.IsOffscreen) { return $current }
+            }
+        }
+    }
+}
+
 function Click-VisibleButton {
     param([System.Windows.Automation.AutomationElement]$Button, [switch]$Pointer, [switch]$DoubleClick, [switch]$RightClick)
     $pattern = $null
