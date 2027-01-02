@@ -1,10 +1,12 @@
 // Runs inside the opaque preview frame. Only parser-issued source anchors become editable.
-export function syntaxFrame({headerLine, empty, tailTableContext, insertions: catalog}, tableGrid, tableSignature, replaceAppearance) {
-    // A newly connected frame may still need its restored text and history.
-    // Do not accept edits until the host has supplied that state.
-    document.body.inert=true;
-    document.body.setAttribute("aria-busy","true");
-    function finishInitialRecovery(){document.body.inert=false;document.body.removeAttribute("aria-busy");}
+export function syntaxFrame({headerLine, empty, tailTableContext, insertions: catalog}, tableGrid, tableSignature, replaceAppearance, recoveringHistory = false) {
+    // Ordinary frames can accept edits before the host handshake. Only a frame
+    // awaiting authoritative history is unavailable until that data is applied.
+    if(recoveringHistory){document.body.inert=true;document.body.setAttribute("aria-busy","true");}
+    function finishInitialRecovery(){
+        if(!recoveringHistory)return;
+        recoveringHistory=false;document.body.inert=false;document.body.removeAttribute("aria-busy");
+    }
     const groups = [], undo = [], redo = [], listRegions = [];
     let localBranchChanged = false;
     let port, active, helper, lastCaret, listRequestFocus, composing = false, pointerTransfer = false, listPending = false, nextId = 0, revision = 0;
@@ -1612,6 +1614,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
                     }
                     dirty();return;
                 }
+                finishInitialRecovery();
                 if(!canFocus)return;
                 const f=data.focus;
                 const g=groups.find(g=>g.line===f.line&&(f.rawOffset||f.displayOnly?g.part===f.part:g.listPrefix||g.kind==='paragraph'&&g.original==='{empty}'));
@@ -1696,6 +1699,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
                 return;
             }
             if(data==='resume'){
+                if(recoveringHistory)return;
                 const focus=listRequestFocus;listRequestFocus=null;listPending=false;document.body.inert=false;
                 if(focus?.b.el.isConnected){
                     if(focus.temporary!==undefined){
@@ -1711,7 +1715,6 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
             }
             const value=changes();document.body.inert=true;ports[0]?.postMessage(value);
         };
-        if(!e.data.restorePending)finishInitialRecovery();
         dirty();
     });
     parent.postMessage('ascii-visual-ready','*');

@@ -5,9 +5,10 @@ import {mountVisual} from './InsertionFixture.js';
 const frame=document.createElement('iframe');frame.sandbox.add('allow-scripts','allow-same-origin');frame.allow='focus-without-user-activation *';const owner=document.createElement('article');owner.tabIndex=-1;document.body.append(owner);owner.append(frame);
 const until=async fn=>{for(let n=0;n<100;n++){if(fn())return;await new Promise(r=>setTimeout(r,15));}throw Error('timeout: '+fn);};
 try{
-    const initial='* A\n* B';let controller,savedBefore,session=0;
+    const initial='* A\n* B';let controller,savedBefore,savedRedo,session=0;
     const priorHost={async invokeMethodAsync(method,generation,...args){
         if(method==='EditLiveList' && generation===session){savedBefore=args.at(-1);return true;}
+        if(method==='LiveListHistory' && generation===session){savedRedo=args[1];return true;}
         return false;
     }};
     const initialDoc=await prepareDocument(initial,true,true);
@@ -63,6 +64,44 @@ try{
         frame.contentDocument.querySelector('[data-live-line="0"]').focus();stroke('Enter');append('X');
         await verifySource('* A1X\n* B');
     }
+    function holdReady(){
+        let release;
+        window.addEventListener('message',function hold(e){
+            if(e.source!==frame.contentWindow||e.data!=='ascii-visual-ready')return;
+            window.removeEventListener('message',hold,true);e.stopImmediatePropagation();
+            release=()=>window.dispatchEvent(new MessageEvent('message',{source:e.source,data:e.data,origin:e.origin}));
+        },true);
+        return async()=>{await until(()=>release);release();};
+    }
+    controller.close();
+    const ordinaryDoc=frame.contentDocument,releaseOrdinary=holdReady();
+    controller=mountVisual(frame,replacement.editable(true).html,priorHost,++session);
+    await until(()=>frame.contentDocument!==ordinaryDoc&&frame.contentDocument.querySelector('[data-live-line="0"]'));
+    // A temporarily busy host does not disable an ordinary document.
+    const first=frame.contentDocument.querySelector('[data-live-line="0"]');
+    first.focus();stroke('Enter');
+    if(active()?.tagName!=='TEXTAREA')throw Error('通常表示の接続待ちに入力できない');
+    append('1');if(active().value!=='* A1')throw Error('通常表示の入力が異なる');
+    await releaseOrdinary();await verifySource('* A1\n* B');
+    stroke('z',{ctrlKey:true});await verifySource(initial);
+    stroke('z',{ctrlKey:true});await until(()=>savedRedo?.length>0);
+    controller.close();const redoDoc=frame.contentDocument,releaseRedo=holdReady();
+    owner.focus();controller=mountVisual(frame,replacement.editable(true).html,priorHost,++session,false,[],true);
+    await until(()=>frame.contentDocument!==redoDoc&&frame.contentDocument.querySelector('[data-live-line="0"]'));
+    // A timed-out read sends resume even while the frame has not connected.
+    let timedOut=false;await controller.read().catch(error=>{if(error.message!=='visual frame unavailable')throw error;timedOut=true;});
+    if(!timedOut)throw Error('復元前の内容を読み出した');
+    await releaseRedo();await controller.metadataSpace(0,0,0,false);
+    // An explicit resume is also unable to unlock restoration.
+    controller.resume();
+    await controller.applyAppearance({}); // Same-channel acknowledgement, without modifying appearance.
+    const pending=frame.contentDocument.querySelector('[data-live-line="0"]');
+    pending.focus();
+    if(!frame.contentDocument.body.inert||active()===pending||frame.contentDocument.querySelector('textarea'))throw Error('Redo復元前に編集を開始できる');
+    await controller.focusListItem({line:0,offset:1},savedRedo,null,owner);
+    await verifySource(initial);
+    stroke('y',{ctrlKey:true});await verifySource('* A1\n* B');
+    append('X');await verifySource('* A1X\n* B');
     document.querySelector('output').textContent='PASS';
 }catch(e){document.querySelector('output').textContent='FAIL: '+e.message;}
 </script></body></html>

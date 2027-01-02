@@ -177,7 +177,7 @@ public partial class FilePreview : IAsyncDisposable
             await using var module = await JS.InvokeAsync<IJSObjectReference>("import", "./js/visual-document.js");
             if (session != visualSession) return;
             receiver ??= DotNetObjectReference.Create(this);
-            var mounted = await module.InvokeAsync<IJSObjectReference>("mountVisual", visualFrame, current.Html, receiver, session, FigureEditor is not null, current.ListEntries, pendingBeforeFrame.HasValue);
+            var mounted = await module.InvokeAsync<IJSObjectReference>("mountVisual", visualFrame, current.Html, receiver, session, FigureEditor is not null, current.ListEntries, pendingBeforeFrame.HasValue || pendingTextRedo.HasValue);
             if (session == visualSession)
             {
                 controller = mounted;
