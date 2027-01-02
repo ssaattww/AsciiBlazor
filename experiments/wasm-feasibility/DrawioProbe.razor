@@ -1,0 +1,106 @@
+@using System.Text
+@using System.Xml
+@using System.Xml.Linq
+@using System.Reflection
+@using Microsoft.AspNetCore.Components.Forms
+@using Microsoft.AspNetCore.Components.Web
+@using Microsoft.JSInterop
+@inject IJSRuntime JS
+@inject NavigationManager Navigation
+@implements IAsyncDisposable
+
+<h1>Draw.io ブラウザー編集の検証</h1>
+<label>図を開く <InputFile OnChange="Open" accept=".svg" disabled="@editing" /></label>
+<button @onclick="New" disabled="@editing">新規</button>
+<button @onclick="Edit" disabled="@(svg is null || editing)">編集</button>
+@if (svg is not null)
+{
+    <img id="picture" src="@Data" alt="保存済みの図" />
+    <a href="@Data" download="edited.drawio.svg">SVG を取得</a>
+    <a href="@DocumentUri" download="diagram.adoc">参照元の文書を取得</a>
+}
+@if (editing)
+{
+    <button @onclick="Save" disabled="@(!ready)">図を保存</button>
+    <button @onclick="Cancel">取消</button>
+    <iframe @ref="frame" title="図を編集" sandbox="allow-scripts allow-same-origin" referrerpolicy="no-referrer"></iframe>
+}
+<p role="status">@status</p>
+<button @onclick="TryDll">配布後の検証用 DLL を読み込む</button>
+<output id="dll">@dllEvidence</output>
+
+@code {
+    private const int Limit = 8 * 1024 * 1024;
+    private const string Blank = """<mxfile><diagram name="ページ 1"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/></root></mxGraphModel></diagram></mxfile>""";
+    private string? svg, model, status, dllEvidence;
+    private bool editing, opening, ready;
+    private ElementReference frame;
+    private IJSObjectReference? bridge;
+    private DotNetObjectReference<DrawioProbe>? self;
+    private string Data => "data:image/svg+xml;base64," + Convert.ToBase64String(Encoding.UTF8.GetBytes(svg!));
+    private const string DocumentUri = "data:text/plain;charset=utf-8,= Draw.io%0A%0Aimage::edited.drawio.svg[%E4%BD%9C%E5%9B%B3]%0A";
+    private static XElement Root(string xml)
+    {
+        using var reader = XmlReader.Create(new StringReader(xml), new() { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null, MaxCharactersInDocument = Limit });
+        return XElement.Load(reader);
+    }
+    private static string Embedded(string value)
+    {
+        var root = Root(value);
+        if (root.Name != XName.Get("svg","http://www.w3.org/2000/svg") || (string?)root.Attribute("content") is not { } embedded ||
+            Root(embedded) is not { Name.LocalName: "mxfile" } file || !file.Elements("diagram").Any())
+            throw new InvalidDataException("編集用モデルがない SVG です。");
+        return embedded;
+    }
+    private async Task Open(InputFileChangeEventArgs args)
+    {
+        try {
+            await using var stream = args.File.OpenReadStream(Limit);
+            using var reader = new StreamReader(stream, new UTF8Encoding(false,true));
+            var incoming = await reader.ReadToEndAsync();
+            Embedded(incoming); svg = incoming; status = "図を開きました";
+        } catch (Exception e) when(e is InvalidDataException or IOException or XmlException or DecoderFallbackException) { status = e.Message; }
+    }
+    private void Begin(string value) { model = value; ready = false; editing = opening = true; }
+    private void New() => Begin(Blank);
+    private void Edit() => Begin(Embedded(svg!));
+    protected override async Task OnAfterRenderAsync(bool first)
+    {
+        if (!opening) return;
+        opening = false;
+        bridge ??= await JS.InvokeAsync<IJSObjectReference>("import","./drawio-probe.js");
+        self ??= DotNetObjectReference.Create(this);
+        await bridge.InvokeVoidAsync("open",frame,self,model);
+    }
+    [JSInvokable] public Task Loaded() { ready = true; return InvokeAsync(StateHasChanged); }
+    private async Task Save() { ready = false; await bridge!.InvokeVoidAsync("save"); }
+    private async Task Close()
+    {
+        if (bridge is not null) await bridge.InvokeVoidAsync("close");
+        editing = ready = false; model = null;
+    }
+    private async Task Cancel() { await Close(); status = "取り消しました"; }
+    [JSInvokable] public async Task Exported(string value)
+    {
+        try { Embedded(value); svg = value; await Close(); status = "保存しました"; }
+        catch (Exception e) when(e is InvalidDataException or IOException or XmlException) { ready = true; status = e.Message; }
+        await InvokeAsync(StateHasChanged);
+    }
+    // Only a trusted fixture from this site's own origin; not an arbitrary uploaded plug-in.
+    private async Task TryDll()
+    {
+        var wasLoaded = AppDomain.CurrentDomain.GetAssemblies().Any(a => a.GetName().Name == "LateProbe");
+        try {
+            using var http = new HttpClient { BaseAddress = new Uri(Navigation.BaseUri) };
+            var image = await http.GetByteArrayAsync("late-probe.bin");
+            var assembly = Assembly.Load(image);
+            var value = assembly.GetType("LateProbe.Probe",true)!.GetMethod("Ping")!.Invoke(null,null);
+            dllEvidence = $"開始時登録={wasLoaded}; {value}";
+        } catch (Exception e) { dllEvidence = $"{e.GetType().Name}: {e.Message}"; }
+    }
+    public async ValueTask DisposeAsync()
+    {
+        if (bridge is not null) { await bridge.InvokeVoidAsync("close"); await bridge.DisposeAsync(); }
+        self?.Dispose();
+    }
+}

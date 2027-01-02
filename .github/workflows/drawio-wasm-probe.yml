@@ -1,0 +1,50 @@
+name: Draw.io WASM probe
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/drawio-wasm-probe.yml'
+      - 'experiments/drawio-wasm/**'
+      - 'experiments/wasm-feasibility/DrawioProbe.razor'
+      - 'experiments/wasm-feasibility/wwwroot/drawio-probe.js'
+      - 'tests/BrowserAppChecks/drawio-wasm.mjs'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.405'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Publish research host and unmodified product browser app
+        run: |
+          dotnet restore experiments/wasm-feasibility --locked-mode
+          dotnet publish experiments/wasm-feasibility -c Release --no-restore -p:PublishTrimmed=false -o artifacts/probe
+          dotnet restore src/AsciiBlazor.Web --locked-mode
+          dotnet publish src/AsciiBlazor.Web -c Release --no-restore -o artifacts/product
+          dotnet build experiments/drawio-wasm/LateProbe -c Release -o artifacts/dll
+          cp artifacts/dll/LateProbe.dll artifacts/probe/wwwroot/late-probe.bin
+      - name: Stage verified official editor for this run only
+        run: |
+          curl --fail --location --retry 3 https://codeload.github.com/jgraph/drawio/tar.gz/refs/tags/v33.0.9 -o "$RUNNER_TEMP/official.tgz"
+          echo "21e68f4e4d480c6913541ca11021229d6647d9eb64cd18fb19e8e88b48e33b53  $RUNNER_TEMP/official.tgz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/official.tgz" -C "$RUNNER_TEMP" drawio-33.0.9/src/main/webapp drawio-33.0.9/README.md drawio-33.0.9/LICENSE
+      - name: Operate official editor, then reopen in published application
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y fonts-noto-cjk
+          npm ci --prefix tests/BrowserAppChecks --ignore-scripts
+          CHROMIUM="$(command -v google-chrome)" node tests/BrowserAppChecks/drawio-wasm.mjs artifacts/probe/wwwroot artifacts/product/wwwroot "$RUNNER_TEMP/drawio-33.0.9/src/main/webapp" samples/element-catalog/assets/drawio-pages.drawio.svg artifacts/drawio-evidence
+      - name: Save only generated comparison evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: drawio-wasm-evidence
+          path: artifacts/drawio-evidence
+          retention-days: 7
