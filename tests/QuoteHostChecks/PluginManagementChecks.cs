@@ -70,6 +70,7 @@ internal static class PluginManagementChecks
                 try { second.SetEnabled("OtherPlugin",false); throw new Exception("Contended update unexpectedly succeeded."); }
                 catch (InvalidDataException ex) when (ex.InnerException is IOException && ex.Message.Contains("ロック")) { }
                 Require(File.ReadAllText(manifest)==original,"rejected write retains the original manifest");
+                Require(second.List().Single(item => item.Name == "OtherPlugin").Enabled,"listing needs no write lease");
             }
             Console.WriteLine("PASS: 20 concurrent two-instance manifest updates and a held external lock; no successful update was lost.");
             manager.SetEnabled(id,true);
