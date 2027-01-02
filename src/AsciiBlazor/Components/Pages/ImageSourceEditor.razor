@@ -1,6 +1,7 @@
 @namespace AsciiBlazor.Components.Pages
 @using AsciiBlazor.Preview
 @inject IJSRuntime JS
+@implements IAsyncDisposable
 
 <dialog @ref="dialog" class="image-source-editor" aria-label="画像の編集" closedby="closerequest" style="@Position" @onkeydown="Key" @oncancel="Cancel" @oncancel:preventDefault @onclose="Leave">
     <textarea aria-label="@Label" rows="1" spellcheck="false" value="@raw" @oninput="ChangeSource" @onkeydown="SourceKey"></textarea>
@@ -38,7 +39,9 @@
     private ImageMacro? macro;
     private ImageMacro.Field? invalid;
     private string Position => $"--source-width:{Width}px;--anchor-x:{X}px;top:clamp(0px,{Y}px,max(0px,100dvh - 6rem))";
-    protected override void OnInitialized() => Read(Source);
+    private ImageInputTrace? trace;
+    protected override void OnInitialized() { trace = ImageInputTrace.For(Source); Read(Source); }
+    public ValueTask DisposeAsync() => trace?.DisposeAsync() ?? ValueTask.CompletedTask;
     private void Read(string next)
     {
         raw = next;
@@ -49,6 +52,7 @@
     private Task ChangeSource(ChangeEventArgs e) { Read(e.Value?.ToString() ?? ""); return Changed.InvokeAsync(raw); }
     private Task ChangeField(ImageMacro.Field field, string value)
     {
+        if (field == ImageMacro.Field.Alt) trace?.Record("managed-input", value);
         values[(int)field] = value;
         if (macro?.Replace(field,value) is not { } next) { invalid = field; return Task.CompletedTask; }
         Read(next);
@@ -56,7 +60,9 @@
     }
     protected override async Task OnAfterRenderAsync(bool first)
     {
+        trace?.Record("managed-after-render", raw);
         if (!first) return;
+        if (trace is not null) await trace.StartAsync(JS, dialog);
         await using var module = await JS.InvokeAsync<IJSObjectReference>("import","./js/file-preview.js");
         await module.InvokeVoidAsync("showInlineEditor", dialog, Caret, FocusField);
     }
