@@ -52,6 +52,16 @@ internal sealed record DocumentAppearance(string Head, string Header, string Foo
         return new(head.ToString(),header.ToString(),footer.ToString());
     }
 
+    // A native caption contributes to the table's intrinsic width. Offset its
+    // inline contribution so the cell grid still sizes itself from its contents.
+    // Nested tables size from their surrounding cell, not the document width.
+    private const string TableCaptionStyle = """
+        <style>
+        :where(body,div,section,li,dd,blockquote):not(table *):has(>table>caption){container-type:inline-size}
+        table:not(table table)>caption{inline-size:max-content;max-inline-size:100cqi;margin-inline-end:-100cqi;text-align:start}
+        </style>
+        """;
+
     internal string Apply(string html, bool editable = false)
     {
         var end = html.LastIndexOf("</body>", StringComparison.Ordinal);
@@ -60,7 +70,7 @@ internal sealed record DocumentAppearance(string Head, string Header, string Foo
         if (head < 0 || body <= head || end <= body) return html;
         static string Region(string slot, string value, bool editable) => editable
             ? $"<template data-ascii-appearance=\"{slot}-start\"></template>{value}<template data-ascii-appearance=\"{slot}-end\"></template>" : value;
-        return html.Insert(end,Region("footer",Footer,editable)).Insert(body+6,Region("header",Header,editable)).Insert(head,Region("head",Head,editable));
+        return html.Insert(end,Region("footer",Footer,editable)).Insert(body+6,Region("header",Header,editable)).Insert(head,TableCaptionStyle + Region("head",Head,editable));
     }
 
     private static string Fragment(string html, bool head)
