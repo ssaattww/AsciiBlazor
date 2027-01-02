@@ -115,24 +115,12 @@ export async function verifyStyleHandoff({page,frame,pick,temp},mode="normal",ab
     await writeFile(file,"= Handoff\n\n"+(above?"Neighbor\n\nLeft *Value* right.":"Left *Value* right.\n\nNeighbor")+"\n");await pick("文書を開く",file);
     const word=decorated(frame,"Value","strong"), neighbor=frame().getByText("Neighbor",{exact:true}).last(),raw=input(frame);
     await word.click(); const body=frame().locator("body"), box=await neighbor.boundingBox();assert(box);
-    await body.evaluate((_,hold)=>{
-        const channels=new WeakMap(), Native=MessageChannel, send=MessagePort.prototype.postMessage;
-        window.MessageChannel=class extends Native {constructor(){super();channels.set(this.port2,this.port1);}};
-        MessagePort.prototype.postMessage=function(data,transfer){
-            if(data?.type!=="inline-style")return send.call(this,data,transfer);
-            const port=channels.get(transfer[0]);port.addEventListener("message",()=>{window.styleAnswered=true;},{once:true});port.start();
-            if(hold){window.releaseStyle=()=>send.call(this,data,transfer);return;}
-            return send.call(this,data,transfer);
-        };
-    },hold);
+    await observeStyle(body,hold);
     await raw.press("Shift+F10");
     if(mode==="render")await page.waitForFunction(()=>typeof window.releaseStyleRender==="function");
     await page.mouse.click(box.x+box.width/2,box.y+box.height/2);
     if(hold)await body.evaluate(()=>window.releaseStyle());
-    await body.evaluate(()=>new Promise((resolve,reject)=>{
-        const poll=setInterval(()=>{if(window.styleAnswered){clearInterval(poll);clearTimeout(limit);resolve();}},10);
-        const limit=setTimeout(()=>{clearInterval(poll);reject(Error("decoration request remained open after adjacent click"));},2500);
-    }));
+    await styleAnswered(body);
     if(mode==="render"){
         await page.evaluate(()=>window.releaseStyleRender());
         await page.unroute("**/js/file-preview.js*");
@@ -143,4 +131,56 @@ export async function verifyStyleHandoff({page,frame,pick,temp},mode="normal",ab
     await page.keyboard.press("Control+z");await page.keyboard.press("Escape");
     console.log("PASS inline decoration physical one-click neighbor, stale request closed, typing target intact: "+mode+(above?" above":" below"));
     if(mode==="render")await page.reload();
+}
+
+async function observeStyle(body,hold){
+    await body.evaluate((_,hold)=>{
+        const channels=new WeakMap(), Native=MessageChannel, send=MessagePort.prototype.postMessage;
+        window.MessageChannel=class extends Native {constructor(){super();channels.set(this.port2,this.port1);}};
+        MessagePort.prototype.postMessage=function(data,transfer){
+            if(data?.type!=="inline-style")return send.call(this,data,transfer);
+            const port=channels.get(transfer[0]);port.addEventListener("message",()=>{window.styleAnswered=true;},{once:true});port.start();
+            if(hold){window.releaseStyle=()=>send.call(this,data,transfer);return;}
+            return send.call(this,data,transfer);
+        };
+    },hold);
+}
+async function styleAnswered(body){
+    await body.evaluate(()=>new Promise((resolve,reject)=>{
+        const poll=setInterval(()=>{if(window.styleAnswered){clearInterval(poll);clearTimeout(limit);resolve();}},10);
+        const limit=setTimeout(()=>{clearInterval(poll);reject(Error("decoration request remained open after the source editor received a new action"));},2500);
+    }));
+}
+
+export async function verifyStyleKeysInTransit({page,frame,pick,temp},only=""){
+    const raw=input(frame), doc=frame().locator("body"), hostMenu=page.getByRole("listbox",{name:"文字の装飾"});
+    const focused=()=>doc.evaluate(()=>{const n=document.activeElement;return [n.tagName,n.getAttribute("aria-label"),n.value??"",n.selectionStart??null];});
+    for(const key of (only?[only]:["Enter","Tab","Control+z","x","insertText","Escape"])){
+        const path=join(temp,"style-held-"+key.replace("+","-")+".adoc");await writeFile(path,"= Editing\n\nLeft *Value* right.\n\nNeighbor\n");await pick("文書を開く",path);
+        await decorated(frame,"Value","strong").click();if(key==="Control+z")await raw.fill("*Changed*");
+        await raw.press("End");await raw.press("ArrowLeft");
+        await observeStyle(doc,true);await raw.press("Shift+F10");
+        if(key==="insertText")await page.keyboard.insertText("字");else await page.keyboard.press(key);
+        const before=await focused();
+        if(key==="Enter"||key==="Tab")assert.notEqual(before[0],"TEXTAREA",key);
+        else if(key==="Control+z")assert(before[2].includes("*Value*"),JSON.stringify(before));
+        else assert.equal(before[2],key==="x"?"*Valuex*":key==="insertText"?"*Value字*":"*Value*");
+        await doc.evaluate(()=>window.releaseStyle());await styleAnswered(doc);
+        const after=await focused();assert.deepEqual(after,before,key);assert.equal(await hostMenu.count(),0);
+        console.log("PASS pending decoration "+key+": "+JSON.stringify(after));
+        if(key==="x"||key==="insertText")await page.keyboard.press("Control+z");
+        await page.keyboard.press("Escape");
+    }
+}
+
+export async function inspectVisibleStyleKeys({page,frame,pick,temp},mode){
+    const menu=(mode==="legacy"?frame():page).getByRole("listbox",{name:"文字の装飾"});
+    for(const key of ["Enter","x","Escape","Tab"]){
+        const path=join(temp,"style-visible-"+key+".adoc");await writeFile(path,"= Editing\n\nLeft *Value* right.\n\nNeighbor\n");await pick("文書を開く",path);
+        await decorated(frame,"Value","strong").click();await input(frame).press("Shift+F10");await menu.waitFor();await page.keyboard.press(key);
+        const state=await frame().locator("body").evaluate(()=>{const n=document.activeElement;return [n.tagName,n.getAttribute("aria-label"),n.value??""];});
+        console.log("VISIBLE_STYLE",mode,key,JSON.stringify([await menu.count(),state,await page.evaluate(()=>document.activeElement.tagName)]));
+        if(await menu.count())await menu.press("Escape");
+        await page.keyboard.press("Escape");
+    }
 }

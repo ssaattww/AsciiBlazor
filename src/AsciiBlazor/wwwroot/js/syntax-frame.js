@@ -10,7 +10,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
     const groups = [], undo = [], redo = [], listRegions = [];
     let localBranchChanged = false, traceHistory = false;
     const focusTrace=()=>({time:performance.timeOrigin+performance.now(),activeTag:document.activeElement?.tagName,hasFocus:document.hasFocus(),inert:document.body.inert,textarea:!!document.querySelector("textarea"),editorFocused:document.activeElement?.tagName==="TEXTAREA"});
-    let port, active, helper, layoutOwner, lastCaret, pendingHistoryFocus, listRequestFocus, composing = false, pointerTransfer = false, listPending = false, nextId = 0, revision = 0;
+    let port, active, helper, cancelStyle, layoutOwner, lastCaret, pendingHistoryFocus, listRequestFocus, composing = false, pointerTransfer = false, listPending = false, nextId = 0, revision = 0;
     let markConnected;
     const connected=new Promise(resolve=>{markConnected=resolve;});
     const pending = new Map();
@@ -119,7 +119,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
         pending.set(b.id,{b,raw:b.raw});
         port.postMessage({type:'render-block', id:b.id, revision:token, raw:b.raw,imagesDir:b.imagesDir??b.group.imagesDir,tableExpected:b.tableExpected,expectedCaption:b.tableCaptionExpected,isTable:b.group.tableRange,tableCaption:b.group.tableCaption,tableContext:b.group.paragraphRange||b.tableExpected||b.group.tableRange||/^\[cols=.*\]\n\|===/.test(b.raw)?b.group.tableContext:null});
     }
-    const off = () => { if (helper) { helper.remove(); helper=null; } };
+    const off = () => { cancelStyle?.(); if (helper) { helper.remove(); helper=null; } };
     function label(b) {
         const g=b.group;
         return g.tail ? '文書末尾の入力位置' : (names[g.kind]||'本文')+' '+(g.line+1)+' 行目'+(g.part?' '+g.part+' 番目':'');
@@ -351,7 +351,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
         input.addEventListener('keydown',e=>{
             if(composing||e.isComposing)return;
             if(e.key==='ContextMenu'||e.shiftKey&&e.key==='F10'){e.preventDefault();showHelper();return;}
-            if(e.key==='Escape'){e.preventDefault();if(active?.cancelStyle){active.cancelStyle();return;}if(helper){off();input.focus();return;}finish();b.el.focus();}
+            if(e.key==='Escape'){e.preventDefault();if(helper){off();input.focus();return;}finish();b.el.focus();}
             if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();finish();b.el.focus();}
         });
         if(!marker)imageFields(input,0);
@@ -361,20 +361,30 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
     async function inlineStyleMenu(input){
         if(composing||layoutOwner===active)return;
         const owner=layoutOwner=active, part=owner.inline, raw=input.value;
-        if(!port)await connected;
-        if(active!==owner||!input.isConnected||input.value!==raw){if(layoutOwner===owner)layoutOwner=null;return;}
-        const channel=new MessageChannel(), rect=input.getBoundingClientRect(), id=++nextId;
-        const pending=new AbortController();
-        owner.cancelStyle=()=>{
-            pending.abort();delete owner.cancelStyle;
+        const pending=new AbortController(), options={capture:true,signal:pending.signal}, id=++nextId;
+        let sent=false;
+        cancelStyle=()=>{
+            pending.abort();cancelStyle=null;
             if(layoutOwner===owner)layoutOwner=null;
-            port.postMessage({type:'cancel-inline-style',id});
+            if(sent)port.postMessage({type:'cancel-inline-style',id});
         };
-        document.addEventListener('pointerdown',e=>{if(e.target!==input)owner.cancelStyle();},{capture:true,signal:pending.signal});
+        // A request belongs to the editor that initiated it. A newer gesture wins
+        // until the list itself takes focus; its keys then belong to the host.
+        input.addEventListener('keydown',e=>{
+            if(['Shift','Control','Meta','Alt'].includes(e.key))return;
+            if(e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();}
+            cancelStyle();
+        },options);
+        for(const type of ['input','compositionstart'])input.addEventListener(type,()=>cancelStyle(),options);
+        document.addEventListener('pointerdown',e=>{if(e.target!==input)cancelStyle();},options);
+        if(!port)await connected;
+        if(pending.signal.aborted)return;
+        if(active!==owner||!input.isConnected||input.value!==raw){cancelStyle();return;}
+        const channel=new MessageChannel(), rect=input.getBoundingClientRect();
         channel.port1.onmessage=({data})=>{
             channel.port1.close();
             if(pending.signal.aborted)return;
-            pending.abort();delete owner.cancelStyle;
+            pending.abort();cancelStyle=null;
             if(layoutOwner!==owner)return;
             layoutOwner=null;
             if(active!==owner||!input.isConnected||input.value!==raw)return;
@@ -383,7 +393,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
             if(data.change){const {marker,opening,closing,raw:next}=data.change;Object.assign(part,{marker,opening,closing});setText(next,opening.length);}
             input.focus({preventScroll:true});
         };
-        port.postMessage({type:'inline-style',id,raw,marker:part.marker,opening:part.opening,closing:part.closing,x:rect.left,y:rect.bottom},[channel.port2]);
+        sent=true;port.postMessage({type:'inline-style',id,raw,marker:part.marker,opening:part.opening,closing:part.closing,x:rect.left,y:rect.bottom},[channel.port2]);
     }
 
     let boundary, formatRequest, formatId=0;

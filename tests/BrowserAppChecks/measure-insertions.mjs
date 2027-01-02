@@ -1,4 +1,4 @@
-import { verifyStyleHandoff, measureInlineStyle, verifyInlineStyle, verifyStyleKeys } from "./inline-style.mjs";
+import { inspectVisibleStyleKeys, verifyStyleKeysInTransit, verifyStyleHandoff, measureInlineStyle, verifyInlineStyle, verifyStyleKeys } from "./inline-style.mjs";
 import { createServer } from "node:http";
 import { mkdtemp, mkdir, readFile, rm } from "node:fs/promises";
 import { extname, join, resolve, sep } from "node:path";
@@ -16,7 +16,7 @@ const mime={".js":"text/javascript",".html":"text/html",".wasm":"application/was
 function probe(file,bytes){
     if(!file.endsWith("/js/visual-document.js"))return bytes;
     let src=bytes.toString("utf8");
-    if(["handoff","image","style-test","style","style-keys"].includes(process.argv[4])){
+    if(["visible-keys","held-keys","handoff","image","style-test","style","style-keys"].includes(process.argv[4])){
         const anchor="        port1.onmessage = e => {";if(!src.includes(anchor))throw Error("helper probe anchor");
         return src.replace(anchor,anchor+" globalThis.insertProbe.events.push(e.data?.type??typeof e.data);");
     }
@@ -50,7 +50,9 @@ try {
     const action=async(group,text)=>{await page.getByRole("button",{name:group,exact:true}).click();await page.getByRole("button",{name:text,exact:true}).click();};
     const pick=async(name,file)=>{const [chooser]=await Promise.all([page.waitForEvent("filechooser"),action("ファイル",name)]);await chooser.setFiles(file);};
     const frame=()=>page.frameLocator("iframe");
-    if(process.argv[4]==="handoff")await verifyStyleHandoff({page,frame,pick,temp},process.argv[5],process.argv[6]==="above");
+    if(process.argv[4]==="visible-keys")await inspectVisibleStyleKeys({page,frame,pick,temp},process.argv[5]);
+    else if(process.argv[4]==="held-keys")await verifyStyleKeysInTransit({page,frame,pick,temp},process.argv[5]);
+    else if(process.argv[4]==="handoff")await verifyStyleHandoff({page,frame,pick,temp},process.argv[5],process.argv[6]==="above");
     else if(process.argv[4]==="style-test")await verifyInlineStyle({page,frame,action,pick,evidence,temp});
     else if(process.argv[4]==="style-keys")await verifyStyleKeys({page,frame,pick,temp},process.argv[5]);
     else if(process.argv[4]==="style")await measureInlineStyle({page,frame,pick,temp},process.argv[5]);
