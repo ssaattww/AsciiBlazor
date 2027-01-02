@@ -8,6 +8,13 @@ internal sealed class DesktopPluginManagement(string directory) : IPluginManagem
     private readonly Lock gate = new();
     private readonly HashSet<string> registered = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> failed = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string,ILocalDiagramEditor> editors = new(StringComparer.OrdinalIgnoreCase);
+    internal void AttachEditor(string id,ILocalDiagramEditor editor) { lock(gate) editors[id]=editor; }
+    private string? EditorHint(string id)
+    {
+        try { return editors.GetValueOrDefault(id)?.AssetSetupHint; }
+        catch (Exception ex) when (ex is not (OutOfMemoryException or AccessViolationException)) { return "編集資産の状態を確認できません。"; }
+    }
     private string Manifest => Path.Combine(directory, "enabled.txt");
 
     internal void Registered(string id) { lock (gate) { failed.Remove(id); registered.Add(id); } }
@@ -39,7 +46,7 @@ internal sealed class DesktopPluginManagement(string directory) : IPluginManagem
                 var next = enabled.Contains(id);
                 string state = !usable ? "DLL がないか、形式が不正です。" :
                     loaded && !next ? "再起動後に無効" : failed.Contains(id) ? "読み込み失敗（依存ファイル・登録内容を確認）" :
-                    loaded ? "読み込み済み" : next ? "再起動後に読み込み" : "無効";
+                    loaded ? EditorHint(id) ?? "読み込み済み" : next ? "再起動後に読み込み" : "無効";
                 return new PluginEntry(id, assembly?.Version?.ToString() ?? "版不明", next, loaded, state, !next && !loaded);
             }).ToArray();
         }
@@ -105,7 +112,9 @@ internal sealed class DesktopPluginManagement(string directory) : IPluginManagem
         }
     }
 
-    public string? Remove(string id)
+    public string? Remove(string id) => Remove(id, File.Move);
+
+    internal string? Remove(string id, Action<string,string> moveDll)
     {
         lock (gate)
         {
@@ -121,12 +130,21 @@ internal sealed class DesktopPluginManagement(string directory) : IPluginManagem
             try
             {
                 if (Directory.Exists(deps)) { Directory.Move(deps,Path.Combine(holding,id)); movedDeps=true; }
-                File.Move(dll, Path.Combine(holding,id+".dll"));
+                moveDll(dll, Path.Combine(holding,id+".dll"));
             }
-            catch
+            catch (Exception failure) when (failure is IOException or UnauthorizedAccessException)
             {
-                if (movedDeps) Directory.Move(Path.Combine(holding,id),deps);
-                Directory.Delete(holding);
+                if (movedDeps)
+                {
+                    try { Directory.Move(Path.Combine(holding,id),deps); }
+                    catch (Exception rollback) when (rollback is IOException or UnauthorizedAccessException)
+                    {
+                        // Keep the original payload and any concurrent replacement. Never clean the recovery copy.
+                        var recovery = $"plugins/{Path.GetFileName(holding)}/{id}";
+                        throw new InvalidDataException($"削除を中止しました。DLL は元の場所にあります。保存先を確認し、{recovery} から plugins/{id} に専用フォルダーを戻してください。",new AggregateException(failure,rollback));
+                    }
+                }
+                TryClean(holding);
                 throw;
             }
             // At this point the module cannot load. A locked residue is cleanup, not a failed uninstall.

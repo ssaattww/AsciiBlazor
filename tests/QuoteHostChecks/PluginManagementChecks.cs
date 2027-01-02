@@ -53,6 +53,36 @@ internal static class PluginManagementChecks
             var data=Zip((id+".dll",dll),(id+"/docs/notice.txt","notice"u8.ToArray()));
             await manager.InstallAsync("release.zip",new MemoryStream(data));
             Require(File.ReadAllText(Path.Combine(folder.FullName,id,"docs","notice.txt"))=="notice","ZIP dependencies");
+            var privateDir=Path.Combine(folder.FullName,id);
+            var dllPath=Path.Combine(folder.FullName,id+".dll");
+            // Re-create the destination after staging to exercise real OS rename conflicts on every host.
+            try
+            {
+                manager.Remove(id,(from,to) =>
+                {
+                    Directory.CreateDirectory(privateDir);
+                    File.WriteAllText(Path.Combine(privateDir,"concurrent.txt"),"keep newer");
+                    Directory.CreateDirectory(to);
+                    File.Move(from,to);
+                });
+                throw new Exception("Expected pre-commit rollback failure.");
+            }
+            catch (InvalidDataException ex)
+            {
+                var backup=Directory.EnumerateDirectories(folder.FullName,".remove-*").Single();
+                Require(ex.InnerException is AggregateException { InnerExceptions.Count: 2 } && ex.Message.Contains("plugins/"+Path.GetFileName(backup)+"/"+id),"both causes and recovery folder");
+                Require(File.ReadAllBytes(dllPath).SequenceEqual(dll) && File.ReadAllText(Path.Combine(backup,id,"docs","notice.txt"))=="notice" && File.ReadAllText(Path.Combine(privateDir,"concurrent.txt"))=="keep newer","all original and competing data retained");
+                Directory.Move(privateDir,Path.Combine(folder.FullName,"concurrent"));
+                Directory.Move(Path.Combine(backup,id),privateDir);
+                Directory.Delete(backup,true);
+            }
+            try
+            {
+                manager.Remove(id,(from,to) => { Directory.CreateDirectory(to); File.Move(from,to); });
+                throw new Exception("Expected pre-commit move failure.");
+            }
+            catch(Exception ex) when(ex is IOException or UnauthorizedAccessException)
+            { Require(File.Exists(dllPath) && File.Exists(Path.Combine(privateDir,"docs","notice.txt")),"normal rollback preserves files"); }
             var notice = Path.Combine(folder.FullName,id,"docs","notice.txt");
             if (OperatingSystem.IsWindows()) File.SetAttributes(notice,FileAttributes.ReadOnly);
             else File.SetUnixFileMode(Path.GetDirectoryName(notice)!, UnixFileMode.UserRead | UnixFileMode.UserExecute);

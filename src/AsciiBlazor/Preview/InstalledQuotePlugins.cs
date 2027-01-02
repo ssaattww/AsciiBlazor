@@ -10,7 +10,11 @@ internal static class InstalledQuotePlugins
     internal static void Register(IServiceCollection services, string installDirectory)
     {
         var manager = new DesktopPluginManagement(Path.Combine(installDirectory, "plugins"));
-        services.AddSingleton<IPluginManagement>(manager);
+        services.AddSingleton<IPluginManagement>(provider =>
+        {
+            _ = provider.GetRequiredService<IReadOnlyList<ILocalDiagramEditor>>();
+            return manager;
+        });
         var modules = new List<(string Id, ServiceDescriptor[] Services)>();
         services.AddSingleton<IReadOnlyList<QuotePlugin>>(provider => Resolve<QuotePlugin>(provider, modules, manager));
         services.AddSingleton<IReadOnlyList<ICodeHighlighter>>(provider => Resolve<ICodeHighlighter>(provider, modules, manager));
@@ -78,6 +82,7 @@ internal static class InstalledQuotePlugins
                     (quote.ImplementationFactory is { } factory ? factory(provider) :
                         ActivatorUtilities.CreateInstance(provider, quote.ImplementationType!)))).ToArray();
                 if (resolved.Any(plugin => plugin is null)) throw new InvalidOperationException("Missing quote registration.");
+                foreach (var editor in resolved.OfType<ILocalDiagramEditor>()) manager.AttachEditor(id, editor);
                 plugins.AddRange(resolved);
             }
             catch (Exception ex) when (ex is not (OutOfMemoryException or AccessViolationException))

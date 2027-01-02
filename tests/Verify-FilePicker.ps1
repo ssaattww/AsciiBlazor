@@ -700,6 +700,14 @@ try {
     Send-OwnedMenuKey '{DOWN}'
     Send-OwnedMenuKey '{TAB}'
     Send-OwnedMenuKey '{TAB}'
+    Send-OwnedMenuKey '{ENTER}'
+    $null = Wait-Until -Description 'Tab reached plugin manager after appearance' -Condition { Get-PickerItem 'プラグインを追加' }
+    Click-VisibleButton (Wait-PickerButton 'パネルを閉じる') -Pointer
+    Click-VisibleButton (Find-VisibleName '設定') -Pointer
+    Send-OwnedMenuKey '{DOWN}'  # quote settings
+    Send-OwnedMenuKey '{TAB}'   # appearance
+    Send-OwnedMenuKey '{TAB}'   # plugin manager
+    Send-OwnedMenuKey '{TAB}'   # help
     $null = Wait-Until -Description 'Tab left settings and dismissed its commands' -Condition { !(Find-VisibleName '引用元の設定') }
     Send-OwnedMenuKey ' '
     $helpItem = Wait-Until -Description 'Tab reached next heading: Help' -Condition { Find-VisibleName 'AsciiBlazor について' }
