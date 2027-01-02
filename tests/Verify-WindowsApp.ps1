@@ -249,7 +249,6 @@ if ($ExportEvidencePath -and $env:GITHUB_ACTIONS -eq 'true' -and $env:RUNNER_ENV
     $null=[IO.Directory]::CreateDirectory($evidenceDir)
     $historyTracePath=Join-Path $evidenceDir 'history-focus.jsonl'
     $start.EnvironmentVariables['ASCIIBLAZOR_HISTORY_TRACE']=$historyTracePath
-    $start.EnvironmentVariables['ASCIIBLAZOR_IMAGE_INPUT_TRACE']=Join-Path $evidenceDir 'image-input.jsonl'
 }
 Write-Host "Launching $path (normal trial launch: $([bool]$TrialEvidence))."
 $process = [Diagnostics.Process]::Start($start)
@@ -368,8 +367,6 @@ catch {
 }
 finally {
     if ($historyTracePath) {
-        $imageTrace=Join-Path ([IO.Path]::GetDirectoryName($historyTracePath)) 'image-input.jsonl'
-        if (Test-Path -LiteralPath $imageTrace) { Get-Content -LiteralPath $imageTrace | ForEach-Object { Write-Host "Image input trace: $_" } }
         if (Test-Path -LiteralPath $historyTracePath) {
             Write-Host 'History focus diagnostic (last 100 stages):'
             Get-Content -LiteralPath $historyTracePath -Tail 100 | ForEach-Object { Write-Host $_ }

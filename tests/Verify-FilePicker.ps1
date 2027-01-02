@@ -1229,7 +1229,6 @@ try {
     Click-VisibleButton $alt -Pointer
     Send-OwnedMenuKey '^a'
     if (!$alt.Current.HasKeyboardFocus) { throw 'Burst input lost focus.' }
-    Write-Host "Image burst begins: $([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())"
     Send-OwnedMenuKey 'Revised'
     if ($ExportEvidencePath) {
         $area=([System.Windows.Automation.AutomationElement]::FromHandle($AppHandle)).Current.BoundingRectangle
@@ -1269,14 +1268,9 @@ try {
     Open-MenuCommand 'ファイル' '文書を保存'
     $inserted="Left`r`n`r`n[cols=`"1,1`"]`r`n|===`r`n|セル1・1 |セル1・2`r`n|セル2・1 |セル2・2`r`n|セル3・1 |セル3・2`r`n|===`r`n`r`nRight"
     $expected=$catalogText.Replace('LeftRight',$inserted).Replace('[Window,24,12]','[Revised,24,12]')
-    try {
-        $null=Wait-Until -Description 'Image macro and inserted table source, exact bytes' -Condition {
-            [Convert]::ToBase64String([IO.File]::ReadAllBytes($catalogEdit)) -ceq
-            [Convert]::ToBase64String([byte[]]($withBom.GetPreamble()+$withBom.GetBytes($expected)))
-        }
-    } finally {
-        $savedImageBytes=[IO.File]::ReadAllBytes($catalogEdit)
-        Write-Host "Image burst saved bytes ($([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())): $([Convert]::ToBase64String($savedImageBytes))"
+    $null=Wait-Until -Description 'Image macro and inserted table source, exact bytes' -Condition {
+        [Convert]::ToBase64String([IO.File]::ReadAllBytes($catalogEdit)) -ceq
+        [Convert]::ToBase64String([byte[]]($withBom.GetPreamble()+$withBom.GetBytes($expected)))
     }
     Use-FilePicker $catalogEdit
     Assert-PreviewText @('Catalog','Left','Right','Neighbor') @('LeftRight')
