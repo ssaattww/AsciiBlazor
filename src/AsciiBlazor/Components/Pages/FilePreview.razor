@@ -8,6 +8,7 @@
 @inject DocumentCloseGuard CloseGuard
 @inject StartupDocument Startup
 
+<div hidden id="inline-style-template"><InlineStyleMenu /></div>
 <MenuBar Groups="MenuGroups" Disabled="@(busy || confirmOpen)" DocumentPath="@path"
          DocumentName="@(buffer is not null || standaloneImage is not null ? openedEntry ?? Path.GetFileName(path) : null)" Dirty="Dirty" />
 <div class="workspace-body">
@@ -113,10 +114,6 @@ else if (visual is not null)
         @if (metadataEdit is { Position: not null } meta)
         {
             <ElementMetadataEditor @key="meta" @ref="elementEditor" Text="@meta.Draft" InitialOffset="@meta.InitialOffset" Label="@(meta.EntryPart is int part ? $"項目本文 {meta.FrameLine+1} 行目 {part} 番目の AsciiDoc 構文" : "属性を含む要素の AsciiDoc 構文")" TextChanged="text => UpdateMetadataDraft(meta, text)" PositionStyle="@meta.Position.Style" Commit="exit => CommitMetadataAsync(meta, exit)" />
-        }
-        @if (styleMenu is { } style)
-        {
-            <InlineStyleMenu @key="style" Marker="@style.Marker" X="style.X" Y="style.Y" Pick="value => EndStyleMenu(style,value,true)" Cancel="() => EndStyleMenu(style,restore:true)" Depart="() => EndStyleMenu(style)" History="reverse => EndStyleMenu(style,history:reverse)" Save="async () => { await SaveDocumentAsync(); }" />
         }
         @if (imageEdit is { } image)
         {

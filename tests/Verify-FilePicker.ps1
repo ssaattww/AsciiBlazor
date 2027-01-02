@@ -972,7 +972,7 @@ try {
         } catch { $bitmap.Dispose();throw } finally {$graphics.Dispose()}
     }
 
-    # The source is edited in the frame; the decoration choices live in a separate Razor host dialog.
+    # The native select rendered from the Razor choices belongs to the source editor in the document.
     $decorPath=Join-Path $fixtures.FullName '文字装飾.adoc'
     $decorSource="= Styles`r`n`r`nLeft *Original* and *Target* right.`n`nNeighbor`r`n"
     [IO.File]::WriteAllText($decorPath,$decorSource,$withBom)
@@ -988,8 +988,8 @@ try {
     $null=Wait-Until -Description 'Only Target source has focus' -Condition { Get-DecorationRaw '*Target*' }
     Send-OwnedMenuKey '+{F10}'
     function Find-StyleChoice {
-        $dialog=Find-VisibleName '文字装飾の選択' ([System.Windows.Automation.ControlType]::Window)
-        if (!$dialog -or $dialog.Current.ClassName -cne 'inline-style-menu') { return }
+        $dialog=Find-RevealedName '文字の装飾' ([System.Windows.Automation.ControlType]::List) $true
+        if (!$dialog) { return }
         $choice=Find-DialogControl $dialog ([System.Windows.Automation.AutomationElement]::NameProperty) '斜体'
         if ($choice -and !$choice.Current.IsOffscreen -and $choice.Current.ControlType -eq [System.Windows.Automation.ControlType]::ListItem) { return $choice }
     }

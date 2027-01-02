@@ -8,7 +8,7 @@ export async function verifyInlineStyle({page,frame,action,pick,evidence,temp}){
     const source="\ufeff= 装飾\r\n:独自: 既存\r\n\r\n左 *同語* と *同語* 奥\r\n\r\nNeighbor\n\n[.custom]\n別段落\n";
     const path=join(temp,"inline-decoration.adoc");await writeFile(path,source);
     await pick("文書を開く",path);
-    const raw=input(frame), menu=page.getByRole("listbox",{name:"文字の装飾"});
+    const raw=input(frame), menu=frame().getByRole("listbox",{name:"文字の装飾"});
     const word=decorated(frame,"同語","strong"), neighbor=frame().getByText("Neighbor",{exact:true}).last();
     await word.click();assert.equal(await raw.inputValue(),"*同語*");
     // During IME composition neither the keyboard nor pointer opens a helper or ends input.
@@ -53,7 +53,7 @@ export async function measureInlineStyle({page,frame,pick,temp},mode){
     assert(["legacy","razor"].includes(mode));
     const file=join(temp,"style-measure.adoc");await writeFile(file,"= Measure\n\nLeft *Value* right.\n");
     await pick("文書を開く",file);await decorated(frame,"Value","strong").click();
-    const raw=input(frame), menu=(mode==="legacy"?frame():page).getByRole("listbox",{name:"文字の装飾"}), open=[],apply=[],requests=[],typing=[];
+    const raw=input(frame), menu=frame().getByRole("listbox",{name:"文字の装飾"}), open=[],apply=[],requests=[],typing=[];
     const count=()=>page.evaluate(()=>globalThis.insertProbe.events.filter(t=>t==="inline-style").length);
     let marker="*";
     for(let i=0;i<12;i++){
@@ -73,7 +73,7 @@ export async function measureInlineStyle({page,frame,pick,temp},mode){
 // The menu owns keyboard focus, not the iframe. Exercise commands from its native select.
 export async function verifyStyleKeys({page,frame,pick,temp},mode="razor"){
     const file=join(temp,"style-shortcuts.adoc"), src="\ufeff= History\r\n\r\nLeft *前* right.\r\n";
-    const raw=input(frame), menu=(mode==="legacy"?frame():page).getByRole("listbox",{name:"文字の装飾"});
+    const raw=input(frame), menu=frame().getByRole("listbox",{name:"文字の装飾"});
     await writeFile(file,src);await pick("文書を開く",file);
     const open=async word=>{await decorated(frame,word,"strong").click();assert.equal(await raw.inputValue(),"*"+word+"*");};
     const show=async()=>{await raw.press("Shift+F10");await menu.waitFor();assert(await menu.evaluate(e=>e.matches(":focus")));};
@@ -100,87 +100,40 @@ export async function verifyStyleKeys({page,frame,pick,temp},mode="razor"){
     }finally{page.off("download",observed);}
 }
 
-// Observe the real request's reply. Optionally hold its delivery until after the click.
-export async function verifyStyleHandoff({page,frame,pick,temp},mode="normal",above=false){
-    const hold=mode==="held", file=join(temp,"style-handoff-"+mode+above+".adoc");
-    if(mode==="render"){
-        await page.route("**/js/file-preview.js*",async route=>{
-            const r=await route.fetch(),src=await r.text(),start="export function showInlineEditor(dialog,caret=null,field=true) {";
-            assert(src.includes(start),"expected real dialog entry point");
-            await route.fulfill({response:r,body:src.replace(start,start.replace("export function","export async function")+
-                'if(dialog?.classList.contains("inline-style-menu"))await new Promise(resolve=>window.releaseStyleRender=resolve);')});
-        });
-        await page.reload();
-    }
+// These physical clicks use the pre-open coordinates, without waiting for the option list.
+export async function verifyStyleHandoff({page,frame,pick,temp},above){
+    const file=join(temp,"style-handoff-"+above+".adoc"), body=frame().locator("body");
     await writeFile(file,"= Handoff\n\n"+(above?"Neighbor\n\nLeft *Value* right.":"Left *Value* right.\n\nNeighbor")+"\n");await pick("文書を開く",file);
-    const word=decorated(frame,"Value","strong"), neighbor=frame().getByText("Neighbor",{exact:true}).last(),raw=input(frame);
-    await word.click(); const body=frame().locator("body"), box=await neighbor.boundingBox();assert(box);
-    await observeStyle(body,hold);
-    await raw.press("Shift+F10");
-    if(mode==="render")await page.waitForFunction(()=>typeof window.releaseStyleRender==="function");
-    await page.mouse.click(box.x+box.width/2,box.y+box.height/2);
-    if(hold)await body.evaluate(()=>window.releaseStyle());
-    await styleAnswered(body);
-    if(mode==="render"){
-        await page.evaluate(()=>window.releaseStyleRender());
-        await page.unroute("**/js/file-preview.js*");
-    }
-    const field=frame().locator("textarea:focus");assert.equal(await field.inputValue({timeout:1500}),"Neighbor");
-    assert.equal(await page.getByRole("listbox",{name:"文字の装飾"}).count(),0);
-    await page.keyboard.type("!");assert((await field.inputValue()).includes("!"));
-    await page.keyboard.press("Control+z");await page.keyboard.press("Escape");
-    console.log("PASS inline decoration physical one-click neighbor, stale request closed, typing target intact: "+mode+(above?" above":" below"));
-    if(mode==="render")await page.reload();
-}
-
-async function observeStyle(body,hold){
-    await body.evaluate((_,hold)=>{
-        const channels=new WeakMap(), Native=MessageChannel, send=MessagePort.prototype.postMessage;
-        window.MessageChannel=class extends Native {constructor(){super();channels.set(this.port2,this.port1);}};
-        MessagePort.prototype.postMessage=function(data,transfer){
-            if(data?.type!=="inline-style")return send.call(this,data,transfer);
-            const port=channels.get(transfer[0]);port.addEventListener("message",()=>{window.styleAnswered=true;},{once:true});port.start();
-            if(hold){window.releaseStyle=()=>send.call(this,data,transfer);return;}
-            return send.call(this,data,transfer);
+    const word=decorated(frame,"Value","strong"), neighbor=frame().getByText("Neighbor",{exact:true}).last(), raw=input(frame);
+    await word.click();const box=await neighbor.boundingBox();assert(box);
+    // Keep any attempted helper request from reaching the host; both opening the
+    // native menu and applying a choice must work even under that condition.
+    await body.evaluate(()=>{
+        const send=MessagePort.prototype.postMessage;window.styleTrips=0;
+        MessagePort.prototype.postMessage=function(data,ports){
+            if(data?.type==="inline-style"){window.styleTrips++;return;}
+            return send.call(this,data,ports);
         };
-    },hold);
+    });
+    await raw.press("Shift+F10");await page.mouse.click(box.x+box.width/2,box.y+box.height/2);
+    const field=frame().locator("textarea:focus");assert.equal(await field.inputValue({timeout:2500}),"Neighbor");
+    await page.keyboard.type("!");assert((await field.inputValue()).includes("!"));await page.keyboard.press("Control+z");await page.keyboard.press("Escape");
+    await word.click();await raw.press("Shift+F10");
+    const menu=frame().getByRole("listbox",{name:"文字の装飾"});await menu.selectOption("_");assert.equal(await raw.inputValue(),"_Value_");
+    await page.keyboard.press("Control+z");await page.keyboard.press("Escape");
+    assert.equal(await body.evaluate(()=>window.styleTrips),0);
+    console.log("PASS: native one-click handoff "+(above?"above":"below")+", typed in neighbor, applied while helper transport held.");
 }
-async function styleAnswered(body){
-    await body.evaluate(()=>new Promise((resolve,reject)=>{
-        const poll=setInterval(()=>{if(window.styleAnswered){clearInterval(poll);clearTimeout(limit);resolve();}},10);
-        const limit=setTimeout(()=>{clearInterval(poll);reject(Error("decoration request remained open after the source editor received a new action"));},2500);
-    }));
-}
-
-export async function verifyStyleKeysInTransit({page,frame,pick,temp},only=""){
-    const raw=input(frame), doc=frame().locator("body"), hostMenu=page.getByRole("listbox",{name:"文字の装飾"});
-    const focused=()=>doc.evaluate(()=>{const n=document.activeElement;return [n.tagName,n.getAttribute("aria-label"),n.value??"",n.selectionStart??null];});
-    for(const key of (only?[only]:["Enter","Tab","Control+z","x","insertText","Escape"])){
-        const path=join(temp,"style-held-"+key.replace("+","-")+".adoc");await writeFile(path,"= Editing\n\nLeft *Value* right.\n\nNeighbor\n");await pick("文書を開く",path);
-        await decorated(frame,"Value","strong").click();if(key==="Control+z")await raw.fill("*Changed*");
-        await raw.press("End");await raw.press("ArrowLeft");
-        await observeStyle(doc,true);await raw.press("Shift+F10");
-        if(key==="insertText")await page.keyboard.insertText("字");else await page.keyboard.press(key);
-        const before=await focused();
-        if(key==="Enter"||key==="Tab")assert.notEqual(before[0],"TEXTAREA",key);
-        else if(key==="Control+z")assert(before[2].includes("*Value*"),JSON.stringify(before));
-        else assert.equal(before[2],key==="x"?"*Valuex*":key==="insertText"?"*Value字*":"*Value*");
-        await doc.evaluate(()=>window.releaseStyle());await styleAnswered(doc);
-        const after=await focused();assert.deepEqual(after,before,key);assert.equal(await hostMenu.count(),0);
-        console.log("PASS pending decoration "+key+": "+JSON.stringify(after));
-        if(key==="x"||key==="insertText")await page.keyboard.press("Control+z");
-        await page.keyboard.press("Escape");
-    }
-}
-
-export async function inspectVisibleStyleKeys({page,frame,pick,temp},mode){
-    const menu=(mode==="legacy"?frame():page).getByRole("listbox",{name:"文字の装飾"});
-    for(const key of ["Enter","x","Escape","Tab"]){
+export async function verifyVisibleStyleKeys({page,frame,pick,temp}){
+    const menu=frame().getByRole("listbox",{name:"文字の装飾"});
+    for(const key of ["Enter","x","Escape","Tab","Shift+Tab"]){
         const path=join(temp,"style-visible-"+key+".adoc");await writeFile(path,"= Editing\n\nLeft *Value* right.\n\nNeighbor\n");await pick("文書を開く",path);
         await decorated(frame,"Value","strong").click();await input(frame).press("Shift+F10");await menu.waitFor();await page.keyboard.press(key);
         const state=await frame().locator("body").evaluate(()=>{const n=document.activeElement;return [n.tagName,n.getAttribute("aria-label"),n.value??""];});
-        console.log("VISIBLE_STYLE",mode,key,JSON.stringify([await menu.count(),state,await page.evaluate(()=>document.activeElement.tagName)]));
+        const expected=key==="Enter"||key==="x"?["SELECT","文字の装飾","*"]:key==="Escape"?["TEXTAREA","文字装飾の AsciiDoc 構文","*Value*"]:key==="Tab"?["DIV","段落 5 行目",""]:["BODY",null,""];
+        assert.deepEqual(state,expected,key);assert.equal(await page.evaluate(()=>document.activeElement.tagName),"IFRAME");
         if(await menu.count())await menu.press("Escape");
+        console.log("PASS native focus "+key+": "+JSON.stringify(state));
         await page.keyboard.press("Escape");
     }
 }

@@ -1,6 +1,11 @@
 <!doctype html>
 <meta charset="utf-8"><title>本文での連続編集</title>
 <output>RUNNING</output><button id="outside">文書の外</button>
+<!-- Standalone frame fixture: the product supplies this native select from Razor. -->
+<div hidden id="inline-style-template"><select aria-label="文字の装飾" size="8">
+<option value="*" data-open="*" data-close="*" data-replacement="*$1*" data-rules='[["*","*","^\\*([\\s\\S]*)\\*(?![\\s\\S])"]]'>太字</option>
+<option value="_" data-open="_" data-close="_" data-replacement="_$1_" data-rules='[["_","_","^_([\\s\\S]*)_(?![\\s\\S])"]]'>斜体</option>
+</select></div>
 <script type="module">
 import {prepareDocument,verifyVisual as verifyVisualPlan} from './PreviewFixture.js';
 import { visualVerification } from './VisualVerificationFixture.js';
@@ -10,14 +15,13 @@ const wait=ms=>new Promise(r=>setTimeout(r,ms));
 function check(value,msg){if(!value)throw Error(msg);}
 async function until(test,msg){for(let i=0;i<200;i++){if(test())return;await wait(10);}throw Error(msg);}
 const defaultTable='[cols="1,1"]\n|===\n|セル1・1 |セル1・2\n|セル2・1 |セル2・2\n|===';
-async function fixture(source,assets={},listEntries=[],layoutAnswer,imageAnswer,styleAnswer){
+async function fixture(source,assets={},listEntries=[],layoutAnswer,imageAnswer){
     const view=await prepareDocument(source,true,true);
     const plain=await view.render(view.imageTargets().map(t=>assets[t]),['External']);
     check(!plain.includes('live-block')&&!plain.includes('data-live-raw'),'export contains editor');
     const {html,slots}=view.editable(true), f=document.createElement('iframe');
     f.allow='focus-without-user-activation *';f.style='width:800px;height:450px';f.sandbox.add('allow-scripts','allow-same-origin');document.body.append(f);
     const calls=[];const ctrl=mountVisual(f,html,{invokeMethodAsync:async(method,...args)=>{
-        if(method==='ChooseInlineStyle')return styleAnswer?.(...args) ?? null;
         if(method==='EditImageSource')return imageAnswer?.(...args) ?? null;
         if(method==='EditTemplateTable')return layoutAnswer?layoutAnswer(...args):args[1]===null?{raw:defaultTable}:null;
         if(method==='ReadLiveImages')return {values:args[1].map(t=>assets[t]),editableFigures:[]};
@@ -356,11 +360,7 @@ try {
     }
     {
         const source='Before *Same* and *Same* then _Italic_ and '+String.fromCharCode(96)+'Code'+String.fromCharCode(96)+'.';
-        let requested;
-        const x=await fixture(source,{},[],null,null,(generation,raw,marker,opening,closing)=>{
-            requested={raw,marker,opening,closing};
-            return {restoreFocus:true,change:{marker:'_',opening:'_',closing:'_',raw:'_Other_'}};
-        }),p=x.at(0),bold=p.querySelectorAll('strong');check(bold.length===2,'duplicate strong fixture');
+        const x=await fixture(source),p=x.at(0),bold=p.querySelectorAll('strong');check(bold.length===2,'duplicate strong fixture');
         bold[1].click();
         check(x.input().value==='*Same*'&&p.querySelector('strong')===bold[0]&&p.querySelector('em')&&p.textContent.includes('Before '),'editing bold replaced its paragraph');
         x.input().setSelectionRange(1,5);x.type('Other');
@@ -372,8 +372,7 @@ try {
         p.querySelectorAll('strong')[1].click();
         check(x.input()?.value==='*Other*' && x.d.activeElement===x.input() && p.querySelector('strong')?.textContent==='Same','second bold word did not reopen in place');
         x.input().dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}));
-        await until(()=>requested&&x.input()?.value==='_Other_','scoped inline decoration response');
-        check(requested.raw==='*Other*'&&requested.marker==='*'&&requested.opening==='*'&&requested.closing==='*','wrong original passed to host menu');
+        const menu=p.querySelector('[aria-label="文字の装飾"]');check(menu?.value==='*','inline context GUI missing');menu.value='_';menu.dispatchEvent(new Event('change'));
         check(x.input().value==='_Other_'&&(await x.read())[0].text===source.replace('and *Same*','and _Other_'),'inline GUI rewrote neighbor');
         x.key('z',{ctrlKey:true});check((await x.read())[0].text.includes('*Other*'),'GUI undo');x.key('z',{ctrlKey:true});check(!(await x.read()).length,'typing undo');
         x.ctrl.close();x.f.remove();

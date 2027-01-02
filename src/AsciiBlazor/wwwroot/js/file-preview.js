@@ -356,13 +356,10 @@ export async function verifyTableRanges({candidate,placements,ranges,units}){
 
 export function showTableMenu(dialog) { dialog.showModal(); }
 export function showInlineEditor(dialog,caret=null,field=true) {
-    if(!dialog?.isConnected)return;
     dialog.show();
-    const input=dialog.querySelector(field?'input,select':'textarea');
+    const input=dialog.querySelector(field?'input':'textarea');
     input.focus({preventScroll:true});
-    if(field)input.select?.();else input.setSelectionRange(caret,caret);
-    // Keep native select navigation; only cancel browser defaults for handled document commands.
-    if(input.tagName==='SELECT')input.addEventListener('keydown',e=>{if(!e.isComposing&&(e.ctrlKey||e.metaKey)&&['s','y','z'].includes(e.key.toLowerCase()))e.preventDefault();});
+    if(field)input.select();else input.setSelectionRange(caret,caret);
     dialog.addEventListener('focusout',e=>{if(dialog.isConnected && !dialog.contains(e.relatedTarget))dialog.close();});
 }
 

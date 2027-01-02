@@ -7,10 +7,11 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
         if(!recoveringHistory)return;
         recoveringHistory=false;document.body.inert=false;document.body.removeAttribute("aria-busy");
     }
+    const styleTemplate=document.currentScript.previousElementSibling?.content?.firstElementChild;
     const groups = [], undo = [], redo = [], listRegions = [];
     let localBranchChanged = false, traceHistory = false;
     const focusTrace=()=>({time:performance.timeOrigin+performance.now(),activeTag:document.activeElement?.tagName,hasFocus:document.hasFocus(),inert:document.body.inert,textarea:!!document.querySelector("textarea"),editorFocused:document.activeElement?.tagName==="TEXTAREA"});
-    let port, active, helper, cancelStyle, layoutOwner, lastCaret, pendingHistoryFocus, listRequestFocus, composing = false, pointerTransfer = false, listPending = false, nextId = 0, revision = 0;
+    let port, active, helper, layoutOwner, lastCaret, pendingHistoryFocus, listRequestFocus, composing = false, pointerTransfer = false, listPending = false, nextId = 0, revision = 0;
     let markConnected;
     const connected=new Promise(resolve=>{markConnected=resolve;});
     const pending = new Map();
@@ -119,7 +120,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
         pending.set(b.id,{b,raw:b.raw});
         port.postMessage({type:'render-block', id:b.id, revision:token, raw:b.raw,imagesDir:b.imagesDir??b.group.imagesDir,tableExpected:b.tableExpected,expectedCaption:b.tableCaptionExpected,isTable:b.group.tableRange,tableCaption:b.group.tableCaption,tableContext:b.group.paragraphRange||b.tableExpected||b.group.tableRange||/^\[cols=.*\]\n\|===/.test(b.raw)?b.group.tableContext:null});
     }
-    const off = () => { cancelStyle?.(); if (helper) { helper.remove(); helper=null; } };
+    const off = () => { if (helper) { helper.remove(); helper=null; } };
     function label(b) {
         const g=b.group;
         return g.tail ? '文書末尾の入力位置' : (names[g.kind]||'本文')+' '+(g.line+1)+' 行目'+(g.part?' '+g.part+' 番目':'');
@@ -358,42 +359,25 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
         input.focus({preventScroll:true});const caret=Math.min(original.length,Math.max(0,(offset??start)-start));
         input.setSelectionRange(caret,caret);width();
     }
-    async function inlineStyleMenu(input){
-        if(composing||layoutOwner===active)return;
-        const owner=layoutOwner=active, part=owner.inline, raw=input.value;
-        const pending=new AbortController(), options={capture:true,signal:pending.signal}, id=++nextId;
-        let sent=false;
-        cancelStyle=()=>{
-            pending.abort();cancelStyle=null;
-            if(layoutOwner===owner)layoutOwner=null;
-            if(sent)port.postMessage({type:'cancel-inline-style',id});
-        };
-        // A request belongs to the editor that initiated it. A newer gesture wins
-        // until the list itself takes focus; its keys then belong to the host.
-        input.addEventListener('keydown',e=>{
-            if(['Shift','Control','Meta','Alt'].includes(e.key))return;
-            if(e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();}
-            cancelStyle();
-        },options);
-        for(const type of ['input','compositionstart'])input.addEventListener(type,()=>cancelStyle(),options);
-        document.addEventListener('pointerdown',e=>{if(e.target!==input)cancelStyle();},options);
-        if(!port)await connected;
-        if(pending.signal.aborted)return;
-        if(active!==owner||!input.isConnected||input.value!==raw){cancelStyle();return;}
-        const channel=new MessageChannel(), rect=input.getBoundingClientRect();
-        channel.port1.onmessage=({data})=>{
-            channel.port1.close();
-            if(pending.signal.aborted)return;
-            pending.abort();cancelStyle=null;
-            if(layoutOwner!==owner)return;
-            layoutOwner=null;
-            if(active!==owner||!input.isConnected||input.value!==raw)return;
-            if(typeof data?.history==="boolean"){history(data.history);return;}
-            if(!data?.restoreFocus){finishUnfocused();return;}
-            if(data.change){const {marker,opening,closing,raw:next}=data.change;Object.assign(part,{marker,opening,closing});setText(next,opening.length);}
-            input.focus({preventScroll:true});
-        };
-        sent=true;port.postMessage({type:'inline-style',id,raw,marker:part.marker,opening:part.opening,closing:part.closing,x:rect.left,y:rect.bottom},[channel.port2]);
+    function inlineStyleMenu(b,input){
+        if(composing)return;
+        const part=active.inline, marker=part.marker;
+        const sel=styleTemplate?.cloneNode(true);if(!sel)return;
+        helper=sel;sel.value=marker;part.holder.append(sel);sel.focus();
+        sel.addEventListener('change',()=>{
+            const from=[...sel.options].find(o=>o.value===marker),to=sel.selectedOptions[0];
+            const rule=from&&JSON.parse(from.dataset.rules).find(r=>r[0]===part.opening&&r[1]===part.closing);
+            if(rule&&to){
+                const pattern=new RegExp(rule[2]);
+                if(pattern.test(input.value)){
+                    setText(input.value.replace(pattern,to.dataset.replacement),to.dataset.open.length);
+                    Object.assign(part,{marker:to.value,opening:to.dataset.open,closing:to.dataset.close});
+                }
+            }
+            off();input.focus();
+        });
+        sel.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();off();input.focus();}});
+        sel.addEventListener('blur',()=>queueMicrotask(()=>{if(helper===sel){off();finishUnfocused();}}));
     }
 
     let boundary, formatRequest, formatId=0;
@@ -1338,7 +1322,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
         let {block:b,input}=active;
         if(active.cellStart!==undefined){finish();edit(b,0);input=active.input;}
         off();
-        if(active.inline&&active.inline.marker!==null){inlineStyleMenu(input);return;}
+        if(active.inline&&active.inline.marker!==null){inlineStyleMenu(b,input);return;}
         const macros=imageMacros(input.value);
         const index=macros.findIndex(m=>m.index<=input.selectionStart&&input.selectionStart<=m.index+m[0].length);
         if(index>=0){imageFields(input,index,true);return;}
