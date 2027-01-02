@@ -1808,6 +1808,25 @@ try {
     [IO.File]::WriteAllText($liveQuoteFile,$unsaved,$withBom)
     Use-FilePicker $liveQuoteFile
     Assert-PreviewText @('READ-THREE') @('READ-FOUR','READ-FIVE')
+    $null=Assert-PreviewFillsWindow 'live-quote-normal' '文書のプレビュー'
+    $renderedQuote=Wait-Until -Description 'Rendered local excerpt' -Condition {
+        $group=Find-RevealedName '原文 6 行目' ([System.Windows.Automation.ControlType]::Group) $true
+        if (!$group) { return }
+        # Syntax highlighting can expose one visible line as several UIA text runs.
+        $runs=@(foreach ($child in $group.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)) {
+            if ($child.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button) { break }
+            if ($child.Current.ControlType -eq [System.Windows.Automation.ControlType]::Text -and !$child.Current.IsOffscreen) { $child }
+        })
+        if ($runs.Count -gt 0 -and (($runs | ForEach-Object { $_.Current.Name }) -join '') -ceq 'READ-THREE') { $runs[0] }
+    }
+    Click-VisibleButton $renderedQuote -Pointer
+    $null=Wait-Until -Description 'Whole local quote source' -Condition {
+        $raw=Get-PickerItem '属性を含む要素の AsciiDoc 構文' $true
+        $raw -and $raw.Current.HasKeyboardFocus -and $raw.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value.Replace("`r`n","`n") -ceq "[source,csharp]`n----`n$directive`n----"
+    }
+    $null=Assert-PreviewFillsWindow 'live-quote-source' '文書のプレビュー'
+    Send-OwnedMenuKey '{ESC}'
+    Assert-PreviewText @('READ-THREE') @('READ-FOUR','READ-FIVE')
     Click-VisibleButton (Wait-Until -Description 'Edit quotation target and range' -Condition { Get-PickerItem '引用元・範囲を変更' }) -Pointer
     $null=Wait-Until -Description 'Only the include directive is editable' -Condition { (Read-ListEditor '原文 6 行目') -ceq $directive }
     Assert-PreviewText @('READ-THREE','引用元と範囲') @('READ-FOUR','READ-FIVE')
