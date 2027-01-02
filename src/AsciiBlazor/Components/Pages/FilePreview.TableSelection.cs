@@ -7,7 +7,7 @@ namespace AsciiBlazor.Components.Pages;
 public partial class FilePreview
 {
     private sealed record TableMenu(int Row, int Column, int EndRow, int EndColumn, int X, int Y, FormattedTable.Choice RowChoice,
-        FormattedTable.Choice ColumnChoice, FormattedTable.Choice SpanChoice, bool Split, TaskCompletionSource<string> Answer);
+        FormattedTable.Choice ColumnChoice, FormattedTable.Choice SpanChoice, FormattedTable.Choice HorizontalChoice, FormattedTable.Choice VerticalChoice, bool Split, TaskCompletionSource<string> Answer);
     private TableMenu? tableMenu;
     private int menuGeneration;
 
@@ -41,15 +41,23 @@ public partial class FilePreview
         var rowChoice = range ? new FormattedTable.Choice("") : await Check(false);
         var colChoice = range ? new FormattedTable.Choice("") : await Check(true);
         if (revision != menuGeneration || session != visualSession) return null;
-        var span = range || spanCell ? FormattedTable.ChangeSpan(raw, view, row, column, endRow, endColumn, spanCell) : new FormattedTable.Choice("");
-        if (span.Candidate is { } spanEdit && !await js.InvokeAsync<bool>("verifyRenderedTable", spanEdit.Edit.Raw, spanEdit.Expected, context, tableCaption, expectedCaption))
-            span = new("操作後のセルと原文の対応を確認できないため、表の原文から編集してください。");
+        async Task<FormattedTable.Choice> Span(FormattedTable.SpanOperation operation)
+        {
+            var choice = FormattedTable.ChangeSpan(raw, view, row, column, endRow, endColumn, operation);
+            if (choice.Candidate is { } c && !await js.InvokeAsync<bool>("verifyRenderedTable", c.Edit.Raw, c.Expected, context, tableCaption, expectedCaption))
+                return new("操作後のセルと原文の対応を確認できないため、表の原文から編集してください。");
+            return choice;
+        }
+        var empty = new FormattedTable.Choice("");
+        var span = range || spanCell ? await Span(spanCell ? FormattedTable.SpanOperation.Unmerge : FormattedTable.SpanOperation.Merge) : empty;
+        var horizontal = !range && !spanCell ? await Span(FormattedTable.SpanOperation.SplitLeftRight) : empty;
+        var vertical = !range && !spanCell ? await Span(FormattedTable.SpanOperation.SplitTopBottom) : empty;
         if (revision != menuGeneration || session != visualSession) return null;
-        var menu = tableMenu = new(row, column, endRow, endColumn, x, y, rowChoice, colChoice, span, spanCell, new(TaskCreationOptions.RunContinuationsAsynchronously));
+        var menu = tableMenu = new(row, column, endRow, endColumn, x, y, rowChoice, colChoice, span, horizontal, vertical, spanCell, new(TaskCreationOptions.RunContinuationsAsynchronously));
         await InvokeAsync(StateHasChanged);
         var action = await menu.Answer.Task;
         if (session != visualSession || action == "cancel") return null;
-        var candidate = (action switch { "row" => rowChoice, "column" => colChoice, "merge" or "split" => span, _ => null })?.Candidate;
+        var candidate = (action switch { "row" => rowChoice, "column" => colChoice, "merge" or "split" => span, "split-horizontal" => horizontal, "split-vertical" => vertical, _ => null })?.Candidate;
         return action == "source" ? new { action } : candidate is null ? null : new { action, candidate.Edit, candidate.Expected };
     }
 
