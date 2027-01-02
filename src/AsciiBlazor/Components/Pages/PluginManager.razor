@@ -1,0 +1,79 @@
+@namespace AsciiBlazor.Components.Pages
+@using AsciiBlazor.Preview
+@using Microsoft.AspNetCore.Components.Forms
+@inject IServiceProvider Services
+
+<section aria-labelledby="plugin-manager-heading">
+    <h2 id="plugin-manager-heading">プラグイン管理</h2>
+    @if (Manager is null)
+    {
+        <p>ブラウザー版は外部 DLL の保存・起動に対応していません。プラグインを管理するには Windows 版で開いてください。</p>
+    }
+    else
+    {
+        <p>プラグインはアプリと同じ権限で動きます。提供元を信頼できる ZIP または DLL を選択してください。</p>
+        <label>プラグインを追加 <InputFile OnChange="InstallAsync" accept=".zip,.dll" disabled="@busy" /></label>
+        @if (entries.Count == 0 && !failedRead) { <p>導入済みのプラグインはありません。</p> }
+        @foreach (var item in entries)
+        {
+            <section @key="item.Name" aria-label="@item.Name">
+                <strong>@item.Name</strong> <span>@item.Version</span>
+                <span>@item.Status</span> <span>次回起動：@(item.Enabled ? "有効" : "無効")</span>
+                <button type="button" disabled="@busy" @onclick="() => Toggle(item)">@(item.Enabled ? "無効にする" : "有効にする")</button>
+                <button type="button" disabled="@(busy || !item.CanRemove)" @onclick="() => deleting = item.Name">削除</button>
+                @if (deleting == item.Name)
+                {
+                    <p>「@item.Name」の DLL と専用フォルダーを削除します。</p>
+                    <button type="button" disabled="@busy" @onclick="() => Remove(item)">削除を確定</button>
+                    <button type="button" disabled="@busy" @onclick="() => deleting = null">取り消す</button>
+                }
+            </section>
+        }
+        <p role="status">@message</p>
+    }
+</section>
+
+@code {
+    private IPluginManagement? Manager => Services.GetService(typeof(IPluginManagement)) as IPluginManagement;
+    private IReadOnlyList<PluginEntry> entries = [];
+    private bool busy, failedRead;
+    private string? deleting, message;
+    protected override void OnInitialized() => Refresh();
+
+    private void Refresh()
+    {
+        try { entries = Manager?.List() ?? []; failedRead = false; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        { failedRead = true; entries = []; message = "一覧を読み込めません。インストール先のアクセス権と設定を確認してください。"; }
+    }
+
+    private Task InstallAsync(InputFileChangeEventArgs args) => Run(async () =>
+    {
+        await using var stream = args.File.OpenReadStream(128L * 1024 * 1024);
+        var name = await Manager!.InstallAsync(args.File.Name, stream);
+        return name + " を追加しました。次回起動時の設定を確認してください。";
+    });
+
+    private Task Toggle(PluginEntry item) => Run(() =>
+    {
+        Manager!.SetEnabled(item.Name, !item.Enabled);
+        return Task.FromResult("設定を保存しました。アプリを再起動すると反映されます。");
+    });
+
+    private Task Remove(PluginEntry item) => Run(() =>
+    {
+        Manager!.Remove(item.Name);
+        return Task.FromResult(item.Name + " を削除しました。");
+    });
+
+    private async Task Run(Func<Task<string>> action)
+    {
+        if (busy) return;
+        busy = true; deleting = null;
+        try { message = await action(); }
+        catch (InvalidDataException ex) { message = ex.Message; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or BadImageFormatException)
+        { message = "変更できません。パッケージの形式・サイズとインストール先のアクセス権を確認してください。"; }
+        finally { busy = false; Refresh(); }
+    }
+}
