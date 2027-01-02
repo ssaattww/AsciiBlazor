@@ -1,5 +1,7 @@
 using AsciiBlazor.Preview;
 
+ImageMacroChecks.Verify();
+
 var first = Path.Combine(AppContext.BaseDirectory, "fixtures", "first", "images.adoc");
 var second = Path.Combine(AppContext.BaseDirectory, "fixtures", "second", "images.adoc");
 

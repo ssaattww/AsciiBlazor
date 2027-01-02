@@ -1,3 +1,4 @@
+import { verifyImageEditing } from "./image-editing.mjs";
 import { verifyCatalogClicks,verifyTableOwner } from "./click-owners.mjs";
 import { verifyBlockSource } from "./block-source.mjs";
 import { verifyListEntries, verifyListOwnership } from "./list-entries.mjs";
@@ -49,28 +50,48 @@ try {
         await chooser.setFiles(file);
     };
     const frame = () => page.frameLocator("iframe");
-    const cancelDeparture=async(action)=>{
-        // waitForEvent removes its one-shot listener on delivery. Keep a
-        // subscription until dismissal finishes so Playwright cannot
+    // Log the browser-owned prompt lifecycle independently from Playwright's
+    // Dialog object. A protocol failure remains a failure, even if the page survives.
+    let departureSequence=0;
+    const cancelDeparture=async(cdp,method)=>{
+        const sequence=++departureSequence;
+        const observe=(phase,data={})=>console.log("beforeunload",JSON.stringify({
+            sequence,method,phase,browser:browser.version(),ms:Math.round(performance.now()),...data
+        }));
+        const opening=e=>observe("cdp-opening",{type:e.type,frameId:e.frameId,hasBrowserHandler:e.hasBrowserHandler});
+        const closed=e=>observe("cdp-closed",{frameId:e.frameId,result:e.result});
+        cdp.on("Page.javascriptDialogOpening",opening);
+        cdp.on("Page.javascriptDialogClosed",closed);
+        // Keep a subscription until dismissal finishes so Playwright cannot
         // automatically close the dialog when its last listener is removed.
         const keepDialogOpen=()=>{};
         page.on("dialog",keepDialogOpen);
         try {
+            await cdp.send("Page.enable");
             const waiting = page.waitForEvent("dialog",{timeout:10000});
-            const operation = action();
+            observe("request");
+            const operation = cdp.send(method);
             const dialog = await waiting;
+            observe("playwright-opening",{type:dialog.type()});
             assert.equal(dialog.type(),"beforeunload");
+            observe("dismiss-start");
             await dialog.dismiss();
+            observe("dismiss-completed");
             await operation;
+            observe("request-completed");
             assert(!page.isClosed());
-        } finally { page.off("dialog",keepDialogOpen); }
+        } finally {
+            page.off("dialog",keepDialogOpen);
+            cdp.off("Page.javascriptDialogOpening",opening);
+            cdp.off("Page.javascriptDialogClosed",closed);
+        }
     };
     // Request reload at the browser protocol level, like the tab-close test below.
     // Playwright reload has a navigation deadline even while a beforeunload
     // prompt is open; a slow runner may cancel the operation before dismissal.
     const cancelReload=async()=>{
         const cdp=await page.context().newCDPSession(page);
-        try { await cancelDeparture(()=>cdp.send("Page.reload")); }
+        try { await cancelDeparture(cdp,"Page.reload"); }
         finally { await cdp.detach(); }
     };
     const reloadWithoutPrompt=async()=>{
@@ -138,6 +159,7 @@ try {
     await page.screenshot({path:join(evidence,"catalog-docinfo-custom.png")});
     await verifyQuoteRanges({page,frame,action,pick,evidence,temp});
     await verifyQuoteColor({page,frame,action,pick,evidence,temp});
+    await verifyImageEditing({page,frame,action,pick,evidence,temp});
     await verifyInsertions({page,frame,action,pick,evidence,temp});
     await verifyListScroll({page,frame,action,pick,evidence,temp});
     await verifyListEntries({page,frame,action,pick,evidence,temp,catalog});
@@ -254,7 +276,7 @@ try {
     assert((await raw.inputValue()).endsWith("閉じる前の変更"));
     // Playwright page.close can destroy its context directly. Request a browser tab close instead.
     const cdp=await page.context().newCDPSession(page);
-    await cancelDeparture(()=>cdp.send("Page.close"));
+    await cancelDeparture(cdp,"Page.close");
     await cdp.detach();
     assert((await raw.inputValue()).endsWith("閉じる前の変更"));
     const closeDirty=async(accept)=>{

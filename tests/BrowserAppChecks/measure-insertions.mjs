@@ -3,6 +3,7 @@ import { mkdtemp, mkdir, readFile, rm } from "node:fs/promises";
 import { extname, join, resolve, sep } from "node:path";
 import { tmpdir } from "node:os";
 import { chromium } from "playwright-core";
+import { measureImageEditing } from "./image-editing.mjs";
 import { verifyInsertions, verifyDelayedInsertions } from "./insertions.mjs";
 
 const root=resolve(process.argv[2]), evidence=resolve(process.argv[3]);
@@ -14,6 +15,10 @@ const mime={".js":"text/javascript",".html":"text/html",".wasm":"application/was
 function probe(file,bytes){
     if(!file.endsWith("/js/visual-document.js"))return bytes;
     let src=bytes.toString("utf8");
+    if(process.argv[4]==="image"){
+        const anchor="        port1.onmessage = e => {";if(!src.includes(anchor))throw Error("image probe anchor");
+        return src.replace(anchor,anchor+" globalThis.insertProbe.events.push(e.data?.type??typeof e.data);");
+    }
     const entry="    const {clean, slots} = mapping.decorate(sourceTree,owners);";
     if(src.includes(entry))src=src.replace(entry,entry+" globalThis.insertProbe.editable.push(Array.isArray(arguments[6])?new TextEncoder().encode(JSON.stringify(arguments[6])).length:0);");
     const old="    const existing = mounts.get(frame);";
@@ -44,7 +49,8 @@ try {
     const action=async(group,text)=>{await page.getByRole("button",{name:group,exact:true}).click();await page.getByRole("button",{name:text,exact:true}).click();};
     const pick=async(name,file)=>{const [chooser]=await Promise.all([page.waitForEvent("filechooser"),action("ファイル",name)]);await chooser.setFiles(file);};
     const frame=()=>page.frameLocator("iframe");
-    if(process.argv[4]==="delayed")await verifyDelayedInsertions({page,frame,action,pick,evidence,temp});
+    if(process.argv[4]==="image")await measureImageEditing({page,frame,pick,temp},process.argv[5]);
+    else if(process.argv[4]==="delayed")await verifyDelayedInsertions({page,frame,action,pick,evidence,temp});
     else await verifyInsertions({page,frame,action,pick,evidence,temp,measure:true});
     console.log("INSERTION_PROBE "+JSON.stringify(await page.evaluate(()=>globalThis.insertProbe)));
 }finally{await browser?.close();server.close();await rm(temp,{force:true,recursive:true});}

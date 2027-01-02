@@ -24,6 +24,7 @@
     <RazorComponent Include="../../src/AsciiBlazor/Components/Pages/FilePreview.razor" Link="FilePreview.razor" />
     <RazorComponent Include="../../src/AsciiBlazor/Components/Pages/TableSelectionMenu.razor" Link="TableSelectionMenu.razor" />
     <RazorComponent Include="../../src/AsciiBlazor/Components/Pages/TableInsertionEditor.razor" Link="TableInsertionEditor.razor" />
+    <RazorComponent Include="../../src/AsciiBlazor/Components/Pages/ImageSourceEditor.razor" Link="ImageSourceEditor.razor" />
     <RazorComponent Include="../../src/AsciiBlazor/Components/Pages/TableLayoutEditor.razor" Link="TableLayoutEditor.razor" />
     <RazorComponent Include="../../src/AsciiBlazor/Components/Pages/ElementMetadataEditor.razor" Link="ElementMetadataEditor.razor" />
     <Compile Include="../../src/AsciiBlazor/Components/Pages/FilePreview*.cs" />
@@ -35,6 +36,7 @@
     <Compile Include="../../src/AsciiBlazor/Preview/DocumentEditBuffer.cs" />
     <Compile Include="../../src/AsciiBlazor/Preview/EditableDiagramSvg.cs" />
     <Compile Include="../../src/AsciiBlazor/Preview/DocumentImages.cs" />
+    <Compile Include="../../src/AsciiBlazor/Preview/ImageMacro.cs" />
     <Compile Include="../../src/AsciiBlazor/Preview/ElementSyntax.cs" />
     <Compile Include="../../src/AsciiBlazor/Preview/InsertionCatalog.cs" />
     <RazorComponent Include="../../src/AsciiBlazor/Components/Pages/MenuBar.razor" Link="MenuBar.razor" />
