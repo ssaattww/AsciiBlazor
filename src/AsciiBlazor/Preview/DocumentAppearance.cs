@@ -62,6 +62,16 @@ internal sealed record DocumentAppearance(string Head, string Header, string Foo
         </style>
         """;
 
+    // Only the live frame contains input controls. Keep the code mirror behind
+    // its transparent textarea and leave the read-only excerpt untouched.
+    private const string InlineFieldStyle = """
+        <style>
+        .live-block textarea.live-input{color-scheme:light dark;outline:2px solid light-dark(#466b8d,#9ac5ea);outline-offset:0}
+        .live-block textarea.live-input:not(.colored-input){color:FieldText;background-color:Field}
+        @media(forced-colors:active){.live-block textarea.live-input{outline-color:Highlight}}
+        </style>
+        """;
+
     internal string Apply(string html, bool editable = false)
     {
         var end = html.LastIndexOf("</body>", StringComparison.Ordinal);
@@ -70,7 +80,7 @@ internal sealed record DocumentAppearance(string Head, string Header, string Foo
         if (head < 0 || body <= head || end <= body) return html;
         static string Region(string slot, string value, bool editable) => editable
             ? $"<template data-ascii-appearance=\"{slot}-start\"></template>{value}<template data-ascii-appearance=\"{slot}-end\"></template>" : value;
-        return html.Insert(end,Region("footer",Footer,editable)).Insert(body+6,Region("header",Header,editable)).Insert(head,TableCaptionStyle + Region("head",Head,editable));
+        return html.Insert(end,Region("footer",Footer,editable)).Insert(body+6,Region("header",Header,editable)).Insert(head,TableCaptionStyle + (editable ? InlineFieldStyle : "") + Region("head",Head,editable));
     }
 
     private static string Fragment(string html, bool head)

@@ -52,6 +52,9 @@
     <Using Include="AsciiBlazor.Plugins.GitHub" />
     <Compile Include="../DocumentQuoteChecks/PrivateGitHubScenarios.cs" />
     <ProjectReference Include="../../src/AsciiBlazor.QuotePlugins/AsciiBlazor.QuotePlugins.csproj" />
+    <Compile Include="../../src/AsciiBlazor/Preview/PluginManagement.cs" />
+    <Compile Include="../../src/AsciiBlazor/Preview/Management/*.cs" />
+    <RazorComponent Include="../../src/AsciiBlazor/Components/Pages/PluginManager.razor" Link="PluginManager.razor" />
     <Compile Include="../../src/AsciiBlazor/Preview/InstalledQuotePlugins.cs" />
     <Compile Include="../../src/AsciiBlazor/Preview/DocumentQuotes.cs" />
     <Compile Include="../../src/AsciiBlazor/Preview/DocumentAppend.cs" />

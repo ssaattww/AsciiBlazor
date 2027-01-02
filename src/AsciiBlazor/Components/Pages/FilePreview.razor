@@ -53,6 +53,10 @@
     {
         <AppearanceSettings InitialCss="@appearance.Css" InitialHead="@appearance.Head" InitialHeader="@appearance.Header" InitialFooter="@appearance.Footer" OnSave="SaveAppearanceAsync" />
     }
+    @if (panel == Panel.Plugins)
+    {
+        <PluginManager PickPackage="PickPluginPathAsync" />
+    }
     @if (panel == Panel.About)
     {
         <section aria-label="アプリケーション情報">
@@ -132,7 +136,7 @@ else if (preview is not null)
 </div>
 
 @code {
-    private enum Panel { None, Quote, Settings, Appearance, About }
+    private enum Panel { None, Quote, Settings, Appearance, Plugins, About }
     private Panel panel;
     private HtmlExport? export;
     private bool openExportAfterRender;

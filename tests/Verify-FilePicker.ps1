@@ -1,5 +1,5 @@
 ﻿# Called from Verify-WindowsApp.ps1 after the app has opened in its isolated profile.
-param([IntPtr]$AppHandle, [string]$ExportEvidencePath, [switch]$PluginUnavailable, [ValidateSet("Structural","MixedTag")][string]$HistoryDiagnosticsCase)
+param([IntPtr]$AppHandle, [string]$ExportEvidencePath, [switch]$PluginUnavailable, [ValidateSet("Structural","MixedTag")][string]$HistoryDiagnosticsCase, [ValidateSet('Disable','Reinstall','Active')][string]$PluginManagerCase, [string]$PluginArchive, [string]$ManagerEvidence)
 
 function Get-OwnedOpenDialog {
     $root = [System.Windows.Automation.AutomationElement]::FromHandle($AppHandle)
@@ -66,40 +66,6 @@ function Get-PreviewRoots {
     foreach ($root in @(Get-AppRoots)) {
         foreach ($preview in $root.FindAll([System.Windows.Automation.TreeScope]::Subtree, $condition)) {
             $preview
-        }
-    }
-}
-
-function Find-RevealedName([string]$Name, [System.Windows.Automation.ControlType]$Type = [System.Windows.Automation.ControlType]::Text, [bool]$PreviewOnly = $false) {
-    $condition = [System.Windows.Automation.AndCondition]::new(
-        [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, $Name),
-        [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, $Type))
-    $roots = if ($PreviewOnly) { @(Get-PreviewRoots) } else { @(Get-AppRoots) }
-    foreach ($root in $roots) {
-        foreach ($item in $root.FindAll([System.Windows.Automation.TreeScope]::Subtree, $condition)) {
-            if (!$item.Current.IsEnabled) { continue }
-            if (!$item.Current.IsOffscreen) { return $item }
-            $scroll = $null
-            if ($item.TryGetCurrentPattern([System.Windows.Automation.ScrollItemPattern]::Pattern, [ref]$scroll)) {
-                $scroll.ScrollIntoView()
-            } elseif ($item.Current.IsKeyboardFocusable) {
-                $item.SetFocus()
-            } else {
-                # Chromium text nodes can expose only their owning document's text range.
-                $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
-                for ($p = $walker.GetParent($item); $p; $p = $walker.GetParent($p)) {
-                    if ($p.Current.ProcessId -ne $item.Current.ProcessId) { break }
-                    $pattern = $null
-                    if ($p.TryGetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern, [ref]$pattern)) {
-                        $range = $pattern.DocumentRange.FindText($Name, $false, $false)
-                        if ($range) { $range.ScrollIntoView($true); break }
-                    }
-                }
-            }
-            # Reacquire after the UI change before acting on the element.
-            foreach ($current in $root.FindAll([System.Windows.Automation.TreeScope]::Subtree, $condition)) {
-                if ($current.Current.IsEnabled -and !$current.Current.IsOffscreen) { return $current }
-            }
         }
     }
 }
@@ -178,6 +144,10 @@ function Use-FilePicker([string]$Fixture, [switch]$AlreadyRequested, [switch]$Fo
 
 $fixtures = [IO.Directory]::CreateDirectory((Join-Path ([IO.Path]::GetTempPath()) ([Guid]::NewGuid().ToString())))
 try {
+    if ($PluginManagerCase) {
+        . (Join-Path $PSScriptRoot 'PluginManagerSteps.ps1')
+        return
+    }
     if ($HistoryDiagnosticsCase) {
         $withBom=[Text.UTF8Encoding]::new($true)
         $null=[AppSmokeInput]::ShowWindow($AppHandle,3)
@@ -696,6 +666,14 @@ try {
     Send-OwnedMenuKey '{DOWN}'
     Send-OwnedMenuKey '{TAB}'
     Send-OwnedMenuKey '{TAB}'
+    Send-OwnedMenuKey '{ENTER}'
+    $null = Wait-Until -Description 'Tab reached plugin manager after appearance' -Condition { Get-PickerItem 'プラグインを追加' }
+    Click-VisibleButton (Wait-PickerButton 'パネルを閉じる') -Pointer
+    Click-VisibleButton (Find-VisibleName '設定') -Pointer
+    Send-OwnedMenuKey '{DOWN}'  # quote settings
+    Send-OwnedMenuKey '{TAB}'   # appearance
+    Send-OwnedMenuKey '{TAB}'   # plugin manager
+    Send-OwnedMenuKey '{TAB}'   # help
     $null = Wait-Until -Description 'Tab left settings and dismissed its commands' -Condition { !(Find-VisibleName '引用元の設定') }
     Send-OwnedMenuKey ' '
     $helpItem = Wait-Until -Description 'Tab reached next heading: Help' -Condition { Find-VisibleName 'AsciiBlazor について' }
@@ -1853,6 +1831,25 @@ try {
     [IO.File]::WriteAllText($quoteSource,$quoteCode,$withBom)
     [IO.File]::WriteAllText($liveQuoteFile,$unsaved,$withBom)
     Use-FilePicker $liveQuoteFile
+    Assert-PreviewText @('READ-THREE') @('READ-FOUR','READ-FIVE')
+    $null=Assert-PreviewFillsWindow 'live-quote-normal' '文書のプレビュー'
+    $renderedQuote=Wait-Until -Description 'Rendered local excerpt' -Condition {
+        $group=Find-RevealedName '原文 6 行目' ([System.Windows.Automation.ControlType]::Group) $true
+        if (!$group) { return }
+        # Syntax highlighting can expose one visible line as several UIA text runs.
+        $runs=@(foreach ($child in $group.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)) {
+            if ($child.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button) { break }
+            if ($child.Current.ControlType -eq [System.Windows.Automation.ControlType]::Text -and !$child.Current.IsOffscreen) { $child }
+        })
+        if ($runs.Count -gt 0 -and (($runs | ForEach-Object { $_.Current.Name }) -join '') -ceq 'READ-THREE') { $runs[0] }
+    }
+    Click-VisibleButton $renderedQuote -Pointer
+    $null=Wait-Until -Description 'Whole local quote source' -Condition {
+        $raw=Get-PickerItem '属性を含む要素の AsciiDoc 構文' $true
+        $raw -and $raw.Current.HasKeyboardFocus -and $raw.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value.Replace("`r`n","`n") -ceq "[source,csharp]`n----`n$directive`n----"
+    }
+    $null=Assert-PreviewFillsWindow 'live-quote-source' '文書のプレビュー'
+    Send-OwnedMenuKey '{ESC}'
     Assert-PreviewText @('READ-THREE') @('READ-FOUR','READ-FIVE')
     Click-VisibleButton (Wait-Until -Description 'Edit quotation target and range' -Condition { Get-PickerItem '引用元・範囲を変更' }) -Pointer
     $null=Wait-Until -Description 'Only the include directive is editable' -Condition { (Read-ListEditor '原文 6 行目') -ceq $directive }

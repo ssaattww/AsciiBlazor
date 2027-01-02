@@ -11,12 +11,14 @@ public sealed class DrawioModule : IQuotePluginModule
 
 internal sealed class DrawioEditor(ILocalDiagramSurface surface) : ILocalDiagramEditor
 {
+    private static string DirectoryPath => Path.Combine(AppContext.BaseDirectory, "plugins", "AsciiBlazor.Drawio");
+    private static string EditorPath => Path.Combine(DirectoryPath, "v33.0.9");
+    public string? AssetSetupHint => File.Exists(Path.Combine(EditorPath,"index.html")) && File.Exists(Path.Combine(EditorPath,".installed"))
+        ? null : "Draw.io の編集資産を導入してください。手順は README の「図を編集する」にあります。";
+
     public Task<string?> EditAsync(string model)
     {
-        var directory = Path.Combine(AppContext.BaseDirectory, "plugins", "AsciiBlazor.Drawio");
-        var editor = Path.Combine(directory, "v33.0.9");
-        if (!File.Exists(Path.Combine(editor, "index.html")) || !File.Exists(Path.Combine(editor, ".installed")))
-            throw new InvalidDataException("Draw.io の編集資産を導入してください。手順は README の「図を編集する」にあります。");
-        return surface.OpenAsync(Path.Combine(directory, "bridge"), editor, model);
+        if (AssetSetupHint is { } hint) throw new InvalidDataException(hint);
+        return surface.OpenAsync(Path.Combine(DirectoryPath, "bridge"), EditorPath, model);
     }
 }

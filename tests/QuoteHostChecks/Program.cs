@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Components.Web;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
+await PluginManagementChecks.RunAsync(Path.Combine(AppContext.BaseDirectory,"plugins"));
 await ExportActions.RunAsync();
 await FilePreview.CheckOwnerSettingsAsync();
 await FilePreview.CheckMetadataCloseAsync();

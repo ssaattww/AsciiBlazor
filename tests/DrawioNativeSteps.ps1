@@ -70,6 +70,21 @@ function Wait-DiagramReady {
     $button
 }
 try {
+    if ($DrawioMode -in 'missing','save') {
+        Open-MenuCommand '設定' 'プラグイン管理'
+        $expected = if ($DrawioMode -eq 'missing') { 'Draw.io の編集資産を導入してください。手順は README の「図を編集する」にあります。' } else { '読み込み済み' }
+        $null = Wait-Until -Description "Draw.io manager state: $DrawioMode" -Condition {
+            foreach ($root in @(Get-AppRoots)) {
+                $name=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty,'AsciiBlazor.Drawio')
+                foreach ($group in $root.FindAll([System.Windows.Automation.TreeScope]::Subtree,$name)) {
+                    $wanted=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty,$expected)
+                    if ($group.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$wanted)) { return $true }
+                }
+            }
+        }
+        Save-DrawioWindow "plugin-manager-drawio-$DrawioMode"
+        Click-VisibleButton (Wait-Until -Description 'Close manager' -Condition { Find-RevealedName 'パネルを閉じる' ([System.Windows.Automation.ControlType]::Button) }) -Pointer
+    }
     switch ($DrawioMode) {
         'missing' {
             Open-ExistingFigure

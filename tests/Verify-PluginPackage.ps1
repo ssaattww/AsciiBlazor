@@ -57,6 +57,9 @@ function Test-InstalledApp {
     Write-Host "PASS: extracted Windows app ($Mode)."
 }
 try {
+    foreach ($case in @('Disable','Reinstall','Active')) {
+        & "$PSScriptRoot/Verify-WindowsApp.ps1" -ExePath $exe -PluginManagerCase $case -PluginArchive $archive -ManagerEvidence (Join-Path $artifactDirectory 'verification')
+    }
     [IO.File]::WriteAllText($manifest, '')
     Test-DiagramDocument -Unavailable
     Test-InstalledApp -Mode 'disabled' -Unavailable

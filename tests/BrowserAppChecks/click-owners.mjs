@@ -2,6 +2,17 @@ import assert from "node:assert/strict";
 import {readFile,writeFile} from "node:fs/promises";
 import {join} from "node:path";
 
+export async function assertInlineField(locator){
+    const state=await locator.evaluate(el=>{
+        const s=getComputedStyle(el);
+        const edge=(s.outlineStyle==="solid" && parseFloat(s.outlineWidth)>=2) ||
+            (s.borderLeftStyle==="solid" && parseFloat(s.borderLeftWidth)>=2);
+        return {edge,text:s.color,fill:s.backgroundColor};
+    });
+    assert(state.edge && state.text!==state.fill && state.fill!=="rgba(0, 0, 0, 0)","Inline input needs a visible edge and legible text");
+    return state.fill;
+}
+
 // Tables from the parser and newly mapped table slots use two inline hosts.
 export async function onlyTableSource(page,frame,expected){
     const candidates=[page.getByRole("textbox",{name:"属性を含む要素の AsciiDoc 構文",exact:true}),
@@ -32,6 +43,7 @@ export async function verifyCatalogClicks({page,frame,evidence,catalog}){
         const input=table?await onlyTableSource(page,frame,matches[0]):
             page.getByRole("textbox",{name:"属性を含む要素の AsciiDoc 構文",exact:true});
         await input.waitFor();assert.equal(await input.inputValue(),matches[0],tag);
+        await assertInlineField(input);
         await input.press("Escape");await input.waitFor({state:"hidden"});
         console.log("PASS catalog click:",tag.trim().split("\n")[0]);
     }
@@ -41,7 +53,7 @@ export async function verifyCatalogClicks({page,frame,evidence,catalog}){
     await pencil.waitFor();await page.screenshot({path:join(evidence,"catalog-cell-pencil.png")});
     await pencil.click();
     const value=frame().getByRole("textbox",{name:/行 .* 列のセル$/});
-    await value.waitFor();assert.equal(await value.inputValue(),"八度");await value.press("Enter");
+    await value.waitFor();assert.equal(await value.inputValue(),"八度");await assertInlineField(value);await value.press("Enter");
     console.log("PASS: catalog local quote, image, ordinary/spanning/CSV table clicks preserve complete author source; explicit pencil edits just one value.");
 }
 
