@@ -1142,9 +1142,29 @@ try {
     [IO.File]::WriteAllText($catalogEdit,$catalogText,$withBom)
     Use-FilePicker $catalogEdit
     Select-LiveLine '画像 5 行目' 'image::catalog-window.svg[Window,24,12]'
-    $null=Wait-Until -Description 'Image source and settings are open' -Condition {Get-PickerItem '代替テキスト' $true}
+    $null=Wait-Until -Description 'Image source is focused and settings are open' -Condition {
+        (Read-ListEditor '画像 5 行目' -RequireKeyboardFocus) -ceq 'image::catalog-window.svg[Window,24,12]' -and
+            (Get-PickerItem '代替テキスト' $true)
+    }
+    if ($ExportEvidencePath) {
+        $area=([System.Windows.Automation.AutomationElement]::FromHandle($AppHandle)).Current.BoundingRectangle
+        (Capture-GridPreview $area 'image-enter-before-windows').Dispose()
+    }
     Send-OwnedMenuKey '{END}{ENTER}'
-    $null=Wait-Until -Description 'Enter commits the image source without appending a newline' -Condition {-not (Get-PickerItem '代替テキスト' $true)}
+    # The Razor fields may disappear before the iframe receives the edit result.
+    # Observe the restored image and absence of the source/settings controls before
+    # sending another physical click; do not click a stale, still-editing group.
+    $null=Wait-Until -Description 'Enter restores the rendered image and closes source and settings' -Condition {
+        if ($null -ne (Read-ListEditor '画像 5 行目')) { return $false }
+        foreach ($name in @('参照先','代替テキスト','表示幅','表示高さ')) {
+            if (Get-PickerItem $name $true) { return $false }
+        }
+        Find-RevealedName 'Window' ([System.Windows.Automation.ControlType]::Image) $true
+    }
+    Assert-PaintedImage 'Window' 24 12
+    if ($ExportEvidencePath) {
+        (Capture-GridPreview $area 'image-enter-after-windows').Dispose()
+    }
     Select-LiveLine '画像 5 行目' 'image::catalog-window.svg[Window,24,12]'
     $alt=Wait-Until -Description 'In-document image description field' -Condition {Get-PickerItem '代替テキスト' $true}
     Click-VisibleButton $alt -Pointer
