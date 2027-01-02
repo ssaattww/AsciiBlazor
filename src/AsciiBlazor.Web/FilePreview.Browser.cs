@@ -10,6 +10,7 @@ public partial class FilePreview
     private readonly Dictionary<string, IJSObjectReference> selections = [];
     private sealed record SelectedFile(string Path, long Size);
     private Task<string?> PickDocumentPathAsync() => PickAsync(false);
+    private static Task<string?> PickPluginPathAsync() => Task.FromResult<string?>(null);
     private Task<string?> PickDirectoryPathAsync() => PickAsync(true);
 
     private async Task<string?> PickAsync(bool directory)
