@@ -46,7 +46,7 @@ try {
         });
         return ctx;
     }
-    const ctx=await context(), page=await ctx.newPage();
+    const ctx=await context(), page=await ctx.newPage();page.setDefaultTimeout(20000);
     const b=name=>page.getByRole('button',{name,exact:true}),can=()=>page.frameLocator('iframe[title="図を編集"]');
     const image=page.locator('#picture');
     async function saveLink(label,file){
@@ -54,6 +54,7 @@ try {
         await dl.saveAs(file);assert.equal(await dl.failure(),null);
     }
     const snap=async()=>{await image.evaluate(e=>e.decode());return image.screenshot();};
+    console.log('Starting WASM editor and real DLL checks');
     await page.goto(app+'/?drawio');
     await b('配布後の検証用 DLL を読み込む').click();
     await page.locator('#dll').filter({hasText:'開始時登録=False; 実DLLが編集サービスを登録; ホスト側の ILocalDiagramSurface が必要'}).waitFor();
@@ -65,6 +66,7 @@ try {
     await b('編集').click();await can().getByText('温度の図',{exact:true}).last().dblclick();
     await page.keyboard.press('Control+a');await page.keyboard.insertText('保存テスト');await page.keyboard.press('F2');
     await b('図を保存').click();await page.getByRole('status').filter({hasText:'保存しました'}).waitFor();
+    console.log('Saved the edited official two-page graph');
     const edited=join(output,'edited-existing.drawio.svg');await saveLink('SVG を取得',edited);
     await b('編集').click();await can().getByText('保存テスト',{exact:true}).last().waitFor();
     await can().getByText('内部の図',{exact:true}).last().click();
@@ -80,40 +82,70 @@ try {
     // Use the labelled edited graph, rather than a transparent blank, for pixel comparisons.
     await page.locator('input[type=file]').setInputFiles(edited);await page.getByRole('status').filter({hasText:'図を開きました'}).waitFor();
     const before=await snap();await writeFile(join(output,'reference.png'),before);
+    console.log('Saved both the new .adoc and SVG; starting fresh product');
     await ctx.close();
     const fresh=await context(), restored=await fresh.newPage();await restored.goto(product+'/');
     const rb=name=>restored.getByRole('button',{name,exact:true});
+    restored.setDefaultTimeout(15000);
+    async function within(p,end,label) {
+        let timer;
+        try{return await Promise.race([p,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('Deadline at '+label)),Math.max(1,end-Date.now()));})]);}
+        finally{clearTimeout(timer);}
+    }
     async function openFolder() {
         const [chooser]=await Promise.all([restored.waitForEvent('filechooser'),(async()=>{await rb('ファイル').click();await rb('フォルダを開く').click();})()]);
         await chooser.setFiles(resolve(files));await rb('diagram.adoc').click();await rb('表示').click();await rb('文書のプレビュー').click();
-        // Capture the committed document from the stable parent, not a transient OOPIF.
-        const uri=await (await restored.waitForFunction(()=>{
-            const doc=document.querySelector('iframe[title="文書のプレビュー"][srcdoc]')?.srcdoc;
-            if(!doc)return false;
-            const img=new DOMParser().parseFromString(doc,'text/html').querySelector('img[alt="作図"]');
-            const src=img?.getAttribute('src');return src?.startsWith('data:image/svg+xml;base64,')&&src;
-        })).jsonValue();
-        // srcdoc bytes alone are not evidence of display: acquire the live child anew on each
-        // navigation and require its actual decoded image to match the parent's committed SVG.
-        let transitions=0;
-        for(const deadline=Date.now()+15000;Date.now()<deadline;) {
+        const end=Date.now()+15000;
+        const parentState=()=>restored.evaluate(()=>{
+            const f=document.querySelector('iframe.document-frame'), data=f?.srcdoc;
+            const images=data?[...new DOMParser().parseFromString(data,'text/html').images]:[];
+            return {title:f?.title,srcdocBytes:data?.length??0,images:images.map(im=>[im.alt,im.getAttribute('src')?.slice(0,24)]).slice(0,4)};
+        });
+        console.log('Preview requested; waiting for committed parent SVG',await within(parentState(),end,'parent state'));
+        let uri;
+        try {
+            // Parent commit alone cannot satisfy the rendered-image check below.
+            const handle=await within(restored.waitForFunction(()=>{
+                const doc=document.querySelector('iframe[title="文書のプレビュー"][srcdoc]')?.srcdoc;
+                if(!doc)return false;
+                const img=new DOMParser().parseFromString(doc,'text/html').querySelector('img[alt="作図"]');
+                const src=img?.getAttribute('src');return src?.startsWith('data:image/svg+xml;base64,')&&src;
+            },undefined,{timeout:Math.max(1,end-Date.now()),polling:80}),end,'committed SVG');
+            uri=await within(handle.jsonValue(),end,'parent SVG value');
+        } catch(e) {
+            console.error('Last parent state:',await within(parentState(),Date.now()+1000,'diagnostic parent state'));
+            throw e;
+        }
+        console.log('Committed SVG URI length='+uri.length);
+        let transitions=0,last='';
+        while(Date.now()<end) {
             for(const frame of restored.frames().filter(f=>f.parentFrame()===restored.mainFrame())) {
+                const url=frame.url().split('?')[0].slice(0,120);
                 try {
-                    const measured=await frame.evaluate(async expected=>{
+                    const state=await within(frame.evaluate(expected=>{
                         const im=document.querySelector('img[alt="作図"]');
-                        if(!im||im.currentSrc!==expected||!im.complete||!im.naturalWidth)return null;
+                        return {matched:im?.currentSrc===expected,complete:im?.complete??false,width:im?.naturalWidth??0};
+                    },uri),end,'reading rendered frame '+url);
+                    const info=JSON.stringify({url,...state});
+                    if(info!==last){console.log('Frame observation: '+info);last=info;}
+                    if(!state.matched||!state.complete||!state.width)continue;
+                    console.log('Begin decode: '+info);
+                    const measured=await within(frame.evaluate(async expected=>{
+                        const im=document.querySelector('img[alt="作図"]');
+                        if(!im||im.currentSrc!==expected)return null;
                         await im.decode();
                         return im.isConnected&&im.currentSrc===expected?{width:im.naturalWidth,src:im.currentSrc}:null;
-                    },uri);
-                    if(measured){console.log('Rendered committed SVG: width='+measured.width+', frame transitions='+transitions);return measured;}
+                    },uri),end,'decoding rendered frame '+info);
+                    console.log('End decode: width='+(measured?.width??0));
+                    if(measured?.width){console.log('Rendered committed SVG: width='+measured.width+', frame transitions='+transitions);return measured;}
                 } catch(error) {
-                    if(!frame.isDetached()&&!/Frame was detached|Execution context was destroyed|Cannot find context with specified id/i.test(error.message))throw error;
-                    transitions++;
+                    if(Date.now()>=end||(!frame.isDetached()&&!/Frame was detached|Execution context was destroyed|Cannot find context with specified id/i.test(error.message)))throw error;
+                    transitions++;console.log('Frame replaced; transition='+transitions);
                 }
             }
             await new Promise(r=>setTimeout(r,40));
         }
-        throw Error('Committed preview SVG was not rendered within 15s; frame transitions='+transitions);
+        throw Error('Committed SVG not drawn by deadline. Last observation='+last+', frame transitions='+transitions);
     }
     let figure = await openFolder();
     // Both downloaded pieces of the newly-created diagram resolve on a fresh app session.
