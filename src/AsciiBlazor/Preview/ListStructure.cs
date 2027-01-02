@@ -2,7 +2,7 @@ using System.Text.RegularExpressions;
 
 namespace AsciiBlazor.Preview;
 
-internal sealed record ListFocus(int Line, int? Offset, bool SelectAll = false, bool DisplayOnly = false, int Part = 0, bool RawOffset = false, int? End = null, int? CellRow = null, int? CellColumn = null);
+internal sealed record ListFocus(int Line, int? Offset, bool SelectAll = false, bool DisplayOnly = false, int Part = 0, bool RawOffset = false, int? End = null, int? CellRow = null, int? CellColumn = null, double? ViewportY = null);
 internal sealed record ListStructureResult(string Source, ListFocus Focus, ListItemShape[] Expected);
 internal sealed record ListItemShape(int Line, int? ParentLine, int RootLine, string Marker, string Prefix, string Text, bool HasContinuation, int? OwnerLine);
 
