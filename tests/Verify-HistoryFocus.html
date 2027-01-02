@@ -40,7 +40,7 @@ try{
     for (const phase of ['before-handoff','in-transit','inside-editor']) {
         owner.focus();controller.close();
         const oldDocument=frame.contentDocument;
-        controller=mountVisual(frame,replacement.editable(true).html,priorHost,++session,false,[],true);
+        controller=mountVisual(frame,replacement.editable(true,[],false,true).html,priorHost,++session,false,[],true);
         await until(()=>frame.contentDocument!==oldDocument&&frame.contentDocument.querySelector("[data-live-line]"));
         const target=frame.contentDocument.querySelector("[data-live-line]");
         target.focus();
@@ -86,7 +86,7 @@ try{
     stroke('z',{ctrlKey:true});await verifySource(initial);
     stroke('z',{ctrlKey:true});await until(()=>savedRedo?.length>0);
     controller.close();const redoDoc=frame.contentDocument,releaseRedo=holdReady();
-    owner.focus();controller=mountVisual(frame,replacement.editable(true).html,priorHost,++session,false,[],true);
+    owner.focus();controller=mountVisual(frame,replacement.editable(true,[],false,true).html,priorHost,++session,false,[],true);
     await until(()=>frame.contentDocument!==redoDoc&&frame.contentDocument.querySelector('[data-live-line="0"]'));
     // A timed-out read sends resume even while the frame has not connected.
     let timedOut=false;await controller.read().catch(error=>{if(error.message!=='visual frame unavailable')throw error;timedOut=true;});

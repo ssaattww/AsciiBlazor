@@ -444,7 +444,7 @@ else if (preview is not null)
         finally { await ResumeVisualAsync(); busy = false; }
     }
 
-    private async Task<(string Html, string? Excerpt, int Count, bool RequiresWarning, VisualDocument? Visual, DocumentAppearance Layout)> RenderAsync(string filePath, string text, QuoteRequest? addition = null, bool visualEditing = false, bool syntax = false, bool opening = false, FolderWorkspace? grant = null)
+    private async Task<(string Html, string? Excerpt, int Count, bool RequiresWarning, VisualDocument? Visual, DocumentAppearance Layout)> RenderAsync(string filePath, string text, QuoteRequest? addition = null, bool visualEditing = false, bool syntax = false, bool opening = false, FolderWorkspace? grant = null, bool recoveringHistory = false)
     {
         await using var module = await JS.InvokeAsync<IJSObjectReference>("import", "./js/file-preview.js");
         var source = text.TrimStart('\uFEFF');
@@ -478,7 +478,7 @@ else if (preview is not null)
             syntax && images.SmallEditableFigures.Count != 0 && FigureEditor is not null ? images.SmallEditableFigures : []);
         var owners = visualEditing && syntax ? await MetadataAsync(module,source) : [];
         var insertions = syntax ? InsertableElements : Array.Empty<InsertionElement>();
-        var view = visualEditing ? await document.InvokeAsync<VisualDocument>("editable", syntax, owners.Values.ToArray(), insertions) : null;
+        var view = visualEditing ? await document.InvokeAsync<VisualDocument>("editable", syntax, owners.Values.ToArray(), insertions, recoveringHistory) : null;
         if (syntax && view is not null)
         {
             var covered = owners.Values.Where(owner => owner.Context == "table" && view.Slots.Any(slot =>
@@ -487,7 +487,7 @@ else if (preview is not null)
             if (covered.Length > 0)
             {
                 foreach(var owner in covered) owners.Remove(owner.Body);
-                view = await document.InvokeAsync<VisualDocument>("editable", syntax, owners.Values.ToArray(), insertions);
+                view = await document.InvokeAsync<VisualDocument>("editable", syntax, owners.Values.ToArray(), insertions, recoveringHistory);
             }
             view.Metadata = owners;
             view.ListEntries = ListEntrySource.Find(source, view.Slots);

@@ -9,7 +9,7 @@ export * from '../src/AsciiBlazor/wwwroot/js/file-preview.js';
 export async function prepareDocument(source,visual=false,live=false,imagesDir='',context=null){
     const doc=await preview.prepareDocument(source,visual,live,imagesDir,context,live?units(source):null);
     const editable=doc.editable;
-    doc.editable=(syntax=false,owners=[],figures=false)=>editable(syntax,owners,insertionFixture(figures));
+    doc.editable=(syntax=false,owners=[],figures=false,recoveringHistory=false)=>editable(syntax,owners,insertionFixture(figures),recoveringHistory);
     return doc;
 }
 export function verifyVisual(plan){

@@ -577,8 +577,7 @@ function frameEditor(replaceAppearance) {
     parent.postMessage('ascii-visual-ready', '*');
 }
 
-const recoverySuffix = ',false)</' + 'script></body></html>';
-export function editableDocument(sourceTree, baseCss, policy, mapping, syntax = false, owners = [], insertions = []) {
+export function editableDocument(sourceTree, baseCss, policy, mapping, syntax = false, owners = [], insertions = [], recoveringHistory = false) {
     const {clean, slots} = mapping.decorate(sourceTree,owners);
     const nonce = crypto.randomUUID().replaceAll('-', '');
     const html = '<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="' +
@@ -588,7 +587,7 @@ export function editableDocument(sourceTree, baseCss, policy, mapping, syntax = 
         '.live-block.editable-table{padding:12px}.live-block td,.live-block th{height:1.5em;min-width:1.5em}.table-boundary{position:absolute;z-index:4;transform:translate(-50%,-50%);padding:0;width:1.35rem;height:1.35rem;border:1px solid ButtonText;border-radius:50%;font:menu;background:ButtonFace;color:ButtonText;line-height:1}.table-cell-menu{position:absolute;z-index:5;display:grid;padding:.22rem;background:Canvas;border:1px solid GrayText}.table-cell-menu button{text-align:start}.live-block [data-span-selection]{background:color-mix(in srgb, Highlight 18%, Canvas);outline:2px solid Highlight;outline-offset:-2px}.live-block [data-table-selected]{outline:2px solid Highlight;outline-offset:-2px}.live-block td:focus-visible,.live-block th:focus-visible{outline:2px solid Highlight}' +
         '.live-block:has(>.code-mirror){display:block}.code-mirror{position:absolute;inset:0;box-sizing:border-box;pointer-events:none;user-select:none;white-space:pre-wrap;overflow-wrap:break-word;overflow:hidden;padding:0;border:0;background:transparent}.live-input.colored-input{position:relative;color:transparent;caret-color:#233347}.live-input.colored-input::selection{color:HighlightText;background:Highlight}@media(forced-colors:active){.code-mirror{display:none}.live-input.colored-input{color:CanvasText;caret-color:CanvasText}}' +
         'body[aria-busy=true]::before{content:"履歴を復元中…";position:fixed;inset:0;z-index:10;display:grid;place-items:center;background:Canvas;color:CanvasText;cursor:progress}[contenteditable]:focus{outline:2px solid #467ab2;outline-offset:2px}</style></head><body>' + clean.innerHTML +
-        '<script nonce="' + nonce + '">(' + (syntax ? syntaxFrame : frameEditor).toString() + ')(' + (syntax ? JSON.stringify({...mapping.structure, insertions}).replaceAll('<','\\u003c')+','+tableGrid.toString()+','+tableSignature.toString()+',' : '') + replaceAppearance.toString() + recoverySuffix;
+        '<script nonce="' + nonce + '">(' + (syntax ? syntaxFrame : frameEditor).toString() + ')(' + (syntax ? JSON.stringify({...mapping.structure, insertions}).replaceAll('<','\\u003c')+','+tableGrid.toString()+','+tableSignature.toString()+',' : '') + replaceAppearance.toString() + ',' + (recoveringHistory === true) + ')</' + 'script></body></html>';
     return { html, slots, listOwnership:syntax?mapping.listOwnership():[], headerLine: mapping.structure.headerLine, bodyStartLine: mapping.structure.bodyStartLine };
 }
 
@@ -756,13 +755,6 @@ export function mountVisual(frame, html, dotnet, generation, figures = false, li
         frame.contentWindow.postMessage({type:'ascii-visual-connect',figures,listEntries}, '*', [port2]);
     }
     window.addEventListener('message', connect);
-    // The final argument of our generated frame bootstrap is a boolean.
-    // Set it before navigation; the iframe cannot receive a connection message
-    // soon enough to protect state that still needs to be restored.
-    if (restorePending) {
-        if (!html.endsWith(recoverySuffix)) throw Error('visual history frame unavailable');
-        html = html.slice(0,-recoverySuffix.length) + recoverySuffix.replace(',false',',true');
-    }
     frame.srcdoc = html;
     let recoverySent;
     const recoveryReady = restorePending ? new Promise(resolve=>recoverySent=resolve) : Promise.resolve();
