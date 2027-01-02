@@ -1871,7 +1871,17 @@ try {
     }
     Assert-LiveQuota $false
     $firstDirective='include::quote-assets/Q0.cs[lines=1]'
-    Select-LiveLine '原文 5 行目' $firstDirective
+    # Five quotes have the same action label; click only the action in Q0's owned group.
+    $firstQuote=Wait-Until -Description 'First quota citation group' -Condition {
+        Find-RevealedName '原文 5 行目' ([System.Windows.Automation.ControlType]::Group) $true
+    }
+    $firstRange=Wait-Until -Description 'Range action inside the first quota citation' -Condition {
+        Find-DialogControl $firstQuote ([System.Windows.Automation.AutomationElement]::NameProperty) '引用元・範囲を変更'
+    }
+    Click-VisibleButton $firstRange -Pointer
+    $null=Wait-Until -Description 'Only Q0 include directive focused for live budget edit' -Condition {
+        (Read-ListEditor '原文 5 行目' -RequireKeyboardFocus) -ceq $firstDirective
+    }
     Send-OwnedMenuKey '^a'
     [Windows.Forms.Clipboard]::SetText('ordinary source')
     Send-OwnedMenuKey '^v'
