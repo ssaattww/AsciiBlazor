@@ -43,3 +43,7 @@ Linux、.NET SDK 10.0.405 Release、Chromium headless shell 143.0.7499.4で同�
 - 実WASMで候補13件、右クリック・Shift+F10、Esc、隣へ1クリック、Undo/Redo、同語2箇所の独立、BOMと混在改行のバイト一致・再読込を確認。IMEは合成イベント中に候補を開かないことを確認した。Windowsの日本語IME実入力は別検証。
 - [狭幅390×520で開いた候補](issue-136/inline-style-menu-narrow.png) と [保存ファイルの再読込](issue-136/inline-style-reopened.png) を実画面で確認。左の同語は太字のまま、右だけに下線が付く。
 - Windowsは[修正版の公式CI](https://github.com/ssaattww/AsciiBlazor/actions/runs/53294116568)で実アプリの選択・保存・再読込を確認する。比較元mainの[Windows CI](https://github.com/ssaattww/AsciiBlazor/actions/runs/53292595817)はstep 13の別フィクスチャ `Image macro and inserted table source, exact bytes` でタイムアウトしたため、mainのWindows全体を成功扱いしない。
+
+## 独立レビュー追加条件：候補表示直前のクリック
+
+Shift+F10直後に、候補の表示を待たずに隣段落を一度クリックした場合も、その段落で入力を続けられること。タップやクリックを後から再送せず、既に編集対象から外れた要素の候補だけを取り消す。通常の物理入力と、候補の要求を明示的に保留してクリック後に届ける試験を分けて検証する。

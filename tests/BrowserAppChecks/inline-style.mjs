@@ -99,3 +99,32 @@ export async function verifyStyleKeys({page,frame,pick,temp},mode="razor"){
         console.log("PASS select focus Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z: original and caret 8 restored; Ctrl+S: one exact download and reopen ("+mode+").");
     }finally{page.off("download",observed);}
 }
+
+// Observe the real request's reply. Optionally hold its delivery until after the click.
+export async function verifyStyleHandoff({page,frame,pick,temp},hold=false){
+    const file=join(temp,"style-handoff-"+hold+".adoc");
+    await writeFile(file,"= Handoff\n\nLeft *Value* right.\n\nNeighbor\n");await pick("文書を開く",file);
+    const word=decorated(frame,"Value","strong"), neighbor=frame().getByText("Neighbor",{exact:true}).last(),raw=input(frame);
+    await word.click(); const body=frame().locator("body"), box=await neighbor.boundingBox();assert(box);
+    await body.evaluate((_,hold)=>{
+        const channels=new WeakMap(), Native=MessageChannel, send=MessagePort.prototype.postMessage;
+        window.MessageChannel=class extends Native {constructor(){super();channels.set(this.port2,this.port1);}};
+        MessagePort.prototype.postMessage=function(data,transfer){
+            if(data?.type!=="inline-style")return send.call(this,data,transfer);
+            const port=channels.get(transfer[0]);port.addEventListener("message",()=>{window.styleAnswered=true;},{once:true});port.start();
+            if(hold){window.releaseStyle=()=>send.call(this,data,transfer);return;}
+            return send.call(this,data,transfer);
+        };
+    },hold);
+    await raw.press("Shift+F10");await page.mouse.click(box.x+box.width/2,box.y+box.height/2);
+    if(hold)await body.evaluate(()=>window.releaseStyle());
+    await body.evaluate(()=>new Promise((resolve,reject)=>{
+        const poll=setInterval(()=>{if(window.styleAnswered){clearInterval(poll);clearTimeout(limit);resolve();}},10);
+        const limit=setTimeout(()=>{clearInterval(poll);reject(Error("decoration request remained open after adjacent click"));},2500);
+    }));
+    const field=frame().locator("textarea:focus");assert.equal(await field.inputValue({timeout:1500}),"Neighbor");
+    assert.equal(await page.getByRole("listbox",{name:"文字の装飾"}).count(),0);
+    await page.keyboard.type("!");assert((await field.inputValue()).includes("!"));
+    await page.keyboard.press("Control+z");await page.keyboard.press("Escape");
+    console.log("PASS inline decoration physical one-click neighbor, stale request closed, typing target intact: "+(hold?"held request":"normal delivery"));
+}
