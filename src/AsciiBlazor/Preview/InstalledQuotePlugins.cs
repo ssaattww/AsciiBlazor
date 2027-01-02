@@ -9,11 +9,13 @@ internal static class InstalledQuotePlugins
 {
     internal static void Register(IServiceCollection services, string installDirectory)
     {
+        var manager = new DesktopPluginManagement(Path.Combine(installDirectory, "plugins"));
+        services.AddSingleton<IPluginManagement>(manager);
         var modules = new List<(string Id, ServiceDescriptor[] Services)>();
-        services.AddSingleton<IReadOnlyList<QuotePlugin>>(provider => Resolve<QuotePlugin>(provider, modules));
-        services.AddSingleton<IReadOnlyList<ICodeHighlighter>>(provider => Resolve<ICodeHighlighter>(provider, modules));
-        services.AddSingleton<IReadOnlyList<IDiagramRenderer>>(provider => Resolve<IDiagramRenderer>(provider, modules));
-        services.AddSingleton<IReadOnlyList<ILocalDiagramEditor>>(provider => Resolve<ILocalDiagramEditor>(provider, modules));
+        services.AddSingleton<IReadOnlyList<QuotePlugin>>(provider => Resolve<QuotePlugin>(provider, modules, manager));
+        services.AddSingleton<IReadOnlyList<ICodeHighlighter>>(provider => Resolve<ICodeHighlighter>(provider, modules, manager));
+        services.AddSingleton<IReadOnlyList<IDiagramRenderer>>(provider => Resolve<IDiagramRenderer>(provider, modules, manager));
+        services.AddSingleton<IReadOnlyList<ILocalDiagramEditor>>(provider => Resolve<ILocalDiagramEditor>(provider, modules, manager));
         var directory = Path.Combine(installDirectory, "plugins");
         var manifest = Path.Combine(directory, "enabled.txt");
         string[] entries;
@@ -53,16 +55,18 @@ internal static class InstalledQuotePlugins
                 foreach (var service in staged.Where(service => !IsExtension(service)))
                     services.Add(service);
                 modules.Add((id, quotes));
+                manager.Registered(id);
             }
             catch (Exception ex) when (ex is not (OutOfMemoryException or AccessViolationException))
             {
                 // Loading and initialization can fail inside third-party code. Never emit its message or secrets.
+                manager.Failed(id);
                 Warn(id);
             }
         }
     }
 
-    private static IReadOnlyList<T> Resolve<T>(IServiceProvider provider, List<(string Id, ServiceDescriptor[] Services)> modules) where T : class
+    private static IReadOnlyList<T> Resolve<T>(IServiceProvider provider, List<(string Id, ServiceDescriptor[] Services)> modules, DesktopPluginManagement manager) where T : class
     {
         var plugins = new List<T>();
         foreach (var (id, quotes) in modules)
@@ -79,6 +83,7 @@ internal static class InstalledQuotePlugins
             }
             catch (Exception ex) when (ex is not (OutOfMemoryException or AccessViolationException))
             {
+                manager.Failed(id);
                 Warn(id);
             }
         }

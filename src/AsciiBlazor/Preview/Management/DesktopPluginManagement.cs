@@ -1,0 +1,153 @@
+using System.Reflection;
+
+namespace AsciiBlazor.Preview;
+
+/// <summary>Windows 版の独立パッケージと次回起動時の有効一覧を管理します。</summary>
+internal sealed class DesktopPluginManagement(string directory) : IPluginManagement
+{
+    private readonly Lock gate = new();
+    private readonly HashSet<string> registered = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> failed = new(StringComparer.OrdinalIgnoreCase);
+    private string Manifest => Path.Combine(directory, "enabled.txt");
+
+    internal void Registered(string id) { lock (gate) registered.Add(id); }
+    internal void Failed(string id) { lock (gate) failed.Add(id); }
+
+    internal static bool IsId(string id) => id.Length is > 0 and <= 100 && char.IsAsciiLetter(id[0]) &&
+        !id.EndsWith('.') && id.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '-') && PluginPackage.ValidSegment(id);
+
+    public IReadOnlyList<PluginEntry> List()
+    {
+        lock (gate)
+        {
+            CheckRoot();
+            var enabled = ReadManifest().Select(s => s.Trim()).Where(IsId).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var ids = new HashSet<string>(enabled, StringComparer.OrdinalIgnoreCase);
+            if (Directory.Exists(directory))
+                ids.UnionWith(Directory.EnumerateFiles(directory,"*.dll").Select(f => Path.GetFileNameWithoutExtension(f)).Where(IsId));
+            return ids.Order(StringComparer.OrdinalIgnoreCase).Select(id =>
+            {
+                bool loaded = registered.Contains(id);
+                var file = Dll(id);
+                AssemblyName? assembly = null;
+                if (File.Exists(file) && !IsLink(file))
+                {
+                    try { assembly = AssemblyName.GetAssemblyName(file); }
+                    catch (Exception ex) when (ex is BadImageFormatException or IOException or UnauthorizedAccessException) { }
+                }
+                var usable = assembly?.Name == id;
+                var next = enabled.Contains(id);
+                string state = !usable ? "DLL がないか、形式が不正です。" :
+                    loaded && !next ? "再起動後に無効" : failed.Contains(id) ? "読み込み失敗（依存ファイル・登録内容を確認）" :
+                    loaded ? "読み込み済み" : next ? "再起動後に読み込み（既に再起動した場合は登録内容を確認）" : "無効";
+                return new PluginEntry(id, assembly?.Version?.ToString() ?? "版不明", next, loaded, state, !next && !loaded);
+            }).ToArray();
+        }
+    }
+
+    public async Task<string> InstallAsync(string fileName, Stream content)
+    {
+        CheckRoot();
+        Directory.CreateDirectory(directory);
+        var stage = Directory.CreateTempSubdirectory("AsciiBlazor-package-");
+        try
+        {
+            var id = await PluginPackage.StageAsync(stage.FullName, fileName, content);
+            lock (gate)
+            {
+                CheckRoot();
+                var target = Dll(id);
+                var dependencies = Path.Combine(directory,id);
+                if (Exists(target) || Exists(dependencies))
+                    throw new InvalidDataException("同名のプラグインまたは専用フォルダーが存在します。既存の内容を確認してください。");
+                // Cross-volume copies stay private until both the dependency folder and DLL are ready.
+                var local = Directory.CreateDirectory(Path.Combine(directory,".install-" + Guid.NewGuid().ToString("N"))).FullName;
+                var installedDependencies = false;
+                try
+                {
+                    foreach (var source in Directory.EnumerateFiles(stage.FullName, "*", SearchOption.AllDirectories))
+                    {
+                        var dest = Path.Combine(local,Path.GetRelativePath(stage.FullName,source));
+                        Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
+                        File.Copy(source,dest);
+                    }
+                    if (Directory.Exists(Path.Combine(local,id)))
+                    {
+                        Directory.Move(Path.Combine(local,id),dependencies);
+                        installedDependencies = true;
+                    }
+                    File.Move(Path.Combine(local,id+".dll"),target);
+                }
+                catch
+                {
+                    if (installedDependencies) Directory.Move(dependencies,Path.Combine(local,id));
+                    throw;
+                }
+                finally { Directory.Delete(local,true); }
+            }
+            return id;
+        }
+        finally { stage.Delete(true); }
+    }
+
+    public void SetEnabled(string id, bool enabled)
+    {
+        lock (gate)
+        {
+            RequireId(id); CheckRoot();
+            var lines = ReadManifest();
+            if (enabled)
+            {
+                var file = Dll(id);
+                if (!File.Exists(file) || IsLink(file)) throw new InvalidDataException("導入済みの DLL を選んでください。");
+                PluginPackage.CheckModule(directory,id);
+            }
+            var matches = (string line) => line.Trim().Equals(id,StringComparison.OrdinalIgnoreCase);
+            if (lines.Any(matches) == enabled) return;
+            var next = enabled ? lines.Append(id) : lines.Where(s => !matches(s));
+            var temporary = Path.Combine(directory, ".enabled-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                File.WriteAllLines(temporary,next);
+                File.Move(temporary,Manifest,true);
+            }
+            finally { File.Delete(temporary); }
+        }
+    }
+
+    public void Remove(string id)
+    {
+        lock (gate)
+        {
+            RequireId(id); CheckRoot();
+            if (registered.Contains(id) || ReadManifest().Any(s => s.Trim().Equals(id,StringComparison.OrdinalIgnoreCase)))
+                throw new InvalidDataException("無効化し、再起動してから削除してください。");
+            var dll = Dll(id);
+            var deps = Path.Combine(directory,id);
+            if (!File.Exists(dll) || IsLink(dll) || IsLink(deps)) throw new InvalidDataException("削除するファイルを確認してください。");
+            var holding = Path.Combine(directory,".remove-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(holding);
+            var movedDeps=false;
+            try
+            {
+                if (Directory.Exists(deps)) { Directory.Move(deps,Path.Combine(holding,id)); movedDeps=true; }
+                File.Move(dll, Path.Combine(holding,id+".dll"));
+            }
+            catch
+            {
+                if (movedDeps) Directory.Move(Path.Combine(holding,id),deps);
+                Directory.Delete(holding);
+                throw;
+            }
+            Directory.Delete(holding,true);
+        }
+    }
+
+    private string Dll(string id) => Path.Combine(directory,id+".dll");
+    private static void RequireId(string id) { if (!IsId(id)) throw new InvalidDataException("プラグイン名が不正です。"); }
+    private static bool IsLink(string path) => new FileInfo(path).LinkTarget is not null ||
+        ((Directory.Exists(path) || File.Exists(path)) && File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint));
+    private static bool Exists(string path) => IsLink(path) || Directory.Exists(path) || File.Exists(path);
+    private void CheckRoot() { if (IsLink(directory) || IsLink(Manifest)) throw new InvalidDataException("プラグインの保存先がリンクです。"); }
+    private string[] ReadManifest() => File.Exists(Manifest) ? File.ReadAllLines(Manifest) : [];
+}
