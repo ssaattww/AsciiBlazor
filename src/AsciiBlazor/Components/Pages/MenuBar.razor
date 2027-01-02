@@ -1,0 +1,107 @@
+@namespace AsciiBlazor.Components.Pages
+@implements IDisposable
+@inject IJSRuntime JS
+
+<nav class="app-menu" aria-label="メニューバー" @ref="nav" @onclick="Close">
+    @foreach (var group in Groups)
+    {
+        <div class="menu-group" data-menu="@group.Label" @key="group.Label">
+            <button class="menu-title" type="button" disabled="@Disabled" aria-expanded="@(open == group.Label ? "true" : "false")"
+                    @ref="buttons[(group.Label, null)]" @onclick="() => Toggle(group.Label)" @onclick:stopPropagation
+                    @onkeydown="e => Navigate(e, group, null)">@group.Label</button>
+            <div class="menu-dropdown">
+                @foreach (var item in group.Items)
+                {
+                    <button type="button" disabled="@item.Disabled" @key="item.Label" @ref="buttons[(group.Label, item.Label)]"
+                            @onclick="() => RunAsync(item)" @onclick:stopPropagation @onkeydown="e => Navigate(e, group, item)">@item.Label</button>
+                }
+            </div>
+        </div>
+    }
+    @if (DocumentName is not null)
+    {
+        <strong class="document-name" title="@DocumentPath">@DocumentName@(Dirty ? " *" : "")</strong>
+    }
+</nav>
+<div class="menu-backdrop" aria-hidden="true" @onclick="Close"></div>
+
+@code {
+    public sealed record Item(string Label, EventCallback Run, bool Disabled);
+    public sealed record Group(string Label, Item[] Items);
+
+    [Parameter, EditorRequired] public Group[] Groups { get; set; } = [];
+    [Parameter] public bool Disabled { get; set; }
+    [Parameter] public string? DocumentName { get; set; }
+    [Parameter] public string? DocumentPath { get; set; }
+    [Parameter] public bool Dirty { get; set; }
+
+    private string? open;
+    private ElementReference nav;
+    private readonly Dictionary<(string Group, string? Item), ElementReference> buttons = [];
+    private (string Group, string? Item)? pendingFocus;
+    private DotNetObjectReference<MenuBar>? receiver;
+    private bool disposed;
+
+    private void Toggle(string label) => open = open == label ? null : label;
+    private void Close() { open = null; pendingFocus = null; }
+
+    private Task RunAsync(Item item)
+    {
+        Close();
+        return item.Run.InvokeAsync();
+    }
+
+    /// <summary>フォーカスが展開中のグループの外へ移ったときにメニューを閉じます。</summary>
+    [JSInvokable]
+    public void LeaveGroup(string label)
+    {
+        if (!disposed && open == label) { Close(); StateHasChanged(); }
+    }
+
+    private void Navigate(KeyboardEventArgs e, Group group, Item? item)
+    {
+        if (Disabled || e.AltKey || e.CtrlKey || e.MetaKey || e.ShiftKey) return;
+        switch (e.Key)
+        {
+            case "ArrowRight":
+            case "ArrowLeft":
+                var index = Array.IndexOf(Groups, group);
+                var next = Groups[(index + (e.Key == "ArrowRight" ? 1 : -1) + Groups.Length) % Groups.Length].Label;
+                if (open is not null) open = next;
+                pendingFocus = (next, null);
+                break;
+            case "ArrowDown":
+            case "ArrowUp":
+                open = group.Label;
+                var enabled = group.Items.Where(i => !i.Disabled).ToArray();
+                if (enabled.Length == 0) break;
+                var current = item is null ? -1 : Array.IndexOf(enabled, item);
+                var step = e.Key == "ArrowDown" ? 1 : -1;
+                var cell = current < 0 ? (step > 0 ? 0 : enabled.Length - 1) : (current + step + enabled.Length) % enabled.Length;
+                pendingFocus = (open, enabled[cell].Label);
+                break;
+            case "Escape" when open is not null:
+                pendingFocus = (open, null);
+                open = null;
+                break;
+        }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            await using var module = await JS.InvokeAsync<IJSObjectReference>("import", "./js/menu-dom.js");
+            if (disposed) return;
+            receiver = DotNetObjectReference.Create(this);
+            await module.InvokeVoidAsync("bindMenu", nav, receiver);
+        }
+        if (pendingFocus is { } target && buttons.TryGetValue(target, out var element))
+        {
+            pendingFocus = null;
+            await element.FocusAsync(preventScroll: true);
+        }
+    }
+
+    public void Dispose() { disposed = true; receiver?.Dispose(); }
+}
