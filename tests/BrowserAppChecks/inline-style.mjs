@@ -70,7 +70,7 @@ export async function measureInlineStyle({page,frame,pick,temp},mode){
     console.log("STYLE_PROBE "+JSON.stringify({mode,openMs:stats(open),applyMs:stats(apply),requests,typing}));
 }
 
-// The menu owns keyboard focus, not the iframe. Exercise commands from its native select.
+// Exercise shortcuts with the native select itself retaining keyboard focus.
 export async function verifyStyleKeys({page,frame,pick,temp},mode="razor"){
     const file=join(temp,"style-shortcuts.adoc"), src="\ufeff= History\r\n\r\nLeft *前* right.\r\n";
     const raw=input(frame), menu=frame().getByRole("listbox",{name:"文字の装飾"});
@@ -119,8 +119,13 @@ export async function verifyStyleHandoff({page,frame,pick,temp},above){
     const field=frame().locator("textarea:focus");assert.equal(await field.inputValue({timeout:2500}),"Neighbor");
     await page.keyboard.type("!");assert((await field.inputValue()).includes("!"));await page.keyboard.press("Control+z");await page.keyboard.press("Escape");
     await word.click();await raw.press("Shift+F10");
-    const menu=frame().getByRole("listbox",{name:"文字の装飾"});await menu.selectOption("_");assert.equal(await raw.inputValue(),"_Value_");
-    await page.keyboard.press("Control+z");await page.keyboard.press("Escape");
+    const menu=frame().getByRole("listbox",{name:"文字の装飾"});await menu.selectOption("_");
+    // With no intervening wait for the raw editor, transfer ownership immediately.
+    await page.mouse.click(box.x+box.width/2,box.y+box.height/2);
+    assert.equal(await field.inputValue({timeout:2500}),"Neighbor");
+    await page.keyboard.press("End");await page.keyboard.type("?");assert.equal(await field.inputValue(),"Neighbor?");
+    await decorated(frame,"Value","em").waitFor();await page.keyboard.press("Escape");
+    await decorated(frame,"Value","em").click();assert.equal(await raw.inputValue(),"_Value_");await page.keyboard.press("Escape");
     assert.equal(await body.evaluate(()=>window.styleTrips),0);
     console.log("PASS: native one-click handoff "+(above?"above":"below")+", typed in neighbor, applied while helper transport held.");
 }
