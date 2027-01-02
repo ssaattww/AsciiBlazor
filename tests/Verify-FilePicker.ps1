@@ -956,6 +956,22 @@ try {
     Assert-PreviewText @('観測班 ｜ フィールドノート', '観測班 ｜ 記録の終わり') @()
     $null = Assert-PreviewFillsWindow 'catalog-docinfo' -WithFolderList
 
+    function Capture-GridPreview($area,[string]$Name) {
+        if ([AppSmokeInput]::GetForegroundWindow() -ne $AppHandle) { throw 'Grid screenshot lost foreground.' }
+        $bitmap=[Drawing.Bitmap]::new([int]$area.Width,[int]$area.Height)
+        $graphics=[Drawing.Graphics]::FromImage($bitmap)
+        try {
+            $graphics.CopyFromScreen([int]$area.Left,[int]$area.Top,0,0,$bitmap.Size)
+            if ([AppSmokeInput]::GetForegroundWindow() -ne $AppHandle) { throw 'Grid screenshot lost foreground during capture.' }
+            if ($ExportEvidencePath) {
+                $dir=[IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($ExportEvidencePath))
+                $null=[IO.Directory]::CreateDirectory($dir)
+                $bitmap.Save((Join-Path $dir "$Name.png"),[Drawing.Imaging.ImageFormat]::Png)
+            }
+            return $bitmap
+        } catch { $bitmap.Dispose();throw } finally {$graphics.Dispose()}
+    }
+
     # The source is edited in the frame; the decoration choices live in a separate Razor host dialog.
     $decorPath=Join-Path $fixtures.FullName '文字装飾.adoc'
     $decorSource="= Styles`r`n`r`nLeft *Original* and *Target* right.`n`nNeighbor`r`n"
@@ -1164,21 +1180,6 @@ try {
     }
     Write-Host 'PASS: Windows text and structure undo/redo survive frame changes, exact saved bytes including mixed endings and BOM.'
 
-    function Capture-GridPreview($area,[string]$Name) {
-        if ([AppSmokeInput]::GetForegroundWindow() -ne $AppHandle) { throw 'Grid screenshot lost foreground.' }
-        $bitmap=[Drawing.Bitmap]::new([int]$area.Width,[int]$area.Height)
-        $graphics=[Drawing.Graphics]::FromImage($bitmap)
-        try {
-            $graphics.CopyFromScreen([int]$area.Left,[int]$area.Top,0,0,$bitmap.Size)
-            if ([AppSmokeInput]::GetForegroundWindow() -ne $AppHandle) { throw 'Grid screenshot lost foreground during capture.' }
-            if ($ExportEvidencePath) {
-                $dir=[IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($ExportEvidencePath))
-                $null=[IO.Directory]::CreateDirectory($dir)
-                $bitmap.Save((Join-Path $dir "$Name.png"),[Drawing.Imaging.ImageFormat]::Png)
-            }
-            return $bitmap
-        } catch { $bitmap.Dispose();throw } finally {$graphics.Dispose()}
-    }
     # Open a copy with a document-relative image, change the image in place, then insert a table at character 4.
     $catalogEdit = Join-Path $fixtures.FullName 'catalog-edit.adoc'
     $svgFixture = Join-Path $PSScriptRoot '../samples/element-catalog/assets/window.svg'
