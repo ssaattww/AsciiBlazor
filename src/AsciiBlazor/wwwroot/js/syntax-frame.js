@@ -7,6 +7,7 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
         if(!recoveringHistory)return;
         recoveringHistory=false;document.body.inert=false;document.body.removeAttribute("aria-busy");
     }
+    const styleTemplate=document.currentScript.previousElementSibling?.content?.firstElementChild;
     const groups = [], undo = [], redo = [], listRegions = [];
     let localBranchChanged = false, traceHistory = false;
     const focusTrace=()=>({time:performance.timeOrigin+performance.now(),activeTag:document.activeElement?.tagName,hasFocus:document.hasFocus(),inert:document.body.inert,textarea:!!document.querySelector("textarea"),editorFocused:document.activeElement?.tagName==="TEXTAREA"});
@@ -359,18 +360,21 @@ export function syntaxFrame({headerLine, empty, tailTableContext, insertions: ca
         input.setSelectionRange(caret,caret);width();
     }
     function inlineStyleMenu(b,input){
+        if(composing)return;
         const part=active.inline, marker=part.marker;
-        const sel=document.createElement('select');helper=sel;sel.setAttribute('aria-label','文字の装飾');
-        for(const [m,n] of [['','通常'],['*','太字'],['**','太字（語中）'],['_','斜体'],['__','斜体（語中）'],[tick,'等幅'],[tick+tick,'等幅（語中）'],['#','目印'],['##','目印（語中）'],['~','下付き'],['^','上付き'],['.underline','下線'],['.line-through','取消線']])sel.add(new Option(n,m));
-        sel.value=marker;sel.size=8;part.holder.append(sel);sel.focus();
+        const sel=styleTemplate?.cloneNode(true);if(!sel)return;
+        helper=sel;sel.value=marker;part.holder.append(sel);sel.focus();
         sel.addEventListener('change',()=>{
-            const value=input.value;
-            const {opening,closing}=part;
-            if(!value.startsWith(opening)||!value.endsWith(closing)||value.length<opening.length+closing.length){off();input.focus();return;}
-            const inner=value.slice(opening.length,closing.length?-closing.length:undefined), next=sel.value;
-            part.opening=next.startsWith('.')?'['+next+']#':next;
-            part.closing=next.startsWith('.')?'#':next;
-            setText(part.opening+inner+part.closing,part.opening.length);part.marker=next;off();input.focus();
+            const from=[...sel.options].find(o=>o.value===marker),to=sel.selectedOptions[0];
+            const rule=from&&JSON.parse(from.dataset.rules).find(r=>r[0]===part.opening&&r[1]===part.closing);
+            if(rule&&to){
+                const pattern=new RegExp(rule[2]);
+                if(pattern.test(input.value)){
+                    setText(input.value.replace(pattern,to.dataset.replacement),to.dataset.open.length);
+                    Object.assign(part,{marker:to.value,opening:to.dataset.open,closing:to.dataset.close});
+                }
+            }
+            off();input.focus();
         });
         sel.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();off();input.focus();}});
         sel.addEventListener('blur',()=>queueMicrotask(()=>{if(helper===sel){off();finishUnfocused();}}));

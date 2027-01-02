@@ -1,6 +1,11 @@
 <!doctype html>
 <meta charset="utf-8"><title>本文での連続編集</title>
 <output>RUNNING</output><button id="outside">文書の外</button>
+<!-- Standalone frame fixture: the product supplies this native select from Razor. -->
+<div hidden id="inline-style-template"><select aria-label="文字の装飾" size="8">
+<option value="*" data-open="*" data-close="*" data-replacement="*$1*" data-rules='[["*","*","^\\*([\\s\\S]*)\\*(?![\\s\\S])"]]'>太字</option>
+<option value="_" data-open="_" data-close="_" data-replacement="_$1_" data-rules='[["_","_","^_([\\s\\S]*)_(?![\\s\\S])"]]'>斜体</option>
+</select></div>
 <script type="module">
 import {prepareDocument,verifyVisual as verifyVisualPlan} from './PreviewFixture.js';
 import { visualVerification } from './VisualVerificationFixture.js';

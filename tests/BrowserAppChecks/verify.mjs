@@ -1,3 +1,4 @@
+import { verifyVisibleStyleKeys, verifyStyleHandoff, verifyInlineStyle, verifyStyleKeys } from "./inline-style.mjs";
 import { verifyImageEditing } from "./image-editing.mjs";
 import { verifyCatalogClicks,verifyTableOwner } from "./click-owners.mjs";
 import { verifyBlockSource } from "./block-source.mjs";
@@ -160,6 +161,11 @@ try {
     await page.screenshot({path:join(evidence,"catalog-docinfo-custom.png")});
     await verifyQuoteRanges({page,frame,action,pick,evidence,temp});
     await verifyQuoteColor({page,frame,action,pick,evidence,temp});
+    await verifyVisibleStyleKeys({page,frame,pick,temp});
+    await verifyStyleHandoff({page,frame,action,pick,temp},false);
+    await verifyStyleHandoff({page,frame,action,pick,temp},true);
+    await verifyInlineStyle({page,frame,action,pick,evidence,temp});
+    await verifyStyleKeys({page,frame,pick,temp});
     await verifyImageEditing({page,frame,action,pick,evidence,temp});
     await verifyInsertions({page,frame,action,pick,evidence,temp});
     await verifyListScroll({page,frame,action,pick,evidence,temp});

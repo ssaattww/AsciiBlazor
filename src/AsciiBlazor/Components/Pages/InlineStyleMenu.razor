@@ -1,0 +1,11 @@
+@namespace AsciiBlazor.Components.Pages
+@using AsciiBlazor.Preview
+@using System.Text.Json
+
+<select aria-label="文字の装飾" size="8">
+    @foreach (var choice in InlineDecoration.Choices)
+    {
+        <option value="@choice.Marker" data-open="@choice.Opening" data-close="@choice.Closing"
+                data-replacement="@choice.Replacement" data-rules="@JsonSerializer.Serialize(choice.SourceRules)">@choice.Label</option>
+    }
+</select>

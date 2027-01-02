@@ -8,6 +8,7 @@
 @inject DocumentCloseGuard CloseGuard
 @inject StartupDocument Startup
 
+<div hidden id="inline-style-template"><InlineStyleMenu /></div>
 <MenuBar Groups="MenuGroups" Disabled="@(busy || confirmOpen)" DocumentPath="@path"
          DocumentName="@(buffer is not null || standaloneImage is not null ? openedEntry ?? Path.GetFileName(path) : null)" Dirty="Dirty" />
 <div class="workspace-body">
